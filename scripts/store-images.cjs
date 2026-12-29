@@ -34,7 +34,7 @@ async function extension(dir) {
     await p.waitForFunction(() => !document.body.innerText.includes('Sending')); await snap(p, 'group'); await btn(p, 'Back'); await snap(p, 'list');
 
     // The release build shows the real relay names and invite link
-    const r = release.p; await create(r); await r.waitForTimeout(4000); await btn(r, 'Share my code'); await snap(r, 'code'); await btn(r, 'Close');
+    const r = release.p; await create(r); await r.waitForTimeout(4000); await r.setViewportSize({ width: 450, height: 765 }); await btn(r, 'Share my code'); await snap(r, 'code'); await r.setViewportSize({ width: 400, height: 680 }); await btn(r, 'Close');
     await btn(r, 'Settings'); await r.getByRole('heading', { name: 'What stays private' }).evaluate(e => e.scrollIntoView({ block: 'center' }));
     await r.getByRole('heading', { name: 'Relays', exact: true }).evaluate(e => e.scrollIntoView({ block: 'start' })); await snap(r, 'relays');
 

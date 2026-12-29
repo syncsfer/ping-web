@@ -419,7 +419,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
     </div>
     <div class="stat">
       <div class="stat-value" id="sv4">0</div>
-      <div class="stat-label">Networks</div>
+      <div class="stat-label">Independent Relays</div>
     </div>
   </div>
   <!-- Features -->
@@ -579,7 +579,7 @@ const sObs = new IntersectionObserver(entries => {
   entries.forEach(e => { if (e.isIntersecting) {
     animCount(document.getElementById('sv1'), 47500, '+');
     animCount(document.getElementById('sv2'), 2400000, '+');
-    animCount(document.getElementById('sv4'), 15, '');
+    animCount(document.getElementById('sv4'), 5, '');
     sObs.unobserve(e.target);
   }});
 }, { threshold: .3 });

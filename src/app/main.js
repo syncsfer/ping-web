@@ -126,6 +126,29 @@ async function saveAccount() {
       await chat.setProfile({ g: 0 }); closeSheet(); render(); toast('Account saved');
     }), btn('Show the words again', saveAccount)] })), 'primary')] }));
 }
+// The website's download buttons open /app/#install. Browsers install the app themselves; there's no app store involved.
+let installPrompt = null, onPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; onPrompt?.(); });
+function installScreen() {
+  const mobile = isApple || /Android/.test(navigator.userAgent), steps = list => h('ol', { class: 'steps' }, list.map(s => h('li', {}, s)));
+  const skip = btn(mobile ? 'Use it in the browser instead' : 'Open SendBloc in this browser', () => { history.replaceState(null, '', location.pathname); location.reload(); });
+  if (isApple) return card(h('h1', {}, 'Get SendBloc on your iPhone or iPad'), steps(['Open this page in Safari, if it isn’t already.', 'Tap the Share button. If you don’t see it, tap ⋯ first.', 'Tap “Add to Home Screen”, then “Add”.', 'Open SendBloc from your Home Screen.']),
+    h('p', { class: 'muted' }, hasVault() ? 'The installed app starts empty. To use this account there, first save your 12 words, then choose “I have a recovery phrase”.' : 'Create your account in the installed app, because it doesn’t share data with Safari.'), skip);
+  const place = h('div', { class: 'plain' }), manual = [h('p', {}, 'If there’s no Install button here:'), steps(['Open this page in Chrome.', 'Tap the ⋮ menu.', 'Tap “Install app” or “Add to Home screen”.', 'Open SendBloc from your home screen.'])];
+  const done = () => place.replaceChildren(h('p', { role: 'status' }, 'SendBloc is installing. You can then open it from your home screen or app list.'));
+  const offer = onPrompt = () => place.replaceChildren(btn('Install SendBloc', async () => {
+    const p = installPrompt; if (!p) return;
+    installPrompt = null; p.prompt();
+    if ((await p.userChoice).outcome === 'accepted') done(); else place.replaceChildren(...manual);
+  }, 'primary'));
+  addEventListener('appinstalled', done);
+  if (mobile) { place.append(...manual); card(h('h1', {}, 'Get SendBloc on Android'), place, skip); }
+  else {
+    const cv = h('canvas', { class: 'qr', role: 'img', 'aria-label': 'QR code that opens the install page on your phone' }); QR.toCanvas(cv, `${SITE}/app/#install`, { width: 240, margin: 2 });
+    card(h('h1', {}, 'Get SendBloc on your phone'), h('p', {}, 'Scan this with your iPhone or Android camera, then follow the steps on your phone.'), cv, h('hr'), h('p', { class: 'muted' }, 'Or use it on this computer:'), place, skip);
+  }
+  if (installPrompt) offer();
+}
 function createWallet() {
   const phrase = C.newPhrase(), words = phrase.split(' ');
   card(h('h1', {}, 'Write down these 12 words'),
@@ -474,6 +497,7 @@ addEventListener('online', () => chat?.wake());
   if (wantsGuest) history.replaceState(null, '', location.pathname);
   const wantsNew = location.hash === '#create';
   if (wantsNew) history.replaceState(null, '', location.pathname);
+  if (location.hash === '#install') { if (!isInstalled) return installScreen(); history.replaceState(null, '', location.pathname); }
   if (!hasVault()) return wantsGuest ? await startGuest() : wantsNew && !(isApple && !isInstalled) ? createWallet() : welcome(); // iPhones see the install tip first
   if (vaultMode() === 'device') { let p; try { p = await openVault(); } catch (e) { return lockScreen(e.message); } return await begin(p); }
   const phrase = await unlocked.get();

@@ -401,7 +401,9 @@ addEventListener('online', () => chat?.wake());
   passkeys = await canPasskey();
   const wantsGuest = location.hash === '#guest'; // the homepage button
   if (wantsGuest) history.replaceState(null, '', location.pathname);
-  if (!hasVault()) return wantsGuest ? await startGuest() : welcome();
+  const wantsNew = location.hash === '#create';
+  if (wantsNew) history.replaceState(null, '', location.pathname);
+  if (!hasVault()) return wantsGuest ? await startGuest() : wantsNew && !(isApple && !isInstalled) ? createWallet() : welcome(); // iPhones see the install tip first
   if (vaultMode() === 'device') { let p; try { p = await openVault(); } catch (e) { return lockScreen(e.message); } return await begin(p); }
   const phrase = await unlocked.get();
   if (phrase) await begin(phrase); else lockScreen();

@@ -8,7 +8,6 @@
 | `extension/` | Chrome extension manifest and background worker |
 | `downloads/sendbloc-chrome.zip` | Built extension, ready for the Chrome Web Store |
 | `src/app/relays.js` | Connections to public Nostr relays. SendBloc runs no message server |
-| `api/waitlist.js` | Waitlist email (not used by the messenger) |
 
 ## Develop
 `npm install`, then `npm run dev` (starts three local relays) and open http://localhost:3000/app/.

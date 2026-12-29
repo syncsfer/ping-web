@@ -154,7 +154,7 @@ main{min-height:100vh;display:flex;flex-direction:column;align-items:center;padd
 .card-message:hover{border-color:var(--border2)}
 .card-message:focus-within{border-color:var(--accent)}
 .card-message-label{font-size:13px;color:var(--text3);margin-bottom:8px;font-weight:500}
-.card-message-textarea{width:100%;min-height:64px;resize:none;background:none;font-size:15px;color:var(--text);line-height:1.5;font-family:var(--font)}
+.card-message-textarea{border:0;outline:0;background:none;width:100%;min-height:64px;resize:none;background:none;font-size:15px;color:var(--text);line-height:1.5;font-family:var(--font)}
 .card-message-textarea::placeholder{color:var(--text4)}
 .card-message-footer{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
 .card-message-actions{display:flex;gap:4px}
@@ -271,13 +271,8 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
   <div class="nav-right">
     <div class="nav-search">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      Search wallets or ENS
+      Search contacts
       <span class="nav-search-shortcut">/</span>
-    </div>
-    <div class="nav-network">
-      <div class="nav-network-dot"></div>
-      Ethereum
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
     </div>
     <a class="nav-connect" href="/app/">Open App</a>
   </div>
@@ -308,9 +303,6 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
           <div class="card-tab" onclick="setTab(this)">Group</div>
           <div class="card-tab" onclick="setTab(this)">QR Code</div>
         </div>
-        <div class="card-settings" title="Settings">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </div>
       </div>
       <!-- FROM field -->
       <div class="card-input">
@@ -321,13 +313,12 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
             <div class="card-selector-icon" style="background:linear-gradient(135deg,#627eea,#3b5998)">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             </div>
-            <span class="card-selector-name">alice.eth</span>
-            <svg class="card-selector-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+            <span class="card-selector-name">You</span>
           </div>
         </div>
         <div class="card-input-balance">
-          <span>Connected via MetaMask</span>
-          <span style="color:var(--accent);font-weight:600">● Online</span>
+          <span>Wallet created on your device</span>
+          <span style="font-weight:600">Demo</span>
         </div>
       </div>
       <!-- Divider Arrow -->
@@ -340,7 +331,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       <div class="card-input">
         <div class="card-input-label">To</div>
         <div class="card-input-row">
-          <input class="card-input-field addr" placeholder="Wallet address or ENS" id="toField" />
+          <input class="card-input-field addr" placeholder="Contact code (sb1…)" id="toField" />
           <div class="card-selector card-selector-empty">
             <span class="card-selector-name">Select</span>
             <svg class="card-selector-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
@@ -353,9 +344,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
         <textarea class="card-message-textarea" placeholder="Type your encrypted message..." rows="3" id="msgField"></textarea>
         <div class="card-message-footer">
           <div class="card-message-actions">
-            <button class="card-msg-action" title="Attach file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
-            <button class="card-msg-action" title="Voice message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg></button>
-            <button class="card-msg-action" title="React"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg></button>
+            <button class="card-msg-action" title="Add emoji" aria-label="Add emoji"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg></button>
           </div>
           <div class="card-encrypt-badge">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -364,12 +353,12 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
         </div>
       </div>
       <!-- CTA -->
-      <button class="card-cta card-cta-connect" id="cardCta" onclick="handleCta()">
-        Connect Wallet
+      <button class="card-cta card-cta-connect" id="cardCta">
+        Select a Recipient
       </button>
       <div class="card-demo-label">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-        Interactive demo — try it out
+        <span>Demo only, nothing is sent. <a href="/app/" style="color:inherit;text-decoration:underline">Open the real app</a></span>
       </div>
     </div>
   </div>
@@ -380,21 +369,21 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       <a class="trending-link" href="#">View all <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></a>
     </div>
     <div class="trending-grid">
-      <div class="trending-card" onclick="selectContact('vitalik.eth','0x1d4e...5f8a')">
-        <div class="trending-avatar" style="background:linear-gradient(135deg,#627eea,#3b5998)">VB</div>
+      <div class="trending-card" onclick="selectContact('Maya','sb1q4k...5f8a')">
+        <div class="trending-avatar" style="background:linear-gradient(135deg,#627eea,#3b5998)">MA</div>
         <div class="trending-info">
-          <div class="trending-name">vitalik.eth</div>
-          <div class="trending-addr">0x1d4e...5f8a</div>
+          <div class="trending-name">Maya</div>
+          <div class="trending-addr">sb1q4k...5f8a</div>
         </div>
-        <span class="trending-badge badge-online">Online</span>
+        <span class="trending-badge badge-online">Contact</span>
       </div>
-      <div class="trending-card" onclick="selectContact('alice.sol','0x8f2a...9c3b')">
-        <div class="trending-avatar" style="background:linear-gradient(135deg,#00d68f,#00a86e)">AS</div>
+      <div class="trending-card" onclick="selectContact('Leo','sb1q8z...9c3v')">
+        <div class="trending-avatar" style="background:linear-gradient(135deg,#00d68f,#00a86e)">LE</div>
         <div class="trending-info">
-          <div class="trending-name">alice.sol</div>
-          <div class="trending-addr">0x8f2a...9c3b</div>
+          <div class="trending-name">Leo</div>
+          <div class="trending-addr">sb1q8z...9c3v</div>
         </div>
-        <span class="trending-badge badge-online">Online</span>
+        <span class="trending-badge badge-online">Contact</span>
       </div>
       <div class="trending-card">
         <div class="trending-avatar" style="background:linear-gradient(135deg,#fc72ff,#ff2df1)">DC</div>
@@ -404,11 +393,11 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
         </div>
         <span class="trending-badge badge-group">Group</span>
       </div>
-      <div class="trending-card" onclick="selectContact('satoshi.btc','0x3e7d...1a6f')">
-        <div class="trending-avatar" style="background:linear-gradient(135deg,#f7931a,#e2820e)">SN</div>
+      <div class="trending-card" onclick="selectContact('Nora','sb1q3e...7d6x')">
+        <div class="trending-avatar" style="background:linear-gradient(135deg,#f7931a,#e2820e)">NO</div>
         <div class="trending-info">
-          <div class="trending-name">satoshi.btc</div>
-          <div class="trending-addr">0x3e7d...1a6f</div>
+          <div class="trending-name">Nora</div>
+          <div class="trending-addr">sb1q3e...7d6x</div>
         </div>
         <span class="trending-badge badge-new">New</span>
       </div>
@@ -559,44 +548,17 @@ function setTab(el) {
 // Contact selection
 function selectContact(name, addr) {
   document.getElementById('toField').value = addr;
-  const selectors = document.querySelectorAll('.card-selector-empty');
-  if (selectors.length) {
-    const sel = selectors[0];
+  const sel = document.querySelectorAll('.card-selector')[1];
+  if (sel) {
     sel.classList.remove('card-selector-empty');
-    const initials = name.split('.')[0].substring(0, 2).toUpperCase();
+    const initials = name.substring(0, 2).toUpperCase();
     sel.innerHTML = `
       <div class="card-selector-icon" style="background:linear-gradient(135deg,var(--accent),var(--accent-dark));font-size:11px">${initials}</div>
       <span class="card-selector-name">${name}</span>
       <svg class="card-selector-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>`;
   }
-  // Update CTA
-  document.getElementById('cardCta').className = 'card-cta card-cta-send';
-  document.getElementById('cardCta').innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg> Send Encrypted Message';
+  document.getElementById('toField').dispatchEvent(new Event('input'));
   document.getElementById('msgField').focus();
-}
-// CTA handler
-function handleCta() {
-  const btn = document.getElementById('cardCta');
-  if (btn.classList.contains('card-cta-connect')) {
-    btn.textContent = 'Connecting...';
-    setTimeout(() => {
-      btn.className = 'card-cta card-cta-send';
-      btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg> Send Encrypted Message';
-    }, 1200);
-  } else {
-    const msg = document.getElementById('msgField').value;
-    if (!msg.trim()) { document.getElementById('msgField').focus(); return; }
-    btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="animation:spin .8s linear infinite"><path d="M21 12a9 9 0 11-6.219-8.56"/></svg> Encrypting & Sending...';
-    btn.style.opacity = '.7';
-    setTimeout(() => {
-      btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg> Message Sent!';
-      btn.style.opacity = '1';
-      setTimeout(() => {
-        btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg> Send Encrypted Message';
-        document.getElementById('msgField').value = '';
-      }, 2000);
-    }, 1500);
-  }
 }
 // Divider button animation
 document.getElementById('dividerBtn').addEventListener('click', function() {

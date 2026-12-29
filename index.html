@@ -279,7 +279,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       Ethereum
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
     </div>
-    <a class="nav-connect" href="#waitlistForm" id="connectBtn">Join Waitlist</a>
+    <a class="nav-connect" href="#waitlistForm" id="appLink">Join Waitlist</a>
   </div>
   <button class="nav-mobile" onclick="this.closest('nav').querySelector('.nav-tabs').classList.toggle('show-mobile')">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
@@ -622,6 +622,13 @@ const sObs = new IntersectionObserver(entries => {
   }});
 }, { threshold: .3 });
 sObs.observe(document.querySelector('.stats'));
+// Once the messaging backend is connected, point visitors at the app instead of the waitlist
+fetch('/api/v1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"op":"health"}' }).then(r => {
+  if (!r.ok) return;
+  const link = document.getElementById('appLink');
+  link.href = '/app/'; link.textContent = 'Open App';
+  document.querySelector('.hero-badge').lastChild.textContent = ' Now in beta';
+}).catch(() => {});
 // Waitlist handler
 function handleWaitlist(e) {
   e.preventDefault();

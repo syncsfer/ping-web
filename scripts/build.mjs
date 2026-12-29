@@ -1,0 +1,43 @@
+// Builds the web app into app/ and the Chrome extension into dist/ plus downloads/sendbloc-chrome.zip.
+// Output in app/ and downloads/ is committed because Vercel serves this repo without a build step.
+import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+const SITE = process.env.SITE || 'https://www.sendbloc.com';
+const EXT = 'dist/extension', only = process.argv[2];
+const js = (await build({ entryPoints: ['src/app/main.js'], bundle: true, minify: true, write: false, format: 'iife', target: ['safari16.4', 'chrome116'], define: { __SITE__: JSON.stringify(SITE) } })).outputFiles[0].contents;
+const html = fs.readFileSync('src/app/index.html', 'utf8');
+const web = `<base href="/app/">
+<meta name="theme-color" content="#1a5ff0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SendBloc">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">`;
+function shared(dir, head) {
+  fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(dir + '/app.js', js);
+  fs.writeFileSync(dir + '/index.html', html.replace('<!--WEB-->', head));
+  fs.copyFileSync('src/app/style.css', dir + '/style.css');
+  fs.copyFileSync('src/app/icon-192.png', dir + '/icon-192.png');
+  fs.copyFileSync('node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2', dir + '/outfit.woff2');
+}
+if (only !== 'extension') {
+  shared('app', web);
+  for (const n of [180, 512]) fs.copyFileSync(`src/app/icon-${n}.png`, `app/icon-${n}.png`);
+  const version = createHash('sha256').update(js).update(fs.readFileSync('src/app/style.css')).digest('hex').slice(0, 10);
+  fs.writeFileSync('app/sw.js', fs.readFileSync('src/app/sw.js', 'utf8').replace('__VERSION__', version));
+  fs.writeFileSync('app/manifest.webmanifest', JSON.stringify({ id: '/app/', name: 'SendBloc', short_name: 'SendBloc', description: 'End-to-end encrypted messages between wallets.', start_url: '/app/', scope: '/app/', display: 'standalone', background_color: '#f5f6fc', theme_color: '#1a5ff0',
+    icons: [192, 512].map(n => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any maskable' })) }, null, 2));
+}
+shared(EXT, '');
+for (const f of fs.readdirSync('extension')) {
+  const b = fs.readFileSync('extension/' + f);
+  fs.writeFileSync(`${EXT}/${f}`, /\.js(on)?$/.test(f) ? b.toString().replaceAll('__SITE__', SITE).replaceAll('https://www.sendbloc.com', SITE) : b);
+}
+if (SITE === 'https://www.sendbloc.com') {
+  fs.mkdirSync('downloads', { recursive: true }); fs.rmSync('downloads/sendbloc-chrome.zip', { force: true });
+  execFileSync('zip', ['-qrX', '../../downloads/sendbloc-chrome.zip', '.'], { cwd: EXT });
+}
+console.log('built for', SITE);

@@ -245,6 +245,9 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
   .waitlist-btn{width:100%}
   footer{flex-direction:column;align-items:flex-start}
 }
+.guest-cta{display:inline-block;margin-top:24px;padding:16px 36px;border-radius:100px;background:#1a5ff0;color:#fff;font-size:17px;font-weight:600;text-decoration:none;transition:filter .2s}
+.guest-cta:hover{filter:brightness(1.1)}.guest-cta:focus-visible{outline:3px solid #1a5ff0;outline-offset:3px}
+.guest-note{margin:12px 0 28px;font-size:14px;color:var(--text2)}
 </style>
 </head>
 <body>
@@ -287,6 +290,8 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
     <div class="hero-badge"><span class="hero-badge-dot"></span> Now in beta</div>
     <h1 class="hero-title">Send messages,<br><span class="gradient">not metadata</span></h1>
     <p class="hero-sub">The decentralized encrypted messaging app with wallet-based chat. No phone number, no email, no central server — just your keys and private Web3 messaging.</p>
+    <a class="guest-cta" href="/app/#guest">Try as a guest</a>
+    <p class="guest-note">No account needed. Got an invite link? Open it to message that person.</p>
     <form class="waitlist" id="waitlistForm" onsubmit="return handleWaitlist(event)">
       <input class="waitlist-input" type="email" placeholder="you@email.com" required aria-label="Email for waitlist">
       <button class="waitlist-btn" type="submit">Join Waitlist</button>
@@ -467,6 +472,10 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
     </div>
     <div class="faq-list">
       <details class="faq-item">
+        <summary class="faq-q">Can I send a message without creating an account?</summary>
+        <p class="faq-a">Yes. Open someone's invite link or choose Try as a guest, and you can start writing right away. Guest messages have the same end-to-end encryption. Guest chats exist only in that browser, so save the account if you want to keep them.</p>
+      </details>
+      <details class="faq-item">
         <summary class="faq-q">What is a decentralized encrypted messaging app?</summary>
         <p class="faq-a">A decentralized encrypted messaging app like SendBloc routes messages through independent relays instead of one company's servers. Messages are end-to-end encrypted, and relays never see who a message is from or to. They can still see your IP address and when you connect, which a VPN or Tor Browser hides.</p>
       </details>
@@ -530,6 +539,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
   "@context": "https://schema.org",
   "@type": "FAQPage",
   "mainEntity": [
+    {"@type": "Question", "name": "Can I send a message without creating an account?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Open someone's invite link or choose Try as a guest, and you can start writing right away. Guest messages have the same end-to-end encryption. Guest chats exist only in that browser, so save the account if you want to keep them."}},
     {"@type": "Question", "name": "What is a decentralized encrypted messaging app?", "acceptedAnswer": {"@type": "Answer", "text": "A decentralized encrypted messaging app like SendBloc routes messages through independent relays instead of one company's servers. Messages are end-to-end encrypted, and relays never see who a message is from or to. They can still see your IP address and when you connect, which a VPN or Tor Browser hides."}},
     {"@type": "Question", "name": "How does wallet-based chat work without a phone number?", "acceptedAnswer": {"@type": "Answer", "text": "Instead of verifying your identity with a phone number or email, SendBloc uses your crypto wallet address as your identity. You generate a key pair locally on your device — your public key is your address, your private key proves ownership. No signup form, no phone verification required."}},
     {"@type": "Question", "name": "Is SendBloc a private messaging app without phone number verification?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. SendBloc is built entirely on wallet-based identity, so you never need a phone number, email, or any personal information to start messaging. It's a truly anonymous messaging app for anyone who values privacy."}},

@@ -399,7 +399,9 @@ addEventListener('online', () => chat?.wake());
 
 (async () => {
   passkeys = await canPasskey();
-  if (!hasVault()) return welcome();
+  const wantsGuest = location.hash === '#guest'; // the homepage button
+  if (wantsGuest) history.replaceState(null, '', location.pathname);
+  if (!hasVault()) return wantsGuest ? await startGuest() : welcome();
   if (vaultMode() === 'device') { let p; try { p = await openVault(); } catch (e) { return lockScreen(e.message); } return await begin(p); }
   const phrase = await unlocked.get();
   if (phrase) await begin(phrase); else lockScreen();

@@ -7,18 +7,17 @@
 | `app/` | Built web app, served at `/app/` (installable on iPhone and iPad) |
 | `extension/` | Chrome extension manifest and background worker |
 | `downloads/sendbloc-chrome.zip` | Built extension, ready for the Chrome Web Store |
-| `api/v1.js` | Message relay (Vercel function) |
-
-## Turn on messaging
-In Vercel, open the project, then Storage, create **Upstash for Redis**, connect it to the project and redeploy. No other settings are needed.
+| `src/app/relays.js` | Connections to public Nostr relays. SendBloc runs no message server |
+| `api/waitlist.js` | Waitlist email (not used by the messenger) |
 
 ## Develop
-`npm install`, then `npm run dev` (needs `redis-server`) and open http://localhost:3000/app/.
+`npm install`, then `npm run dev` (starts three local relays) and open http://localhost:3000/app/.
 After changing `src/app` or `extension`, run `npm run build:app` and commit `app/` and `downloads/`.
-`npm test` runs an end-to-end test across an emulated iPhone and iPad and the real extension (needs Playwright).
+`npm test` runs an end-to-end test across an emulated iPhone and iPad and the real extension and fails if any identity, name or text reaches a relay (needs Playwright). `node test/live.cjs` sends two messages over the real relays.
 
 ## Security model
-- Identity: secp256k1 wallet from a 12 word phrase. The X25519 encryption key is derived from it and published with a wallet signature that clients verify.
-- Each message uses a one-time X25519 key, HKDF-SHA256 and AES-256-GCM. The sender's address and signature are inside the ciphertext.
-- The relay stores ciphertext for 30 days. It sees recipient addresses, timing, message size (padded) and IP addresses.
-- There is no forward secrecy: someone who obtains a recovery phrase can read stored messages. The code has not been independently audited.
+- Identity: secp256k1 wallet from a 12 word phrase. A contact code (`sb1...`) is the public key with a checksum, so there is no user directory.
+- Messages are Nostr kind 1059 events signed by a one-time key. Content is ECDH, HKDF-SHA256 and AES-256-GCM, padded to at least 1 KB. The sender and their wallet signature are inside.
+- Mailboxes change weekly. The first-contact mailbox can be computed by anyone with the contact code. After a reply, a mailbox only the two people can compute is used.
+- Relays can see IP addresses, connection and arrival times, and which mailboxes one connection asks for. VPN or Tor hides the IP address.
+- No forward secrecy: someone who obtains a recovery phrase can read messages still held by relays. Relays may ignore the 30 day expiry. Not independently audited.

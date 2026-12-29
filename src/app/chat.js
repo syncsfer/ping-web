@@ -1,122 +1,139 @@
-import { identity, verifyKey, seal, open, newId } from './crypto.js';
+import * as C from './crypto.js';
 import { openDb } from './db.js';
-import { api, shareWithBackground } from './platform.js';
+import { Pool, allRelays } from './relays.js';
+import { shareWithBackground } from './platform.js';
 
 export const MAX_GROUP = 20;
-const MAX_TEXT = 8000;
+const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
+const now = () => Math.floor(Date.now() / 1000);
 
-// State and protocol logic, no UI. Conversation ids are a wallet address or "g:<group id>".
+// State and protocol logic, no UI. Conversation ids are a public key or "g:<group id>".
 export class Chat {
   constructor(phrase, onChange) {
-    this.me = identity(phrase); this.onChange = onChange;
-    this.convs = {}; this.msgs = {}; this.seen = new Set(); this.keys = {};
-    this.cursor = ''; this.online = null; this.error = ''; this.timer = 0; this.lastActivity = Date.now();
+    this.me = C.identity(phrase); this.onChange = onChange;
+    this.convs = {}; this.msgs = {}; this.seen = new Set();
+    this.events = {};   // relay event ids already handled -> time
+    this.heard = {};    // person -> when we last received from them
+    this.listening = {}; // person -> when we began watching their mailbox
+    this.synced = {};   // relay -> last complete sync
+    this.queue = Promise.resolve(); this.lastActivity = Date.now();
   }
   async start() {
     this.db = await openDb(this.me);
-    const all = await this.db.all();
-    const meta = all.get('meta');
-    if (meta) { this.convs = meta.convs; this.cursor = meta.cursor; }
+    const all = await this.db.all(), meta = all.get('meta');
+    if (meta) Object.assign(this, meta);
+    for (const id in this.events) if (this.events[id] < now() - KEEP - 3 * DAY) delete this.events[id];
     for (const [k, m] of all) if (k.startsWith('m:')) {
       if (m.status === 'sending') m.status = 'failed'; // the app closed mid-send
-      this.index(m);
+      if (this.convs[m.conv]) this.index(m); // otherwise it is collected again from the relays
     }
     for (const list of Object.values(this.msgs)) list.sort((a, b) => a.ts - b.ts);
-    this.running = true;
-    this.poll();
+    this.watchPeople();
+    this.pool = new Pool({
+      filters: url => this.filters(url), onStatus: () => this.onChange(),
+      onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); },
+      onEvent: ev => {
+        const id = String(ev?.id).slice(0, 20);
+        if (this.events[id]) return;
+        this.events[id] = now();
+        this.queue = this.queue.then(() => this.receive(ev)).catch(() => {}).then(() => this.saveSoon());
+      },
+    });
+    this.pool.open(allRelays());
+    this.week = C.weekOf(now());
+    this.timer = setInterval(() => { if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } }, 60000);
   }
-  stop() { this.running = false; clearTimeout(this.timer); }
-  save() { return this.db.put('meta', { convs: this.convs, cursor: this.cursor }); }
+  stop() { clearInterval(this.timer); clearTimeout(this.saveTimer); this.pool?.close(); }
+  get online() { return this.pool?.up > 0; }
+  wake() { this.pool?.wake(); }
+  async save() {
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced });
+    // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
+    const w = C.weekOf(now()), boxes = [];
+    for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
+    await shareWithBackground({ relays: allRelays(), boxes, seen: Object.keys(this.events).filter(e => this.events[e] > now() - 3 * DAY), since: now() - DAY });
+  }
   index(m) { this.seen.add(m.from + m.id); (this.msgs[m.conv] ||= []).push(m); }
-  async signIn() {
-    await api('register', { address: this.me.address, pub: this.me.pub, sig: this.me.keySig });
-    this.token = (await api('login', this.me.proof('login'))).token;
-  }
 
-  // Polls quickly during a conversation and slows down when idle or hidden.
-  delay() {
-    if (this.error) return 15000;
-    if (document.hidden) return 60000;
-    const idle = Date.now() - this.lastActivity;
-    return idle < 60e3 ? 2500 : idle < 600e3 ? 8000 : 25000;
+  people() {
+    const s = new Set();
+    for (const [id, c] of Object.entries(this.convs)) if (c.state !== 'blocked') for (const p of c.members || [id]) if (p !== this.me.pub && this.convs[p]?.state !== 'blocked') s.add(p);
+    return [...s];
   }
-  wake() { this.lastActivity = Date.now(); if (this.running) this.poll(); }
-  async poll() {
-    clearTimeout(this.timer);
-    if (this.polling) return;
-    this.polling = true;
-    const before = this.online + this.error;
-    try {
-      if (!this.token) await this.signIn();
-      let more = true;
-      while (more && this.running) {
-        const r = await api('inbox', { token: this.token, after: this.cursor });
-        for (const it of r.items) { await this.receive(it); this.cursor = it.id; }
-        if (r.items.length) { await this.save(); this.lastActivity = Date.now(); this.onChange(); }
-        more = r.more;
-      }
-      await shareWithBackground({ token: this.token, after: this.cursor });
-      this.online = true; this.error = '';
-    } catch (e) {
-      if (e.status === 401) this.token = null;
-      this.online = false; this.error = e.message;
+  watchPeople() {
+    let added = false;
+    for (const p of [this.me.pub, ...this.people()]) if (!this.listening[p]) { this.listening[p] = now(); added = true; }
+    if (added && this.pool) this.pool.resubscribe();
+  }
+  // Relay events carry a time up to a day old, hence the two day overlap.
+  filters(url) {
+    const t = now(), oldest = t - KEEP - DAY, last = this.synced[url] || 0, resume = Math.max(oldest, last - 2 * DAY);
+    const old = [], fresh = [];
+    const add = (list, since, box) => { for (let w = C.weekOf(since); w <= C.weekOf(t) + 1; w++) list.push(box(w)); };
+    add(old, resume, w => C.introBox(this.me.pub, w));
+    for (const p of [this.me.pub, ...this.people()]) {
+      const isNew = (this.listening[p] || t) >= last;
+      add(isNew ? fresh : old, isNew ? oldest : resume, w => C.pairBox(this.me, p, this.me.pub, w));
     }
-    this.polling = false;
-    if (before !== this.online + this.error) this.onChange();
-    if (this.running) this.timer = setTimeout(() => this.poll(), this.delay());
+    const out = [];
+    for (const [list, since] of [[old, resume], [fresh, oldest]]) for (let i = 0; i < list.length; i += 100) out.push({ kinds: [1059], '#p': list.slice(i, i + 100), since });
+    return out;
   }
 
-  async receive({ id: sid, env }) {
-    let m; try { m = await open(this.me, env); } catch { return; } // junk or forged
-    const b = m.body, mine = m.from === this.me.address;
-    if (typeof m.id !== 'string' || !b || typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id)) return;
+  async receive(ev) {
+    const m = await C.open(this.me, ev); // throws on junk or forged events
+    const b = m.body, mine = m.from === this.me.pub;
+    if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b || typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id)) return;
+    if (!mine) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
     let conv;
     if (b.g) {
-      if (!validGroup(b.g) || !b.g.members.includes(this.me.address)) return;
+      if (!validGroup(b.g) || !b.g.members.includes(this.me.pub)) return;
       conv = 'g:' + b.g.id;
       const known = this.convs[conv];
       if (!(known ? known.members : b.g.members).includes(m.from)) return;
       if (!known) this.convs[conv] = { name: b.g.name.slice(0, 60), members: b.g.members, unread: 0, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
     } else {
       conv = mine ? b.peer : m.from;
-      if (!/^0x[0-9a-f]{40}$/.test(conv)) return;
+      if (!C.isPub(conv)) return;
       this.convs[conv] ||= { name: '', unread: 0, state: 'request' };
     }
     const c = this.convs[conv];
     if (c.state === 'blocked' || (!mine && this.convs[m.from]?.state === 'blocked')) return;
     if (mine) c.state = 'ok';
-    const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Number(sid.split('-')[0]), status: 'sent' };
+    const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Math.min(m.ts, Date.now()), status: 'sent' };
     this.index(msg);
+    this.msgs[conv].sort((x, y) => x.ts - y.ts);
     if (!mine && !(this.active === conv && !document.hidden)) c.unread++;
     await this.db.put('m:' + m.from + m.id, msg);
+    this.watchPeople();
+    this.onChange();
   }
+  // Duplicates and junk are recorded too, so they aren't counted as new later.
+  saveSoon() { this.saveTimer ||= setTimeout(() => { this.saveTimer = 0; this.save().catch(() => {}); }, 300); }
 
-  async keyFor(address) {
-    if (this.keys[address]) return this.keys[address];
-    const k = await api('key', { address });
-    if (!verifyKey(address, k)) throw new Error("This contact's key failed verification, so nothing was sent.");
-    return (this.keys[address] = k.pub);
-  }
-  async addContact(address, name) {
-    if (address === this.me.address) throw new Error("That's your own address.");
-    await this.keyFor(address);
-    const old = this.convs[address];
-    this.convs[address] = { unread: 0, ...old, name: name || old?.name || '', state: 'ok' };
-    await this.save();
-    return address;
+  async addContact(pub, name) {
+    if (pub === this.me.pub) throw new Error("That's your own code.");
+    const old = this.convs[pub];
+    this.convs[pub] = { unread: 0, ...old, name: name || old?.name || '', state: 'ok' };
+    this.watchPeople(); await this.save();
   }
   async addGroup(name, others) {
-    const conv = 'g:' + newId();
-    this.convs[conv] = { name, members: [this.me.address, ...others], unread: 0, state: 'ok' };
-    await this.save();
-    await this.send(conv, `Created the group "${name}"`);
+    const conv = 'g:' + C.newId();
+    this.convs[conv] = { name, members: [this.me.pub, ...others], unread: 0, state: 'ok' };
+    this.watchPeople(); await this.save();
+    this.send(conv, `Created the group "${name}"`);
     return conv;
   }
   async send(conv, text) {
     if (text.length > MAX_TEXT) throw new Error(`Messages can be up to ${MAX_TEXT} characters.`);
-    const m = { id: newId(), conv, from: this.me.address, text, ts: Date.now(), status: 'sending', done: [] };
+    const m = { id: C.newId(), conv, from: this.me.pub, text, ts: Date.now(), status: 'sending', done: [] };
     this.index(m);
     await this.deliver(m);
+  }
+  // The private pair mailbox is used only while we know the other side is watching it.
+  boxFor(to) {
+    const w = C.weekOf(now());
+    return to === this.me.pub || this.heard[to] > Date.now() - 14 * DAY * 1000 ? C.pairBox(this.me, this.me.pub, to, w) : C.introBox(to, w);
   }
   async deliver(m) {
     m.status = 'sending'; delete m.error; this.onChange();
@@ -124,34 +141,31 @@ export class Chat {
     await this.db.put(key, m);
     const c = this.convs[m.conv], group = m.conv.startsWith('g:');
     const body = group ? { text: m.text, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, peer: m.conv };
-    const others = group ? c.members.filter(a => a !== this.me.address) : [m.conv];
+    const others = group ? c.members.filter(a => a !== this.me.pub) : [m.conv];
     try {
-      this.keys[this.me.address] = this.me.pub;
       // The last copy goes to our own mailbox so our other devices show the message too.
-      for (const to of [...others, this.me.address]) {
+      for (const to of [...others, this.me.pub]) {
         if (m.done.includes(to)) continue;
-        await api('send', { to, env: await seal(this.me, to, await this.keyFor(to), m.id, body), quiet: to === this.me.address });
+        await this.pool.publish(await C.seal(this.me, to, this.boxFor(to), { id: m.id, ts: m.ts, body }));
         m.done.push(to);
       }
       m.status = 'sent'; delete m.done;
     } catch (e) { m.status = 'failed'; m.error = e.message; }
     await this.db.put(key, m);
-    this.lastActivity = Date.now();
     this.onChange();
   }
   async openConv(conv) {
     this.active = conv;
     if (conv && this.convs[conv].unread) { this.convs[conv].unread = 0; await this.save(); }
   }
-  async update(conv, patch) { Object.assign(this.convs[conv], patch); await this.save(); this.onChange(); }
+  async update(conv, patch) { Object.assign(this.convs[conv], patch); this.watchPeople(); await this.save(); this.onChange(); }
   async clear(conv) {
     for (const m of this.msgs[conv] || []) await this.db.del('m:' + m.from + m.id);
     delete this.msgs[conv];
   }
   async block(conv) { await this.clear(conv); await this.update(conv, { state: 'blocked', unread: 0 }); }
-  async deleteAccount() { await api('delete', this.me.proof('delete')); this.stop(); await this.db.destroy(); }
+  async erase() { this.stop(); await this.queue; await this.db.destroy(); }
 }
 function validGroup(g) {
-  return typeof g.id === 'string' && /^[0-9a-f]{32}$/.test(g.id) && typeof g.name === 'string' && Array.isArray(g.members)
-    && g.members.length <= MAX_GROUP && g.members.every(a => typeof a === 'string' && /^0x[0-9a-f]{40}$/.test(a));
+  return typeof g.id === 'string' && /^[0-9a-f]{32}$/.test(g.id) && typeof g.name === 'string' && Array.isArray(g.members) && g.members.length <= MAX_GROUP && g.members.every(C.isPub);
 }

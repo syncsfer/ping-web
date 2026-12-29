@@ -123,7 +123,7 @@ footer{max-width:720px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
 
     <p>Waku relay nodes pass encrypted messages without being able to read them. The protocol supports offline message retrieval, so you don't need to be online at the same time as your contact. And because Waku is designed for resource-constrained environments, it works on mobile devices without draining your battery.</p>
 
-    <p>SendBloc uses Waku as its transport layer, combined with AES-256-GCM encryption and X25519 ECDH key exchange. Messages are encrypted on your device before they ever touch the network. Relay nodes see only encrypted payloads they cannot decrypt. The protocol doesn't log sender-recipient pairs or message timing.</p>
+    <p>SendBloc applies the same idea using independent public relays on the Nostr network, combined with AES-256-GCM encryption and secp256k1 ECDH key exchange. Messages are encrypted on your device before they ever touch the network. Relays see only encrypted payloads they cannot decrypt, sent under one-time keys to mailboxes that change every week. They never see either person's wallet address.</p>
 
     <h2>The Shift Is Already Happening</h2>
 

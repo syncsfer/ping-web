@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SendBloc: Encrypted Wallet Messaging",
   "short_name": "SendBloc",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "End-to-end encrypted messages between wallets. No phone number or email needed.",
   "minimum_chrome_version": "116",
   "icons": { "16": "icon-16.png", "48": "icon-48.png", "128": "icon-128.png" },
@@ -10,6 +10,5 @@
   "side_panel": { "default_path": "index.html" },
   "background": { "service_worker": "background.js" },
   "permissions": ["sidePanel", "storage", "alarms", "notifications"],
-  "host_permissions": ["https://www.sendbloc.com/*"],
-  "content_security_policy": { "extension_pages": "default-src 'self'; connect-src https://www.sendbloc.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'" }
+  "content_security_policy": { "extension_pages": "default-src 'self'; connect-src wss:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'" }
 }

@@ -5,8 +5,10 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 const SITE = process.env.SITE || 'https://www.sendbloc.com';
-const EXT = 'dist/extension', only = process.argv[2];
-const js = (await build({ entryPoints: ['src/app/main.js'], bundle: true, minify: true, write: false, format: 'iife', target: ['safari16.4', 'chrome116'], define: { __SITE__: JSON.stringify(SITE) } })).outputFiles[0].contents;
+const RELAYS = process.env.RELAYS?.split(',') || ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub', 'wss://nostr.mom'];
+const RELEASE = !process.env.RELAYS; // test builds stay inside dist/
+const EXT = RELEASE ? 'dist/extension' : 'dist/test-extension' + (process.env.PORT || ''), WEB = RELEASE ? 'app' : `dist/test-web${process.env.PORT || ''}/app`;
+const js = (await build({ entryPoints: ['src/app/main.js'], bundle: true, minify: true, write: false, format: 'iife', target: ['safari16.4', 'chrome116'], define: { __SITE__: JSON.stringify(SITE), __RELAYS__: JSON.stringify(RELAYS) } })).outputFiles[0].contents;
 const html = fs.readFileSync('src/app/index.html', 'utf8');
 const web = `<base href="/app/">
 <meta name="theme-color" content="#1a5ff0">
@@ -23,20 +25,20 @@ function shared(dir, head) {
   fs.copyFileSync('src/app/icon-192.png', dir + '/icon-192.png');
   fs.copyFileSync('node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2', dir + '/outfit.woff2');
 }
-if (only !== 'extension') {
-  shared('app', web);
-  for (const n of [180, 512]) fs.copyFileSync(`src/app/icon-${n}.png`, `app/icon-${n}.png`);
+{
+  shared(WEB, web);
+  for (const n of [180, 512]) fs.copyFileSync(`src/app/icon-${n}.png`, `${WEB}/icon-${n}.png`);
   const version = createHash('sha256').update(js).update(fs.readFileSync('src/app/style.css')).digest('hex').slice(0, 10);
-  fs.writeFileSync('app/sw.js', fs.readFileSync('src/app/sw.js', 'utf8').replace('__VERSION__', version));
-  fs.writeFileSync('app/manifest.webmanifest', JSON.stringify({ id: '/app/', name: 'SendBloc', short_name: 'SendBloc', description: 'End-to-end encrypted messages between wallets.', start_url: '/app/', scope: '/app/', display: 'standalone', background_color: '#f5f6fc', theme_color: '#1a5ff0',
+  fs.writeFileSync(WEB + '/sw.js', fs.readFileSync('src/app/sw.js', 'utf8').replace('__VERSION__', version));
+  fs.writeFileSync(WEB + '/manifest.webmanifest', JSON.stringify({ id: '/app/', name: 'SendBloc', short_name: 'SendBloc', description: 'End-to-end encrypted messages between wallets.', start_url: '/app/', scope: '/app/', display: 'standalone', background_color: '#f5f6fc', theme_color: '#1a5ff0',
     icons: [192, 512].map(n => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any maskable' })) }, null, 2));
 }
 shared(EXT, '');
 for (const f of fs.readdirSync('extension')) {
   const b = fs.readFileSync('extension/' + f);
-  fs.writeFileSync(`${EXT}/${f}`, /\.js(on)?$/.test(f) ? b.toString().replaceAll('__SITE__', SITE).replaceAll('https://www.sendbloc.com', SITE) : b);
+  fs.writeFileSync(`${EXT}/${f}`, /\.js(on)?$/.test(f) ? b.toString().replaceAll('__SITE__', SITE).replace('connect-src wss:', RELEASE ? 'connect-src wss:' : 'connect-src ws:') : b);
 }
-if (SITE === 'https://www.sendbloc.com') {
+if (RELEASE) {
   fs.mkdirSync('downloads', { recursive: true }); fs.rmSync('downloads/sendbloc-chrome.zip', { force: true });
   execFileSync('zip', ['-qrX', '../../downloads/sendbloc-chrome.zip', '.'], { cwd: EXT });
 }

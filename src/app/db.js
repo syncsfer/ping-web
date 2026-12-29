@@ -1,8 +1,8 @@
-import { encrypt, decrypt } from './crypto.js';
+import { encrypt, decrypt, address } from './crypto.js';
 // Local history. Every value is encrypted with a key derived from the wallet.
 const wrap = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 export async function openDb(me) {
-  const name = 'sendbloc-' + me.address;
+  const name = 'sendbloc2-' + address(me.pub);
   const q = indexedDB.open(name, 1);
   q.onupgradeneeded = () => q.result.createObjectStore('rec');
   const db = await wrap(q);

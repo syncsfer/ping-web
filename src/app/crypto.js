@@ -1,5 +1,5 @@
-import { secp256k1 } from '@noble/curves/secp256k1';
-import { x25519 } from '@noble/curves/ed25519';
+import { secp256k1, schnorr } from '@noble/curves/secp256k1';
+import { bech32 } from '@scure/base';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { sha256 } from '@noble/hashes/sha2';
 import { hkdf } from '@noble/hashes/hkdf';
@@ -8,7 +8,8 @@ import { generateMnemonic, validateMnemonic, mnemonicToSeedSync } from '@scure/b
 import { wordlist } from '@scure/bip39/wordlists/english';
 import { HDKey } from '@scure/bip32';
 
-const PAD = 256;
+const WEEK = 7 * 86400;
+const GIFT_WRAP = 1059; // the event kind Nostr apps use for sealed messages, so ours look the same
 export const b64 = b => { let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); };
 export const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 export const newId = () => bytesToHex(randomBytes(16));
@@ -16,7 +17,24 @@ export const newPhrase = () => generateMnemonic(wordlist);
 export const cleanPhrase = p => p.trim().toLowerCase().split(/\s+/).join(' ');
 export const validPhrase = p => validateMnemonic(cleanPhrase(p), wordlist);
 
-const pubToAddress = raw65 => '0x' + bytesToHex(keccak_256(raw65.slice(1)).slice(12));
+// People are identified by their compressed wallet public key; the 0x address is derived from it for display.
+export const isPub = p => typeof p === 'string' && /^0[23][0-9a-f]{64}$/.test(p);
+export function address(pub) {
+  const a = bytesToHex(keccak_256(secp256k1.ProjectivePoint.fromHex(pub).toRawBytes(false).slice(1)).slice(12));
+  const h = bytesToHex(keccak_256(utf8ToBytes(a)));
+  return '0x' + [...a].map((c, i) => parseInt(h[i], 16) >= 8 ? c.toUpperCase() : c).join('');
+}
+// Contact code: the public key with a checksum. Because the code carries the key, no directory of users is needed.
+export const toCode = pub => bech32.encode('sb', bech32.toWords(hexToBytes(pub)), 100);
+export function fromCode(s) {
+  try {
+    const d = bech32.decode(s.trim().replace(/^.*#add=/, '').toLowerCase(), 100), pub = bytesToHex(bech32.fromWords(d.words));
+    if (d.prefix !== 'sb' || !isPub(pub)) return null;
+    secp256k1.ProjectivePoint.fromHex(pub);
+    return pub;
+  } catch { return null; }
+}
+
 function ethHash(message) {
   const m = utf8ToBytes(message);
   return keccak_256(concatBytes(utf8ToBytes('\x19Ethereum Signed Message:\n' + m.length), m));
@@ -25,42 +43,37 @@ function sign(priv, message) {
   const s = secp256k1.sign(ethHash(message), priv);
   return '0x' + bytesToHex(s.toCompactRawBytes()) + (27 + s.recovery).toString(16);
 }
-export function signedBy(address, message, sig) {
+function signedBy(pub, message, sig) {
   try {
     const b = hexToBytes(sig.slice(2));
-    if (b.length !== 65) return false;
-    const pub = secp256k1.Signature.fromCompact(b.slice(0, 64)).addRecoveryBit(b[64] - 27).recoverPublicKey(ethHash(message));
-    return pubToAddress(pub.toRawBytes(false)) === address;
+    return b.length === 65 && secp256k1.Signature.fromCompact(b.slice(0, 64)).addRecoveryBit(b[64] - 27).recoverPublicKey(ethHash(message)).toHex(true) === pub;
   } catch { return false; }
-}
-
-// Accepts lowercase or correctly checksummed (EIP-55) addresses; returns lowercase, or null when mistyped.
-export function checksum(address) {
-  const a = address.slice(2), h = bytesToHex(keccak_256(utf8ToBytes(a)));
-  return '0x' + [...a].map((c, i) => parseInt(h[i], 16) >= 8 ? c.toUpperCase() : c).join('');
-}
-export function parseAddress(s) {
-  s = s.trim();
-  if (!/^0x[0-9a-fA-F]{40}$/.test(s)) return null;
-  const low = s.toLowerCase();
-  return s === low || s === checksum(low) ? low : null;
 }
 
 // Everything is derived from the 12 word phrase, so the same phrase gives the same identity on every device.
 export function identity(phrase) {
   const priv = HDKey.fromMasterSeed(mnemonicToSeedSync(cleanPhrase(phrase))).derive("m/44'/60'/0'/0/0").privateKey;
-  const address = pubToAddress(secp256k1.getPublicKey(priv, false));
-  const boxPriv = hkdf(sha256, priv, undefined, 'sendbloc/x25519/v1', 32);
-  const pub = bytesToHex(x25519.getPublicKey(boxPriv));
+  const pairs = {};
   return {
-    address, boxPriv, pub,
+    pub: bytesToHex(secp256k1.getPublicKey(priv)), priv,
     localKey: hkdf(sha256, priv, undefined, 'sendbloc/local/v1', 32),
-    keySig: sign(priv, `SendBloc key v1\n${address}\n${pub}`),
     sign: m => sign(priv, m),
-    proof(purpose) { const ts = Date.now(); return { address, ts, sig: sign(priv, `SendBloc ${purpose} v1\n${address}\n${ts}`) }; },
+    pairSecret: peer => pairs[peer] ||= hkdf(sha256, secp256k1.getSharedSecret(priv, peer).slice(1), undefined, 'sendbloc/pair/v2', 32),
   };
 }
-export const verifyKey = (address, { pub, sig }) => signedBy(address, `SendBloc key v1\n${address}\n${pub}`, sig);
+
+// Mailboxes are random-looking labels that change every week.
+// intro: computable by anyone holding the contact code, used until the other side has replied.
+// pair: computable only by the two people involved, one per direction.
+export const weekOf = seconds => Math.floor(seconds / WEEK);
+const labels = new Map();
+function label(secret, info) {
+  const k = bytesToHex(secret) + info;
+  if (!labels.has(k)) labels.set(k, bytesToHex(schnorr.getPublicKey(hkdf(sha256, secret, undefined, info, 32))));
+  return labels.get(k);
+}
+export const introBox = (pub, week) => label(hexToBytes(pub), `sendbloc/intro/v2/${week}`);
+export const pairBox = (me, from, to, week) => label(me.pairSecret(from === me.pub ? to : from), `sendbloc/box/v2/${from}/${to}/${week}`);
 
 async function aes(key, usage) { return crypto.subtle.importKey('raw', key, 'AES-GCM', false, [usage]); }
 export async function encrypt(key, bytes, aad = new Uint8Array()) {
@@ -72,35 +85,40 @@ export async function decrypt(key, box, aad = new Uint8Array()) {
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: box.slice(0, 12), additionalData: aad }, await aes(key, 'decrypt'), box.slice(12)));
 }
 
+// Sizes are rounded up to a power of two so length says little about the text.
 function pad(b) {
-  const out = new Uint8Array(Math.ceil((b.length + 4) / PAD) * PAD);
+  let n = 1024; while (n < b.length + 4) n *= 2;
+  const out = new Uint8Array(n);
   new DataView(out.buffer).setUint32(0, b.length);
   out.set(b, 4);
   return out;
 }
 const unpad = b => b.slice(4, 4 + new DataView(b.buffer, b.byteOffset).getUint32(0));
 
-const digest = (to, epk, m) => 'SendBloc message v1\n' + bytesToHex(sha256(utf8ToBytes(JSON.stringify([to, epk, m.id, m.from, m.body]))));
-function messageKey(priv, theirPub, epk, toPub) {
-  return hkdf(sha256, x25519.getSharedSecret(priv, theirPub), concatBytes(epk, toPub), 'sendbloc/message/v1', 32);
-}
+const digest = (to, epk, m) => 'SendBloc message v2\n' + bytesToHex(sha256(utf8ToBytes(JSON.stringify([to, epk, m.id, m.from, m.ts, m.body]))));
+const messageKey = (priv, pub, epk, to) => hkdf(sha256, secp256k1.getSharedSecret(priv, pub).slice(1), hexToBytes(epk + to), 'sendbloc/message/v2', 32);
 
-// One-time sender key per message. The sender's address and wallet signature travel inside the
-// ciphertext, so the relay does not see who sent it and the recipient can prove who did.
-export async function seal(me, to, toPubHex, id, body) {
-  const ePriv = x25519.utils.randomPrivateKey(), epk = x25519.getPublicKey(ePriv), toPub = hexToBytes(toPubHex);
-  const inner = { id, from: me.address, body };
-  inner.sig = me.sign(digest(to, bytesToHex(epk), inner));
-  const box = await encrypt(messageKey(ePriv, toPub, epk, toPub), pad(utf8ToBytes(JSON.stringify(inner))), epk);
-  return b64(concatBytes(new Uint8Array([1]), epk, box));
+// Each event is signed by a key used once and thrown away. The real sender and their wallet
+// signature are inside the ciphertext.
+export async function seal(me, to, box, { id, ts, body }) {
+  const ePriv = secp256k1.utils.randomPrivateKey(), epk = bytesToHex(schnorr.getPublicKey(ePriv));
+  const inner = { id, from: me.pub, ts, body };
+  inner.sig = me.sign(digest(to, epk, inner));
+  const ct = await encrypt(messageKey(ePriv, to, epk, to), pad(utf8ToBytes(JSON.stringify(inner))), hexToBytes(epk));
+  const now = Math.floor(Date.now() / 1000), blur = new DataView(randomBytes(4).buffer).getUint32(0) % 86400;
+  // The public timestamp is moved back by up to a day. Relays that support it delete the event after 30 days.
+  const ev = { pubkey: epk, created_at: now - blur, kind: GIFT_WRAP, tags: [['p', box], ['expiration', String(now - blur + 30 * 86400)]], content: b64(concatBytes(new Uint8Array([2]), ct)) };
+  const h = eventHash(ev);
+  return { id: bytesToHex(h), ...ev, sig: bytesToHex(schnorr.sign(h, ePriv)) };
 }
-export async function open(me, env) {
-  const raw = unb64(env);
-  if (raw[0] !== 1) throw new Error('Unknown message version');
-  const epk = raw.slice(1, 33);
-  const plain = await decrypt(messageKey(me.boxPriv, epk, epk, hexToBytes(me.pub)), raw.slice(33), epk);
+const eventHash = e => sha256(utf8ToBytes(JSON.stringify([0, e.pubkey, e.created_at, e.kind, e.tags, e.content])));
+export async function open(me, ev) {
+  if (bytesToHex(eventHash(ev)) !== ev.id || !schnorr.verify(ev.sig, ev.id, ev.pubkey)) throw new Error('Bad event');
+  const raw = unb64(ev.content);
+  if (raw[0] !== 2) throw new Error('Unknown message version');
+  const plain = await decrypt(messageKey(me.priv, '02' + ev.pubkey, ev.pubkey, me.pub), raw.slice(1), hexToBytes(ev.pubkey));
   const m = JSON.parse(new TextDecoder().decode(unpad(plain)));
-  if (!signedBy(m.from, digest(me.address, bytesToHex(epk), m), m.sig)) throw new Error('Bad sender signature');
+  if (!isPub(m.from) || !signedBy(m.from, digest(me.pub, ev.pubkey, m), m.sig)) throw new Error('Bad sender signature');
   return m;
 }
 

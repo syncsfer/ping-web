@@ -98,7 +98,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
       <li><strong>Contact lists:</strong> Your contacts are stored locally on your device, encrypted at rest. We do not have access to who you communicate with.</li>
       <li><strong>Phone numbers or email addresses:</strong> SendBloc uses wallet-based identity exclusively. We never request, collect, or store phone numbers, email addresses, or any government-issued identification.</li>
       <li><strong>Location data:</strong> We do not collect GPS coordinates, IP-based geolocation, or any location metadata.</li>
-      <li><strong>Message metadata:</strong> The Waku relay protocol is designed to minimize metadata exposure. We do not log sender/recipient pairs, message timestamps, or communication patterns.</li>
+      <li><strong>Message metadata:</strong> Relays never receive sender or recipient wallet addresses. Relay operators can see the IP address of a connecting device and when it connects. We do not log sender/recipient pairs, message timestamps, or communication patterns.</li>
       <li><strong>Biometric data:</strong> We do not collect fingerprints, face scans, voice prints, or any biometric identifiers.</li>
       <li><strong>Browsing history:</strong> We do not track your activity outside of the SendBloc application.</li>
     </ul>
@@ -110,7 +110,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>When you generate a wallet, your public key is broadcast to the decentralized network to enable others to initiate encrypted communication with you. This is inherent to the protocol and cannot be attributed to a real-world identity without additional information that we do not collect.</p>
 
     <h3>3.2 Encrypted Message Relay Data</h3>
-    <p>Messages are relayed through the Waku protocol in encrypted form. Relay nodes temporarily hold encrypted message payloads to facilitate delivery. These payloads are indecipherable without the recipient's private key and are purged from relay nodes after delivery or a maximum retention period of 30 days.</p>
+    <p>Messages are relayed in encrypted form through independent public relays on the Nostr network, which SendBloc does not operate. Relays hold encrypted message payloads so they can be delivered. These payloads are indecipherable without the recipient's private key. Each one asks relays to delete it after 30 days, but we cannot guarantee that every relay does.</p>
 
     <h3>3.3 Crash Reports (Opt-In Only)</h3>
     <p>If you explicitly opt in, anonymized crash reports may be sent to help us improve application stability. These reports contain no personally identifiable information, no message content, and no wallet addresses. You can disable this at any time in Settings.</p>
@@ -133,7 +133,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>All private keys, message history, and contact data are stored locally on your device, encrypted at rest using your device's native encryption capabilities. SendBloc does not maintain server-side copies of your data.</p>
 
     <h3>5.2 Decentralized Relay</h3>
-    <p>Encrypted message payloads are temporarily stored on Waku relay nodes during the delivery process. These nodes are operated by a decentralized network of participants and do not have access to message content.</p>
+    <p>Encrypted message payloads are stored on independent public relays so they can be delivered. These relays are operated by third parties and do not have access to message content.</p>
 
     <h3>5.3 No Central Database</h3>
     <p>SendBloc does not operate a central user database. There is no server containing a list of users, their contacts, or their message history. This architecture makes large-scale data breaches structurally impossible.</p>
@@ -143,7 +143,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>The following third-party infrastructure is used:</p>
     <ul>
       <li><strong>Ethereum blockchain:</strong> For on-chain key verification and NFT transactions. Governed by the Ethereum protocol's own transparency and immutability guarantees.</li>
-      <li><strong>Waku relay network:</strong> For message relay. Operated by a decentralized network of node operators under the Waku protocol specification.</li>
+      <li><strong>Nostr relays:</strong> For message relay. Operated by independent third parties under their own policies.</li>
       <li><strong>IPFS (optional):</strong> For decentralized file storage if enabled by the user. Files are encrypted before upload.</li>
     </ul>
 

@@ -71,3 +71,4 @@ hr{border:0;border-top:1px solid var(--line);width:100%}
   .shell{grid-template-columns:minmax(0,1fr)}.side{border:0}.shell>main{display:none}
   .in-chat .side{display:none}.in-chat>main{display:flex}.back{display:block}
 }
+.dot{width:10px;height:10px;flex:none;border-radius:50%;background:var(--bad)}.dot.up{background:var(--safe)}

@@ -1,11 +1,11 @@
-// End to end: iPhone, iPad and the real Chrome extension talk through the real API and a local Redis.
+// End to end: iPhone, iPad and the real Chrome extension talk through three local relays.
 const { chromium, devices } = require('playwright');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const assert = require('node:assert'); const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
 const PORT = 3900, SITE = 'http://localhost:' + PORT, OUT = process.env.SHOTS;
 const PW = 'correct horse 9';
 const step = s => console.log('ok  ' + s);
-const call = async (op, data) => { const r = await fetch(SITE + '/api/v1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, ...data }) }); return { status: r.status, ...(await r.json()) }; };
+const relayLog = async () => (await fetch(SITE + '/relay-log')).json();
 
 async function create(page) {
   await page.getByRole('button', { name: 'Create a new wallet' }).click();
@@ -14,14 +14,14 @@ async function create(page) {
   for (const i of [2, 6, 10]) await page.getByLabel(`Word ${i + 1}`, { exact: true }).fill(words[i]);
   await page.getByLabel(/^Password for/).fill(PW); await page.getByLabel('Repeat password').fill(PW);
   await page.getByRole('button', { name: 'Finish' }).click();
-  await page.getByRole('button', { name: 'Share my address' }).click();
+  await page.getByRole('button', { name: 'Share my code' }).click();
   const address = await page.locator('.sheet .addr').textContent();
   await page.getByRole('button', { name: 'Close' }).click();
   return { words: words.join(' '), address };
 }
 async function add(page, address, name) {
   await page.getByRole('button', { name: 'New conversation' }).click();
-  await page.getByLabel('Wallet address').fill(address); await page.getByLabel(/^Name/).fill(name);
+  await page.getByLabel('Contact code or invite link').fill(address); await page.getByLabel(/^Name/).fill(name);
   await page.getByRole('button', { name: 'Start chat' }).click();
   await page.getByLabel('Message', { exact: true }).waitFor();
 }
@@ -30,18 +30,17 @@ const sees = (page, t) => page.locator('.msg p', { hasText: t }).waitFor({ timeo
 const shot = (page, n) => OUT && page.screenshot({ path: `${OUT}/${n}.png` });
 
 (async () => {
-  execFileSync('node', ['scripts/build.mjs', 'extension'], { env: { ...process.env, SITE } });
   const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise(r => srv.stdout.once('data', r));
   const errors = []; let browser, ext;
-  const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => m.type() === 'error' && !/status of (4|5)|ERR_INTERNET_DISCONNECTED/.test(m.text()) && errors.push(n + ': ' + m.text())); p.on('dialog', d => d.accept()); };
+  const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => m.type() === 'error' && !/WebSocket connection|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED/.test(m.text()) && errors.push(n + ': ' + m.text())); p.on('dialog', d => d.accept()); };
   try {
     browser = await chromium.launch();
     const phoneCtx = await browser.newContext(devices['iPhone 14']); const phone = await phoneCtx.newPage(); watch(phone, 'iphone');
     await phone.goto(SITE + '/app/'); await shot(phone, 'iphone-welcome');
-    const alice = await create(phone); step('iPhone: wallet created and registered');
+    const alice = await create(phone); step('iPhone: wallet created');
 
-    const extDir = path.resolve('dist/extension');
+    const extDir = path.resolve('dist/test-extension' + PORT);
     ext = await chromium.launchPersistentContext(fs.mkdtempSync(os.tmpdir() + '/sb-'), { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`], viewport: { width: 1100, height: 720 } });
     const sw = ext.serviceWorkers()[0] || await ext.waitForEvent('serviceworker'); const extId = new URL(sw.url()).host;
     const desk = await ext.newPage(); watch(desk, 'extension'); await desk.goto(`chrome-extension://${extId}/index.html`);
@@ -77,25 +76,30 @@ const shot = (page, n) => OUT && page.screenshot({ path: `${OUT}/${n}.png` });
     await phoneCtx.setOffline(true); await phone.locator('.conv', { hasText: 'Bob' }).first().click(); await say(phone, 'Sent offline'); await phone.getByText(/Not sent/).waitFor({ timeout: 20000 });
     await phoneCtx.setOffline(false); await phone.getByText(/Not sent/).click(); await desk.locator('.conv', { hasText: 'Sent offline' }).waitFor({ timeout: 20000 }); step('offline send fails visibly and retries');
 
-    await desk.goto('about:blank'); await say(phone, 'Are you there?'); await phone.locator('.msg', { hasText: 'Are you there?' }).getByText('Sent').waitFor();
+    await desk.waitForTimeout(1000); await desk.goto('about:blank'); await say(phone, 'Are you there?'); await phone.locator('.msg', { hasText: 'Are you there?' }).getByText('Sent').waitFor();
     await sw.evaluate(() => check()); assert.equal(await sw.evaluate(() => chrome.action.getBadgeText({})), '1'); step('extension badge counts new messages while closed');
 
-    // API abuse
+    // What the relays saw
     const a = alice.address.toLowerCase(), b = bob.address.toLowerCase();
-    assert.equal((await call('inbox', { token: 'x.y.z' })).status, 401);
-    const { token } = await sw.evaluate(async () => (await chrome.storage.local.get('bg')).bg); assert.equal((await call('inbox', { token })).status, 200);
-    assert.equal((await call('inbox', { token: token.replace(b, a) })).status, 401);
-    assert.equal((await call('login', { address: a, ts: Date.now(), sig: '0x' + '11'.repeat(65) })).status, 401);
-    const k = await call('key', { address: b }); assert.equal((await call('register', { address: a, pub: k.pub, sig: k.sig })).status, 401);
-    assert.equal((await call('delete', { address: a, ts: Date.now(), sig: k.sig })).status, 401);
-    assert.equal((await call('subscribe', { token, sub: { endpoint: 'https://169.254.169.254/x', keys: { p256dh: 'a', auth: 'b' } } })).status, 400);
-    assert.equal((await call('send', { to: a, env: 'A'.repeat(60000) })).status, 413); assert.equal((await call('send', { to: a, env: 'AAAA' })).status, 200);
-    assert.equal((await call('constructor')).status, 400); assert.equal((await call('pushkey')).status, 200);
-    const box = await call('inbox', { token }); const raw = JSON.stringify(box) + Buffer.concat(box.items.map(i => Buffer.from(i.env, 'base64'))).toString('latin1');
-    for (const s of ['Hi Bob', 'Group hello', a]) assert(!raw.includes(s), 'relay can see ' + s); step('forged, tampered and oversized requests rejected; stored data shows no text or sender');
+    const log = await relayLog(), all = JSON.stringify(log), sent = [...new Map(log.filter(m => m[0] === 'EVENT').map(m => [m[1].id, m[1]])).values()];
+    const { bech32 } = await import('@scure/base'); const people = [alice, bob, carol].map(p => Buffer.from(bech32.fromWords(bech32.decode(p.address, 100).words)).toString('hex'));
+    const bin = Buffer.concat(sent.map(e => Buffer.from(e.content, 'base64'))).toString('latin1');
+    for (const x of [...people, ...people.map(p => p.slice(2)), alice.address, 'Hi Bob', 'Group hello', 'Weekend', 'Carol']) assert(!all.includes(x) && !bin.includes(x), 'relays can see ' + x);
+    assert.equal(new Set(sent.map(e => e.pubkey)).size, sent.length); assert.equal(new Set(sent.map(e => e.content.length)).size, 1); assert(sent.every(e => e.kind === 1059 && e.tags.length === 2));
+    step(`metadata: ${sent.length} messages, ${sent.length} different sender keys, one size, no identities, names or text`);
 
-    await phone.getByRole('button', { name: 'Back' }).click(); await phone.getByRole('button', { name: 'Settings' }).click(); await phone.getByRole('button', { name: 'Delete account' }).click();
-    await phone.getByRole('button', { name: 'Create a new wallet' }).waitFor(); assert.equal((await call('key', { address: a })).status, 404); step('delete account removes server data');
+    // Hostile traffic to a mailbox: junk, and a replay of a real message to a different mailbox
+    const { WebSocket } = require('ws'); const { schnorr } = require('@noble/curves/secp256k1'); const crypto = require('node:crypto');
+    const forge = (box, content) => { const k = crypto.randomBytes(32), e = { pubkey: Buffer.from(schnorr.getPublicKey(k)).toString('hex'), created_at: Math.floor(Date.now() / 1000), kind: 1059, tags: [['p', box]], content }; e.id = crypto.createHash('sha256').update(JSON.stringify([0, e.pubkey, e.created_at, e.kind, e.tags, e.content])).digest('hex'); e.sig = Buffer.from(schnorr.sign(e.id, k)).toString('hex'); return e; };
+    const count = await carolP.locator('.msg').count(), ws = new WebSocket('ws://localhost:' + (PORT + 2)); await new Promise(r => ws.on('open', r));
+    for (const box of new Set(sent.map(e => e.tags[0][1]))) for (const c of ['junk', 'AgAA', sent[0].content]) ws.send(JSON.stringify(['EVENT', forge(box, c)]));
+    await new Promise(r => setTimeout(r, 1000)); ws.close(); assert.equal(await carolP.locator('.msg').count(), count); step('forged and replayed messages are ignored');
+
+    for (const n of [1, 2]) await fetch(SITE + '/relay-stop/' + n);
+    await phone.getByRole('button', { name: 'Back' }).click(); await phone.locator('.conv', { hasText: 'Weekend' }).click(); await say(phone, 'Two relays are down'); await sees(carolP, 'Two relays are down'); step('still delivers with 2 of 3 relays down');
+
+    await phone.getByRole('button', { name: 'Back' }).click(); await phone.getByRole('button', { name: 'Settings' }).click(); await shot(phone, 'relays'); await phone.getByRole('button', { name: 'Remove account' }).click();
+    await phone.getByRole('button', { name: 'Create a new wallet' }).waitFor(); assert.equal(await phone.evaluate(async () => localStorage.length + (await indexedDB.databases()).length), 0); step('removing the account erases the device');
     assert.deepEqual(errors, []); step('no page errors or CSP violations'); console.log('\nALL PASSED');
   } catch (e) { console.error(e, errors); process.exitCode = 1; }
   finally { await browser?.close(); await ext?.close(); srv.kill(); }

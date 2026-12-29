@@ -17,12 +17,14 @@ export class Chat {
     this.heard = {};    // person -> when we last received from them
     this.listening = {}; // person -> when we began watching their mailbox
     this.avatars = {};  // person -> profile { t: when it was set, d: picture, u: username, g: is a guest }
+    this.reads = {};    // conversation -> person -> time of the newest message of ours they've read
+    this.told = {};     // the same for what we've read of theirs
     this.outbox = [];   // group changes still to be delivered
     this.early = [];    // requests to join a group this device hasn't heard about yet
     this.invite = {};   // our short code, and when relays were last given it
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
-    this.queue = Promise.resolve(); this.lastActivity = Date.now();
+    this.queue = Promise.resolve(); this.lastActivity = this.opened = Date.now();
   }
   async start() {
     this.db = await openDb(this.me);
@@ -50,15 +52,15 @@ export class Chat {
     this.week = C.weekOf(now());
     this.timer = setInterval(() => { if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); }, 60000);
   }
-  stop() { clearInterval(this.timer); clearTimeout(this.saveTimer); this.pool?.close(); }
+  stop() { clearInterval(this.timer); clearTimeout(this.saveTimer); clearTimeout(this.readTimer); this.pool?.close(); }
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told });
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
-    await shareWithBackground({ relays: allRelays(), boxes, seen: Object.keys(this.events).filter(e => this.events[e] > now() - 3 * DAY), since: now() - DAY });
+    await shareWithBackground({ relays: allRelays(), boxes, seen: Object.keys(this.events).filter(e => this.events[e] > now() - 3 * DAY), since: now() - DAY, silent: localStorage.alerts === 'off' });
   }
   index(m) { this.seen.add(m.from + m.id); (this.msgs[m.conv] ||= []).push(m); }
 
@@ -81,6 +83,7 @@ export class Chat {
     for (const p of [this.me.pub, ...this.people()]) {
       const isNew = (this.listening[p] || t) >= last;
       add(isNew ? fresh : old, isNew ? oldest : resume, w => C.pairBox(this.me, p, this.me.pub, w));
+      add(isNew ? fresh : old, isNew ? oldest : resume, w => C.quietBox(this.me, p, this.me.pub, w));
     }
     const out = [];
     for (const [list, since] of [[old, resume], [fresh, oldest]]) for (let i = 0; i < list.length; i += 100) out.push({ kinds: [1059], '#p': list.slice(i, i + 100), since });
@@ -92,6 +95,7 @@ export class Chat {
     const b = m.body, mine = m.from === this.me.pub;
     if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b) return;
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
+    if (b.read) return this.takeRead(m, mine);
     if (b.join || b.nojoin) return this.takeJoin(m, mine);
     const g = b.g && !b.g.members && C.readGroup(b.g);
     if (g) { if (!await this.takeGroup(g, m, mine)) return; }
@@ -116,15 +120,57 @@ export class Chat {
     if (c.state === 'blocked' || (!mine && this.convs[m.from]?.state === 'blocked')) return;
     if (mine) c.state = 'ok';
     const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Math.min(m.ts, Date.now()), status: 'sent' };
+    if (m.ts > msg.ts) msg.at = m.ts; // their clock is ahead of ours; receipts use their time
     this.index(msg);
     this.msgs[conv].sort((x, y) => x.ts - y.ts);
-    if (!mine && !(this.active === conv && !document.hidden)) c.unread++;
+    const looking = this.active === conv && !document.hidden;
+    if (!mine && !looking && !(this.told[conv]?.[m.from] >= m.ts)) { c.unread++; if (m.ts > this.opened - 5 * 60000) this.onNew?.(conv); }
+    if (looking) this.readSoon();
     await this.db.put('m:' + m.from + m.id, msg);
     this.watchPeople();
     this.onChange();
   }
   // Duplicates and junk are recorded too, so they aren't counted as new later.
   saveSoon() { this.saveTimer ||= setTimeout(() => { this.saveTimer = 0; this.save().catch(() => {}); }, 300); }
+
+  // Read receipts. Each author learns only how far their own messages have been read, and only from people
+  // who accepted the conversation. Our other devices are told too, so their unread counts clear.
+  get receipts() { return localStorage.receipts !== 'off'; }
+  readSoon() { clearTimeout(this.readTimer); this.readTimer = setTimeout(() => this.markRead(this.active).catch(() => {}), 800); }
+  async markRead(conv) {
+    const c = this.convs[conv];
+    if (!c || c.state !== 'ok' || document.hidden) return;
+    const told = this.told[conv] ||= {}, news = {};
+    for (const m of this.msgs[conv] || []) if (C.isPub(m.from) && m.from !== this.me.pub) { const t = m.at || m.ts; if (t > (told[m.from] || 0)) news[m.from] = told[m.from] = t; }
+    if (!Object.keys(news).length) return;
+    const group = conv.startsWith('g:');
+    if (this.receipts) for (const [p, t] of Object.entries(news)) if (this.convs[p]?.state !== 'blocked') this.post([p], { read: { c: group ? conv : '', t } });
+    this.post([this.me.pub], { read: { c: conv, all: news } });
+    await this.save();
+  }
+  async takeRead(m, mine) {
+    const r = m.body.read, group = String(r.c).startsWith('g:');
+    if (mine) {
+      if (typeof r.c !== 'string' || r.c.length > 70 || !r.all) return;
+      const told = this.told[r.c] ||= {};
+      for (const [p, t] of Object.entries(r.all)) if (C.isPub(p) && Number.isFinite(t)) told[p] = Math.max(told[p] || 0, t);
+      const c = this.convs[r.c];
+      if (c?.unread) c.unread = Math.min(c.unread, (this.msgs[r.c] || []).filter(x => C.isPub(x.from) && x.from !== this.me.pub && !(told[x.from] >= (x.at || x.ts))).length);
+    } else {
+      const conv = group ? r.c : m.from;
+      if (!Number.isFinite(r.t) || !this.people().includes(m.from) || conv.length > 70) return;
+      const known = this.convs[conv];
+      if (group && known && !known.members.includes(m.from)) return;
+      const reads = this.reads[conv] ||= {};
+      reads[m.from] = Math.max(reads[m.from] || 0, r.t);
+    }
+    this.onChange();
+  }
+  // How many people have read one of our messages, and how many could.
+  readBy(m) {
+    const c = this.convs[m.conv], who = m.conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [m.conv];
+    return { n: who.filter(p => this.reads[m.conv]?.[p] >= (m.at || m.ts)).length, of: who.length };
+  }
 
   // Pictures travel inside encrypted messages, so relays never see them.
   async takeAvatar(from, av) {
@@ -313,7 +359,7 @@ export class Chat {
     try {
       while (this.outbox.length) {
         const { to, id, ts, body } = this.outbox[0], av = body.join && to !== this.me.pub ? this.avatarFor(to) : null;
-        await this.pool.publish(await C.seal(this.me, to, this.boxFor(to), { id, ts, body: av ? { ...body, av } : body }));
+        await this.pool.publish(await C.seal(this.me, to, this.boxFor(to, !body.join, !!body.read), { id, ts, body: av ? { ...body, av } : body }));
         if (av) this.avSent[to] = { t: av.t, at: now() };
         this.outbox.shift(); this.saveSoon();
       }
@@ -328,9 +374,9 @@ export class Chat {
     await this.deliver(m);
   }
   // The private pair mailbox is used only while we know the other side is watching it.
-  boxFor(to) {
-    const w = C.weekOf(now());
-    return to === this.me.pub || this.heard[to] > Date.now() - 14 * DAY * 1000 ? C.pairBox(this.me, this.me.pub, to, w) : C.introBox(to, w);
+  boxFor(to, quiet = false, always = false) {
+    const w = C.weekOf(now()), box = quiet ? C.quietBox : C.pairBox;
+    return always || to === this.me.pub || this.heard[to] > Date.now() - 14 * DAY * 1000 ? box(this.me, this.me.pub, to, w) : C.introBox(to, w);
   }
   async deliver(m) {
     m.status = 'sending'; delete m.error; this.onChange();
@@ -354,10 +400,10 @@ export class Chat {
     this.onChange();
   }
   async openConv(conv) {
-    this.active = conv;
+    this.active = conv; this.readSoon();
     if (conv && this.convs[conv].unread) { this.convs[conv].unread = 0; await this.save(); }
   }
-  async update(conv, patch) { Object.assign(this.convs[conv], patch); this.watchPeople(); await this.save(); this.onChange(); }
+  async update(conv, patch) { Object.assign(this.convs[conv], patch); if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); }
   async clear(conv) {
     for (const m of this.msgs[conv] || []) await this.db.del('m:' + m.from + m.id);
     delete this.msgs[conv];

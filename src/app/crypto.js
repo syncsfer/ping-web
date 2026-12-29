@@ -73,6 +73,8 @@ function label(secret, info) {
   return labels.get(k);
 }
 export const introBox = (pub, week) => label(hexToBytes(pub), `sendbloc/intro/v2/${week}`);
+// Read receipts and group changes go here, so the extension doesn't mistake them for messages. Relays can't tell the two apart.
+export const quietBox = (me, from, to, week) => label(me.pairSecret(from === me.pub ? to : from), `sendbloc/quiet/v1/${from}/${to}/${week}`);
 export const pairBox = (me, from, to, week) => label(me.pairSecret(from === me.pub ? to : from), `sendbloc/box/v2/${from}/${to}/${week}`);
 
 async function aes(key, usage) { return crypto.subtle.importKey('raw', key, 'AES-GCM', false, [usage]); }

@@ -5,6 +5,7 @@ import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE 
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
 import { photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
+import { alertAbout, alertsOn, canAlert, clearAlerts, onAlertClick, turnOnAlerts } from './notify.js';
 
 const root = document.getElementById('app');
 let chat, view = null, sheet = null;
@@ -196,7 +197,7 @@ function claimWindow() {
 async function begin(phrase) {
   await claimWindow();
   if (vaultMode() !== 'device') await unlocked.set(phrase);
-  chat = new Chat(phrase, render);
+  chat = new Chat(phrase, render); chat.onNew = onNew;
   await chat.start();
   render(); followLink();
 }
@@ -232,12 +233,21 @@ function sidebar() {
     h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
       icon('New conversation', '+', () => openSheet(() => newChat())), icon('Settings', '⚙', () => openSheet(settings))),
     isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'You’re a guest. Your chats exist only here and can be lost if this browser’s data is cleared.'), btn('Save account', saveAccount)),
+    !isGuest() && canAlert && !isExtension && ids.length > 0 && Notification.permission === 'default' && !localStorage.alertsAsked && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'Get an alert when a message arrives?'),
+      btn('Turn on', async () => { const on = await turnOnAlerts(); localStorage.alertsAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), btn('Not now', () => { localStorage.alertsAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     h('div', { class: 'convs' }, ids.length ? ids.map(row) : h('div', { class: 'first' }, h('p', {}, 'Share your contact code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat())))));
 }
 // Show the new chat before saving, so nothing typed can go to the previous one.
-async function go(id) { view = id; const saved = chat.openConv(id); render(); if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
+async function go(id) {
+  view = id; const saved = chat.openConv(id); render();
+  if (chat.receipts && !localStorage.told && chat.convs[id]?.state === 'ok' && chat.msgs[id]?.some(m => C.isPub(m.from) && m.from !== chat.me.pub)) { localStorage.told = 1; toast('People can see when you’ve read their messages. You can turn this off in Settings.'); }
+  if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
 const grow = b => { b.style.height = 'auto'; b.style.height = Math.min(b.scrollHeight + 2, 140) + 'px'; };
+function receipt(m) {
+  const { n, of } = chat.receipts ? chat.readBy(m) : { n: 0 };
+  return !n ? 'Sent' : of === 1 ? 'Read' : n === of ? 'Read by everyone' : `Read by ${n}`;
+}
 const people = c => c.members.filter(p => !c.gone?.includes(p)).length;
 function noticeText({ kind, who, name }) {
   const me = chat.me.pub, names = who.map(p => p === me ? 'You' : personName(p)).join(', '), was = who.length > 1 || who[0] === me ? 'were' : 'was';
@@ -252,7 +262,7 @@ function conversation() {
   };
   const bubble = m => { if (m.notice) return h('p', { class: 'notice' }, noticeText(m.notice)); const mine = m.from === chat.me.pub; return h('div', { class: 'msg' + (mine ? ' mine' : '') },
     group && !mine && h('span', { class: 'who' }, personName(m.from)), h('p', {}, m.text),
-    h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : time(m.ts) + (mine ? ' · Sent' : ''))); };
+    h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : time(m.ts) + (mine ? ' · ' + receipt(m) : ''))); };
   const compose = c.state === 'left' ? h('div', { class: 'request' }, h('p', {}, 'You’re no longer in this group.'), btn('Delete this chat', async () => { await chat.clear(id); view = null; render(); }))
     : c.state === 'joining' ? h('div', { class: 'request' }, h('p', { role: 'status' }, c.refused === 'full' ? `This group is full. Groups can have up to ${MAX_GROUP} people.` : c.refused ? 'This link no longer works. Ask for a new one.' : 'Asking to join. You’ll be let in automatically when the group’s admin has SendBloc open.'), btn('Cancel', async () => { await chat.leaveGroup(id); view = null; render(); }))
     : c.state === 'request'
@@ -423,8 +433,27 @@ async function removeAccount() {
   await chat.erase();
   await clearVault(); await shareWithBackground(null); await unlocked.clear(); location.hash = ''; location.reload();
 }
-const notifications = () => [h('h3', {}, 'Notifications'), h('p', { class: 'muted' }, isExtension ? 'Chrome checks for new messages every minute while it’s open.'
-  : 'New messages appear while SendBloc is open. Alerts while it’s closed would need a central server that knows when you get messages, so there aren’t any here.' + (isApple ? '' : ' The Chrome extension can alert you.'))];
+const choice = (label, note, on, change) => h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: on, onchange: e => change(e.target) }), h('span', {}, label, h('small', { class: 'muted' }, note)));
+const notifications = () => [h('h3', {}, 'Notifications'),
+  canAlert && choice('Alert me about new messages', isExtension ? 'Chrome also checks once a minute while SendBloc is closed.' : 'Works while SendBloc is open in a tab or window, even in the background.', alertsOn(), async box => {
+    if (!box.checked) localStorage.alerts = 'off';
+    else if (!await turnOnAlerts()) { box.checked = false; toast('Notifications are blocked. Allow them for this site in your browser’s settings.'); return; }
+    await chat.save(); openSheet(settings);
+  }),
+  alertsOn() && choice('Show who it’s from', 'Names can then appear on your lock screen. Alerts never include the message.', localStorage.alertNames === 'on', box => { localStorage.alertNames = box.checked ? 'on' : 'off'; }),
+  !isExtension && h('p', { class: 'muted' }, (isApple ? 'iPhone and iPad pause SendBloc when you leave it, so alerts can’t arrive until you open it again.' : 'There are no alerts once SendBloc is fully closed. The Chrome extension can still alert you then, as long as Chrome is open.') + ' Alerts to a closed app need a server that knows when you get messages, and there isn’t one here.'),
+  h('h3', {}, 'Read receipts'), choice('Send read receipts', 'People see when you’ve read their messages, and you see when they’ve read yours. If you turn this off, you won’t see theirs either.', chat.receipts, box => { localStorage.receipts = box.checked ? 'on' : 'off'; render(); })];
+function onNew(conv) {
+  if (!document.hidden && (document.hasFocus() || view === conv)) return;
+  alertAbout(conv, (n, convs) => {
+    const c = chat.convs[convs[0]];
+    if (convs.length === 1 && c.state === 'request') return 'New message request';
+    const what = n === 1 ? 'New message' : n + ' new messages';
+    return localStorage.alertNames === 'on' && convs.length === 1 ? `${what} ${convs[0].startsWith('g:') ? 'in' : 'from'} ${convName(convs[0])}` : what;
+  });
+}
+onAlertClick(conv => { if (chat && conv && chat.convs[conv]) { closeSheet(); go(conv); } });
+addEventListener('focus', clearAlerts);
 if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
 
 function followLink() {
@@ -436,7 +465,7 @@ function followLink() {
   openSheet(() => join ? joinSheet(join) : newChat(link));
 }
 addEventListener('hashchange', followLink);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { if (view) chat.openConv(view).then(render); chat.wake(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { clearAlerts(); if (view) chat.openConv(view).then(render); chat.wake(); } });
 addEventListener('online', () => chat?.wake());
 
 (async () => {

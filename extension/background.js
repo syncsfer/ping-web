@@ -25,9 +25,9 @@ async function check() {
   const found = new Set();
   await Promise.all(bg.relays.map(u => ask(u, bg, found)));
   await chrome.action.setBadgeText({ text: found.size ? String(found.size) : '' });
-  if (found.size > notified) chrome.notifications.create('new', { type: 'basic', iconUrl: 'icon-128.png', title: 'SendBloc', message: 'New encrypted message' });
+  if (found.size > notified && !bg.silent) chrome.notifications.create('new', { type: 'basic', iconUrl: 'icon-128.png', title: 'SendBloc', message: 'New encrypted message' });
   if (found.size) await chrome.storage.local.set({ notified: Math.max(found.size, notified) });
 }
 chrome.alarms.onAlarm.addListener(() => check().catch(() => {}));
 chrome.storage.onChanged.addListener(c => { if (c.bg) { chrome.action.setBadgeText({ text: '' }); chrome.storage.local.set({ notified: 0 }); } });
-chrome.notifications.onClicked.addListener(() => { chrome.notifications.clear('new'); chrome.tabs.create({ url: 'index.html' }); });
+chrome.notifications.onClicked.addListener(id => { if (id !== 'new') return; chrome.notifications.clear('new'); chrome.tabs.create({ url: 'index.html' }); });

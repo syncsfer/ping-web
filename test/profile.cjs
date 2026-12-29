@@ -3,7 +3,7 @@ const { chromium, devices } = require('playwright'); const { spawn, execFileSync
 const PORT = 3990, SITE = 'http://localhost:' + PORT, PW = 'correct horse 9', T = fs.mkdtempSync(os.tmpdir() + '/sbp-'), CAM = T + '/cam.y4m', step = s => console.log('ok  ' + s);
 const film = async text => { await QR.toFile(T + '/q.png', text, { width: 420 }); execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-loop', '1', '-i', T + '/q.png', '-vf', 'pad=640:480:110:30:gray', '-pix_fmt', 'yuv420p', '-frames:v', '8', CAM]); };
 const btn = (p, n) => p.getByRole('button', { name: n, exact: true });
-async function words(p) { await p.getByLabel(/^Password for/).fill(PW); await p.getByLabel('Repeat password').fill(PW); }
+async function words(p) { }
 async function create(p) { await btn(p, 'Create a new wallet').click(); const w = await p.locator('.phrase li').allTextContents(); await btn(p, 'I wrote them down').click(); for (const i of [2, 6, 10]) await p.getByLabel(`Word ${i + 1}`, { exact: true }).fill(w[i]); await words(p); await btn(p, 'Finish').click(); await btn(p, 'Share my code').click(); const code = await p.locator('.sheet .addr').textContent(); await btn(p, 'Close').click(); return { code, words: w.join(' ') }; }
 const say = async (p, t) => { await p.getByLabel('Message', { exact: true }).fill(t); await btn(p, 'Send').click(); };
 (async () => {

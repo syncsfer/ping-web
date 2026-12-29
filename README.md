@@ -22,4 +22,5 @@ After changing `src/app` or `extension`, run `npm run build:app` and commit `app
 - Mailboxes change weekly. The first-contact mailbox can be computed by anyone with the contact code. After a reply, a mailbox only the two people can compute is used.
 - Relays can see IP addresses, connection and arrival times, and which mailboxes one connection asks for. VPN or Tor hides the IP address.
 - Pictures are small JPEGs sent inside encrypted messages. They make that one message larger, which relays can notice. QR scanning runs on the device.
+- The phrase is encrypted on the device with a non-exportable browser key (stay signed in), a WebAuthn PRF secret (fingerprint or face), or PBKDF2 (password). Staying signed in relies on the device's own lock.
 - No forward secrecy: someone who obtains a recovery phrase can read messages still held by relays. Relays may ignore the 30 day expiry. Not independently audited.

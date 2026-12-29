@@ -1,7 +1,7 @@
 // Usernames and short invite codes, including attempts to take over a code.
 const { chromium, devices } = require('playwright'); const { spawn } = require('node:child_process'); const assert = require('node:assert'); const fs = require('node:fs'); const os = require('node:os'); const { WebSocket } = require('ws');
 const PORT = 4010, SITE = 'http://localhost:' + PORT, PW = 'correct horse 9', step = s => console.log('ok  ' + s), btn = (p, n) => p.getByRole('button', { name: n, exact: true });
-const words = async p => { await p.getByLabel(/^Password for/).fill(PW); await p.getByLabel('Repeat password').fill(PW); };
+const words = async p => { };
 async function create(p) { await btn(p, 'Create a new wallet').click(); const w = await p.locator('.phrase li').allTextContents(); await btn(p, 'I wrote them down').click(); for (const i of [2, 6, 10]) await p.getByLabel(`Word ${i + 1}`, { exact: true }).fill(w[i]); await words(p); await btn(p, 'Finish').click(); await btn(p, 'Share my code').click(); const code = await p.locator('.sheet .addr').textContent(); await btn(p, 'Close').click(); return { code, words: w.join(' ') }; }
 async function rename(p, u) { await btn(p, 'Settings').click(); await btn(p, 'Change').click(); await p.getByLabel(/^Username/).fill(u); await btn(p, 'Save username').click(); }
 const shortCode = async p => { const c = p.locator('.sheet .code', { hasText: /\.\w{5}-\w{5}$/ }); await c.waitFor(); await p.getByText('Sending your code').waitFor({ state: 'detached' }); return c.textContent(); };

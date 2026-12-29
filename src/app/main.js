@@ -2,6 +2,7 @@ import QR from 'qrcode';
 import * as C from './crypto.js';
 import { Chat, MAX_GROUP } from './chat.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
+import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
 import { photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
 
@@ -59,10 +60,25 @@ function form(fields, label, submit) {
   } }, fields, err, go);
 }
 const field = (label, props, hint) => h('label', { class: 'field' }, h('span', {}, label), h(props.rows ? 'textarea' : 'input', props), hint && h('small', {}, hint));
+let passkeys = false;
+const faceName = isApple ? 'Face ID or Touch ID' : 'Fingerprint, face or screen lock';
+// How SendBloc opens on this device. Only the password choice shows the password fields.
+function howToOpen(current = 'device') {
+  const pw = h('fieldset', { class: 'plain', hidden: current !== 'password', disabled: current !== 'password' }, newPassword());
+  const opt = (v, name, hint) => h('label', { class: 'opt' }, h('input', { type: 'radio', name: 'how', value: v, checked: v === current, onchange: () => { pw.hidden = pw.disabled = v !== 'password'; } }), h('span', {}, name, h('small', {}, hint)));
+  return h('fieldset', { class: 'plain' }, h('legend', {}, 'Opening SendBloc on this device'),
+    opt('device', 'Stay signed in', 'Opens right away. Anyone who can use this device can read your messages, so don’t pick this on a shared one.'),
+    passkeys && opt('passkey', faceName, 'Asks each time SendBloc is opened.'),
+    opt('password', 'Password', 'Type it each time SendBloc is opened.'), pw);
+}
 const newPassword = () => [
   field('Password for this device', { name: 'pw', type: 'password', minlength: 8, required: true, autocomplete: 'new-password' }, 'At least 8 characters. It unlocks SendBloc here and is never sent anywhere.'),
   field('Repeat password', { name: 'pw2', type: 'password', required: true, autocomplete: 'new-password' }),
 ];
+function readHow(f) {
+  const how = f.get('how');
+  return [how, how === 'password' ? readPassword(f) : ''];
+}
 function readPassword(f) {
   if (f.get('pw').length < 8) throw new Error('Use at least 8 characters.');
   if (f.get('pw') !== f.get('pw2')) throw new Error("The passwords don't match.");
@@ -88,10 +104,10 @@ function createWallet() {
 function confirmPhrase(phrase) {
   const words = phrase.split(' '), ask = [2, 6, 10];
   card(h('h1', {}, 'Check your words'), form([
-    ask.map(i => field(`Word ${i + 1}`, { name: 'w' + i, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' })), newPassword(),
+    ask.map(i => field(`Word ${i + 1}`, { name: 'w' + i, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' })), howToOpen(),
   ], 'Finish', async f => {
     for (const i of ask) if (f.get('w' + i).trim().toLowerCase() !== words[i]) throw new Error(`Word ${i + 1} doesn't match.`);
-    await finish(phrase, readPassword(f));
+    await finish(phrase, ...readHow(f));
   }), btn('Show the words again', () => createWalletAgain(phrase)));
 }
 function createWalletAgain(phrase) {
@@ -99,24 +115,44 @@ function createWalletAgain(phrase) {
 }
 function restore() {
   card(h('h1', {}, 'Use your recovery phrase'), h('p', {}, 'Enter the 12 words from SendBloc. Please don’t use the phrase of a wallet that holds money.'), form([
-    field('Recovery phrase', { name: 'phrase', rows: 3, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }), newPassword(),
+    field('Recovery phrase', { name: 'phrase', rows: 3, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }), howToOpen(),
   ], 'Continue', async f => {
     if (!C.validPhrase(f.get('phrase'))) throw new Error('That phrase isn’t valid. Check the spelling and order.');
-    await finish(C.cleanPhrase(f.get('phrase')), readPassword(f));
-  }), btn('Back', welcome));
+    await finish(C.cleanPhrase(f.get('phrase')), ...readHow(f));
+  }), btn('Back', () => hasVault() ? lockScreen() : welcome()));
 }
-async function finish(phrase, pw) {
-  localStorage.setItem('vault', JSON.stringify(await C.lockPhrase(phrase, pw)));
+async function finish(phrase, how, pw) {
+  await saveVault(how, phrase, pw);
+  localStorage.offered = 1;
   navigator.storage?.persist?.();
   await begin(phrase);
 }
-function lockScreen() {
-  card(h('h1', {}, 'Welcome back'), form([
+function lockScreen(problem = '') {
+  const mode = vaultMode(), words = btn('Use my 12 words', restore);
+  if (mode === 'password') return card(h('h1', {}, 'Welcome back'), form([
     field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password', autofocus: true }),
-  ], 'Unlock', async f => begin(await C.unlockPhrase(JSON.parse(localStorage.vault), f.get('pw')))),
-  btn('Forgot password', () => {
-    if (confirm('Remove SendBloc from this device? You need your 12 words to sign in again.')) { localStorage.removeItem('vault'); welcome(); }
-  }));
+  ], 'Unlock', async f => {
+    const phrase = await openVault(f.get('pw'));
+    await begin(phrase);
+    // Offered once to people who set a password before there was a choice.
+    if (!localStorage.offered && !sheet?.open) { localStorage.offered = 1; openSheet(() => changeOpening(phrase)); }
+  }), words);
+  const err = h('p', { class: 'error', role: 'alert' }, problem), open = async () => { err.textContent = ''; try { await begin(await openVault()); } catch (e) { err.textContent = e.message; } };
+  card(h('h1', {}, 'Welcome back'), err, mode === 'passkey' && btn('Unlock', open, 'primary'), words);
+  if (mode === 'passkey' && !sessionStorage.locked) open(); // some browsers need a tap first, so the button stays
+  sessionStorage.removeItem('locked');
+}
+// With a phrase the owner has just proved themselves; otherwise the current method is checked first.
+function changeOpening(phrase) {
+  const mode = vaultMode();
+  return { title: phrase ? 'Open SendBloc faster?' : 'Opening SendBloc', body: [form([
+    !phrase && mode === 'password' && field('Current password', { name: 'old', type: 'password', required: true, autocomplete: 'current-password' }), howToOpen(phrase ? 'device' : mode),
+  ], 'Save', async f => {
+    const [how, pw] = readHow(f), p = phrase || await openVault(f.get('old'));
+    await saveVault(how, p, pw);
+    if (how === 'device') await unlocked.clear(); else await unlocked.set(p);
+    closeSheet(); toast('Saved');
+  }), phrase && btn('Keep using my password', closeSheet)] };
 }
 
 // Two windows writing the same history would conflict, so one window is active at a time.
@@ -128,12 +164,12 @@ function claimWindow() {
 }
 async function begin(phrase) {
   await claimWindow();
-  await unlocked.set(phrase);
+  if (vaultMode() !== 'device') await unlocked.set(phrase);
   chat = new Chat(phrase, render);
   await chat.start();
   render(); followLink();
 }
-async function lock() { chat.stop(); await unlocked.clear(); location.reload(); }
+async function lock() { chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
 
 // Main screen
 let drafts = {};
@@ -288,9 +324,10 @@ function settings() {
   return { title: 'Settings', body: [
     h('div', { class: 'line' }, avatar(chat.me.pub), h('span', { class: 'grow' }, handle(chat.me.pub) || 'Your profile', h('small', {}, chat.username ? 'Username and picture' : 'Add a username and picture')), btn('Change', () => openSheet(picture))),
     h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'),
+    h('h3', {}, 'Opening SendBloc'), h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
     notifications(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there and enter your 12 words. Messages from the last 30 days sync across. Names you gave people and blocks don’t.'),
-    form([field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })], 'Show my 12 words', async f => {
-      const p = await C.unlockPhrase(JSON.parse(localStorage.vault), f.get('pw')); reveal.replaceChildren(h('ol', { class: 'phrase' }, p.split(' ').map(w => h('li', {}, w))));
+    form([vaultMode() === 'password' && field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })], 'Show my 12 words', async f => {
+      const p = await openVault(f.get('pw')); reveal.replaceChildren(h('ol', { class: 'phrase' }, p.split(' ').map(w => h('li', {}, w))));
     }), reveal,
     !isExtension && !isApple && [h('h3', {}, 'Chrome extension'), h('a', { class: 'btn', href: '/downloads/sendbloc-chrome.zip', download: true }, 'Download the extension')],
     blocked.length > 0 && [h('h3', {}, 'Blocked'), blocked.map(b => h('div', { class: 'line' }, h('span', { class: 'grow' }, convName(b)), btn('Unblock', async () => { await chat.update(b, { state: 'ok' }); openSheet(settings); })))],
@@ -306,12 +343,12 @@ function settings() {
     h('h3', {}, 'What stays private'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. Each one is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name, who you’re writing to or what you wrote.'),
     h('p', { class: 'muted' }, 'Relays can see your IP address and when you connect or send, as with any internet service. To hide that too, use a VPN or Tor Browser. Anyone with your contact code can see how many first messages arrive for you, but not who sent them.'),
     h('p', { class: 'muted' }, 'If someone gets your 12 words, they can read messages still stored on relays. Relays are asked to delete after 30 days but may not. This is beta software and has not had an independent security audit.'),
-    h('hr'), btn('Lock SendBloc', lock), btn('Remove account from this device', removeAccount, 'danger')] };
+    h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn('Remove account from this device', removeAccount, 'danger')] };
 }
 async function removeAccount() {
   if (!confirm('Erase your wallet and message history from this device? You need your 12 words to get back in.')) return;
   await chat.erase();
-  localStorage.removeItem('vault'); await shareWithBackground(null); await unlocked.clear(); location.hash = ''; location.reload();
+  await clearVault(); await shareWithBackground(null); await unlocked.clear(); location.hash = ''; location.reload();
 }
 const notifications = () => [h('h3', {}, 'Notifications'), h('p', { class: 'muted' }, isExtension ? 'Chrome checks for new messages every minute while it’s open.'
   : 'New messages appear while SendBloc is open. Alerts while it’s closed would need a central server that knows when you get messages, so there aren’t any here.' + (isApple ? '' : ' The Chrome extension can alert you.'))];
@@ -329,6 +366,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && ch
 addEventListener('online', () => chat?.wake());
 
 (async () => {
-  const phrase = localStorage.vault && await unlocked.get();
-  if (phrase) await begin(phrase); else if (localStorage.vault) lockScreen(); else welcome();
+  passkeys = await canPasskey();
+  if (!hasVault()) return welcome();
+  if (vaultMode() === 'device') { let p; try { p = await openVault(); } catch (e) { return lockScreen(e.message); } return await begin(p); }
+  const phrase = await unlocked.get();
+  if (phrase) await begin(phrase); else lockScreen();
 })().catch(e => card(h('h1', {}, 'SendBloc couldn’t start'), h('p', { class: 'error' }, e.message), btn('Try again', () => location.reload(), 'primary')));

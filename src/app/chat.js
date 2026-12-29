@@ -16,7 +16,8 @@ export class Chat {
     this.events = {};   // relay event ids already handled -> time
     this.heard = {};    // person -> when we last received from them
     this.listening = {}; // person -> when we began watching their mailbox
-    this.avatars = {};  // person -> { t: when it was set, d: picture }
+    this.avatars = {};  // person -> profile { t: when it was set, d: picture, u: username }
+    this.invite = {};   // our short code, and when relays were last given it
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
     this.queue = Promise.resolve(); this.lastActivity = Date.now();
@@ -34,7 +35,7 @@ export class Chat {
     for (const list of Object.values(this.msgs)) list.sort((a, b) => a.ts - b.ts);
     this.watchPeople();
     this.pool = new Pool({
-      filters: url => this.filters(url), onStatus: () => this.onChange(),
+      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepInvite(); },
       onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
@@ -51,7 +52,7 @@ export class Chat {
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite });
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
@@ -119,18 +120,54 @@ export class Chat {
 
   // Pictures travel inside encrypted messages, so relays never see them.
   async takeAvatar(from, av) {
-    if (!av || !Number.isFinite(av.t) || !validAvatar(av.d) || this.avatars[from]?.t >= av.t) return;
+    if (!av || !Number.isFinite(av.t) || !validAvatar(av.d) || (av.u && !C.validName(av.u)) || this.avatars[from]?.t >= av.t) return;
     if (!this.avatars[from] && Object.keys(this.avatars).length > 1000) return; // strangers can't fill the disk
-    this.avatars[from] = { t: av.t, d: av.d };
+    this.avatars[from] = { t: av.t, d: av.d, u: av.u || '' };
     await this.db.put('av:' + from, this.avatars[from]);
     this.onChange();
+    if (from === this.me.pub) this.keepInvite();
   }
-  async setAvatar(d) {
-    const me = this.me.pub, av = this.avatars[me] = { t: Date.now(), d };
+  async setProfile(patch) {
+    const me = this.me.pub, av = this.avatars[me] = { d: '', u: '', ...this.avatars[me], ...patch, t: Date.now() };
     await this.db.put('av:' + me, av);
-    this.onChange();
+    this.onChange(); this.keepInvite();
     // Our other devices get it now. If that fails, it goes along with the next message.
     C.seal(this.me, me, this.boxFor(me), { id: C.newId(), ts: Date.now(), body: { av } }).then(ev => this.pool.publish(ev)).catch(() => {});
+  }
+  get username() { return this.avatars[this.me.pub]?.u || ''; }
+  // Works out our short code and renews it on the relays every 5 days, since they drop it after 30.
+  async keepInvite() {
+    const u = this.username;
+    if (!u || this.inviting) return;
+    this.inviting = true;
+    try {
+      if (this.invite.u !== u) { this.invite = { ...await C.inviteFor(this.me.pub, u), at: 0 }; await this.save(); this.onChange(); }
+      if (this.online && this.invite.at < now() - 5 * DAY) {
+        const code = this.invite;
+        await this.pool.publish(await C.sealInvite(await C.inviteKeys(code), this.me.pub));
+        code.at = now(); await this.save(); this.onChange();
+      }
+    } catch {} // tried again when a relay next connects
+    this.inviting = false;
+    if (this.username !== u) this.keepInvite();
+  }
+  // Turns whatever someone pasted into a public key.
+  async resolve(text) {
+    const direct = C.fromCode(text);
+    if (direct) { const u = text.match(/&u=([a-z0-9_]+)/)?.[1]; if (u) await this.learnName(direct, u); return direct; }
+    const invite = C.parseInvite(text);
+    if (!invite) throw new Error('That code isn’t valid. It looks like maya.7k3f9-q2xma, or a long code that starts with sb1.');
+    const { box, key } = await C.inviteKeys(invite);
+    const pub = await this.pool.find({ kinds: [1059], '#p': [box] }, ev => C.openInvite(invite, key, ev));
+    if (!pub && !this.online) throw new Error('No connection. Try again in a moment.');
+    if (!pub) throw new Error('Nobody was found for that code. Check each character, or ask them to open SendBloc and send you a new link.');
+    await this.learnName(pub, invite.u);
+    return pub;
+  }
+  // A name from a code is a placeholder until the person's own profile arrives.
+  async learnName(pub, u) {
+    if (this.avatars[pub] || !C.validName(u) || pub === this.me.pub) return;
+    await this.db.put('av:' + pub, this.avatars[pub] = { t: 0, d: '', u });
   }
   // Sent again every 20 days because relays drop messages after 30.
   avatarFor(to) {

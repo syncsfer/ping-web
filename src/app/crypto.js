@@ -28,7 +28,7 @@ export function address(pub) {
 export const toCode = pub => bech32.encode('sb', bech32.toWords(hexToBytes(pub)), 100);
 export function fromCode(s) {
   try {
-    const d = bech32.decode(s.trim().replace(/^.*#add=/, '').toLowerCase(), 100), pub = bytesToHex(bech32.fromWords(d.words));
+    const d = bech32.decode(s.trim().replace(/^.*#add=/, '').replace(/&.*$/, '').toLowerCase(), 100), pub = bytesToHex(bech32.fromWords(d.words));
     if (d.prefix !== 'sb' || !isPub(pub)) return null;
     secp256k1.ProjectivePoint.fromHex(pub);
     return pub;
@@ -104,7 +104,9 @@ export async function seal(me, to, box, { id, ts, body }) {
   const ePriv = secp256k1.utils.randomPrivateKey(), epk = bytesToHex(schnorr.getPublicKey(ePriv));
   const inner = { id, from: me.pub, ts, body };
   inner.sig = me.sign(digest(to, epk, inner));
-  const ct = await encrypt(messageKey(ePriv, to, epk, to), pad(utf8ToBytes(JSON.stringify(inner))), hexToBytes(epk));
+  return envelope(ePriv, epk, box, await encrypt(messageKey(ePriv, to, epk, to), pad(utf8ToBytes(JSON.stringify(inner))), hexToBytes(epk)));
+}
+function envelope(ePriv, epk, box, ct) {
   const now = Math.floor(Date.now() / 1000), blur = new DataView(randomBytes(4).buffer).getUint32(0) % 86400;
   // The public timestamp is moved back by up to a day. Relays that support it delete the event after 30 days.
   const ev = { pubkey: epk, created_at: now - blur, kind: GIFT_WRAP, tags: [['p', box], ['expiration', String(now - blur + 30 * 86400)]], content: b64(concatBytes(new Uint8Array([2]), ct)) };
@@ -123,9 +125,10 @@ export async function open(me, ev) {
 }
 
 // The recovery phrase is kept on the device encrypted under the user's password.
-async function passwordKey(password, salt) {
-  const k = await crypto.subtle.importKey('raw', utf8ToBytes(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, k, 256));
+const passwordKey = (password, salt) => stretch(password.normalize('NFKC'), salt, 256);
+async function stretch(text, salt, bits) {
+  const k = await crypto.subtle.importKey('raw', utf8ToBytes(text), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, k, bits));
 }
 export async function lockPhrase(phrase, password) {
   const salt = randomBytes(16);
@@ -134,4 +137,33 @@ export async function lockPhrase(phrase, password) {
 export async function unlockPhrase(v, password) {
   try { return new TextDecoder().decode(await decrypt(await passwordKey(password, unb64(v.salt)), unb64(v.box))); }
   catch { throw new Error('Wrong password.'); }
+}
+
+// Short invite codes: username.7k3f9-q2xma. The last part is a slow fingerprint of the username and the
+// owner's public key, so a code can only ever lead to the person who made it, whatever relays or others publish.
+// Relays hold a sealed note under a label that can only be worked out from the full code.
+const ABC = '0123456789abcdefghjkmnpqrstvwxyz'; // no i, l, o or u
+export const validName = u => typeof u === 'string' && /^[a-z][a-z0-9_]{2,19}$/.test(u);
+export function parseInvite(s) {
+  const m = s.trim().replace(/^.*#add=/, '').replace(/&.*$/, '').toLowerCase().match(/^@?([a-z][a-z0-9_]{2,19})\.([0-9a-z]{5})[- ]?([0-9a-z]{5})$/);
+  const tag = m && (m[2] + m[3]).replace(/o/g, '0').replace(/[il]/g, '1');
+  return m && [...tag].every(c => ABC.includes(c)) ? { u: m[1], tag } : null;
+}
+export const showInvite = ({ u, tag }) => `${u}.${tag.slice(0, 5)}-${tag.slice(5)}`;
+export async function inviteFor(pub, u) {
+  const b = await stretch(pub, utf8ToBytes('sendbloc/tag/v1/' + u), 256);
+  return { u, tag: Array.from({ length: 10 }, (_, i) => ABC[((b[i * 5 >> 3] << 8 | b[(i * 5 >> 3) + 1]) >> (11 - i * 5 % 8)) & 31]).join('') };
+}
+export async function inviteKeys({ u, tag }) {
+  const b = await stretch(u + '.' + tag, utf8ToBytes('sendbloc/invite/v1'), 512);
+  return { box: label(b.slice(0, 32), 'sendbloc/invite/v1'), key: b.slice(32) };
+}
+export async function sealInvite({ box, key }, pub) {
+  const ePriv = secp256k1.utils.randomPrivateKey(), epk = bytesToHex(schnorr.getPublicKey(ePriv));
+  return envelope(ePriv, epk, box, await encrypt(key, pad(utf8ToBytes(JSON.stringify({ pub }))), hexToBytes(epk)));
+}
+export async function openInvite(invite, key, ev) {
+  const { pub } = JSON.parse(new TextDecoder().decode(unpad(await decrypt(key, unb64(ev.content).slice(1), hexToBytes(ev.pubkey)))));
+  if (!isPub(pub) || (await inviteFor(pub, invite.u)).tag !== invite.tag) throw new Error('Not the owner of this code');
+  return pub;
 }

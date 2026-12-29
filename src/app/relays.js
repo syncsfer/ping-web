@@ -4,7 +4,7 @@ export const customRelays = () => { try { return JSON.parse(localStorage.relays 
 export const allRelays = () => [...new Set([...DEFAULT_RELAYS, ...customRelays()])];
 
 class Relay {
-  constructor(url, pool) { this.url = url; this.pool = pool; this.up = false; this.wait = 1000; this.acks = new Map(); this.pages = new Map(); this.connect(); }
+  constructor(url, pool) { this.url = url; this.pool = pool; this.up = false; this.wait = 1000; this.acks = new Map(); this.pages = new Map(); this.asks = new Map(); this.connect(); }
   connect() {
     if (this.closed) return;
     clearTimeout(this.timer);
@@ -27,7 +27,19 @@ class Relay {
     this.pages.set(id, { filter, live, n: 0, oldest: Infinity }); this.pending++;
     this.tell(['REQ', id, filter]);
   }
+  // One-off question. Resolves when the relay has sent everything it has, or after 8 seconds.
+  // Gives a relay that is still connecting a few seconds first, as after opening an invite link.
+  async ask(filter, sink) {
+    for (let i = 0; i < 30 && !this.up && !this.closed; i++) await new Promise(r => setTimeout(r, 200));
+    return new Promise(done => {
+      if (!this.up) return done();
+      const id = Math.random().toString(36).slice(2, 12), end = () => { clearTimeout(t); this.asks.delete(id); this.tell(['CLOSE', id]); done(); }, t = setTimeout(end, 8000);
+      this.asks.set(id, { sink, end }); this.tell(['REQ', id, filter]);
+    });
+  }
   handle([type, id, a, b]) {
+    const q = this.asks.get(id);
+    if (q) { if (type === 'EVENT') q.sink(a); else if (type === 'EOSE' || type === 'CLOSED') q.end(); return; }
     if (type === 'OK') this.acks.get(id)?.(a, b);
     const p = this.pages.get(id);
     if (!p) return;
@@ -64,6 +76,14 @@ export class Pool {
     const jobs = this.relays.map(r => r.publish(ev));
     try { await Promise.any(jobs.map(async j => { const r = await j; if (!r.ok) throw r; })); }
     catch { const why = (await Promise.all(jobs)).map(r => r.why); throw new Error(why.every(w => w === 'not connected' || w === 'disconnected') ? 'No connection.' : 'No relay accepted it.'); }
+  }
+  // Passes each different event to check() and resolves with its first non-null answer.
+  async find(filter, check) {
+    const seen = new Set(), jobs = [];
+    return new Promise(ok => {
+      const sink = ev => { if (seen.has(ev?.id) || seen.size >= 100) return; seen.add(ev.id); jobs.push(check(ev).then(r => r && ok(r)).catch(() => {})); };
+      Promise.all(this.relays.map(r => r.ask(filter, sink))).then(() => Promise.all(jobs)).then(() => ok(null));
+    });
   }
   close() { this.relays?.forEach(r => r.close()); }
 }

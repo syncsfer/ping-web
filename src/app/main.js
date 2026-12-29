@@ -25,7 +25,9 @@ const icon = (label, char, onclick, cls = '') => h('button', { type: 'button', c
 const show = (...kids) => root.replaceChildren(...kids);
 const addr = {}, address = p => addr[p] ||= C.address(p);
 const short = p => { const c = address(p); return c.slice(0, 6) + '…' + c.slice(-4); };
-const personName = a => a === chat.me.pub ? 'You' : chat.convs[a]?.name || short(a);
+const handle = a => chat.avatars[a]?.u ? '@' + chat.avatars[a].u : '';
+const personName = a => a === chat.me.pub ? 'You' : chat.convs[a]?.name || handle(a) || short(a);
+const about = a => [chat.convs[a]?.name && handle(a), short(a)].filter(Boolean).join(' · ');
 const convName = id => id.startsWith('g:') ? chat.convs[id].name : personName(id);
 const time = ts => { const d = new Date(ts), t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
 function avatar(id) {
@@ -33,7 +35,7 @@ function avatar(id) {
   const pic = (id === chat.me.pub || chat.convs[id]?.state === 'ok') && chat.avatars[id]?.d;
   if (pic) return h('img', { class: 'avatar', src: pic, alt: '' });
   const hue = parseInt((id.startsWith('g:') ? id : address(id)).slice(2, 6), 16) % 360;
-  const el = h('span', { class: 'avatar', 'aria-hidden': 'true' }, id.startsWith('g:') ? '#' : (chat.convs[id]?.name || address(id).slice(2)).slice(0, 2).toUpperCase());
+  const el = h('span', { class: 'avatar', 'aria-hidden': 'true' }, id.startsWith('g:') ? '#' : (chat.convs[id]?.name || chat.avatars[id]?.u || address(id).slice(2)).slice(0, 2).toUpperCase());
   el.style.background = `hsl(${hue} 55% 38%)`;
   return el;
 }
@@ -179,7 +181,7 @@ function conversation() {
     group && !mine && h('span', { class: 'who' }, personName(m.from)), h('p', {}, m.text),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : time(m.ts) + (mine ? ' · Sent' : ''))); };
   const compose = c.state === 'request'
-    ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${short(id)} isn’t in your contacts. They won’t know you’ve seen this.`),
+    ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. They won’t know you’ve seen this.`),
       btn('Accept', () => chat.update(id, { state: 'ok' }), 'primary'), btn('Block', async () => { await chat.block(id); view = null; render(); }, 'danger'))
     : h('form', { class: 'compose', onsubmit: e => { e.preventDefault(); send(); } },
       h('textarea', { id: 'text', rows: 1, maxlength: 8000, placeholder: 'Encrypted message', 'aria-label': 'Message', value: drafts[id] || '',
@@ -187,7 +189,7 @@ function conversation() {
         onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit' }, 'Send'));
   return h('main', { class: 'chat' },
-    h('header', {}, icon('Back', '‹', () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, group ? c.members.length + ' members' : short(id))), icon('Details', '⋯', () => openSheet(() => details(id)))),
+    h('header', {}, icon('Back', '‹', () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, group ? c.members.length + ' members' : about(id))), icon('Details', '⋯', () => openSheet(() => details(id)))),
     h('div', { class: 'messages', 'data-conv': id, role: 'log' }, h('p', { class: 'sealed' }, 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)), compose);
 }
 
@@ -204,9 +206,8 @@ function newChat(preset = '') {
   const people = Object.keys(chat.convs).filter(i => !i.startsWith('g:') && chat.convs[i].state === 'ok');
   return { title: 'New conversation', body: [
     btn('Scan a QR code', scan, 'primary'),
-    form([field('Contact code or invite link', { name: 'a', required: true, placeholder: 'sb1…', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: preset }), field('Name (only you see this)', { name: 'n', maxlength: 60, autocomplete: 'off' })], 'Start chat', async f => {
-      const a = C.fromCode(f.get('a'));
-      if (!a) throw new Error('That code isn’t valid. SendBloc codes start with sb1. Copy it again in full.');
+    form([field('Contact code or invite link', { name: 'a', required: true, placeholder: 'maya.7k3f9-q2xma', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: preset }), field('Name (only you see this)', { name: 'n', maxlength: 60, autocomplete: 'off' })], 'Start chat', async f => {
+      const a = await chat.resolve(f.get('a'));
       await chat.addContact(a, f.get('n').trim()); await go(a); closeSheet();
     }), h('hr'), h('h3', {}, 'New group'),
     people.length < 2 ? h('p', { class: 'muted' }, 'Add at least two contacts to create a group.') : form([field('Group name', { name: 'n', required: true, maxlength: 60, autocomplete: 'off' }),
@@ -218,9 +219,22 @@ function newChat(preset = '') {
     })] };
 }
 function share() {
-  const code = C.toCode(chat.me.pub), link = `${SITE}/app/#add=${code}`, cv = h('canvas', { class: 'qr', role: 'img', 'aria-label': 'QR code with your invite link' });
-  QR.toCanvas(cv, link, { width: 240, margin: 2 });
-  return { title: 'Your contact code', body: [cv, h('p', { class: 'addr' }, code), h('p', { class: 'muted' }, `Give this to people you want to hear from. There’s no public directory, so nobody can find you without it. Your wallet address is ${short(chat.me.pub)}.`), btn('Copy code', () => copy(code, 'Code'), 'primary'), btn('Copy invite link', () => copy(link, 'Link')), btn('Scan someone else’s code', scan)] };
+  const long = C.toCode(chat.me.pub), u = chat.username, ready = u && chat.invite.u === u, short1 = ready && C.showInvite(chat.invite);
+  // The QR holds the permanent code, so it works even if relays have dropped the short one.
+  const cv = h('canvas', { class: 'qr', role: 'img', 'aria-label': 'QR code with your invite link' });
+  QR.toCanvas(cv, `${SITE}/app/#add=${long}${u ? '&u=' + u : ''}`, { width: 240, margin: 2 });
+  if (u && !(ready && chat.invite.at)) { const own = () => { if (sheet?.open && sheet.contains(cv)) chat.username === chat.invite.u && chat.invite.at ? openSheet(share) : setTimeout(own, 300); }; setTimeout(own, 300); }
+  const code = short1 || long, link = `${SITE}/app/#add=${code}`;
+  const invite = async () => { try { await navigator.share({ title: 'SendBloc', text: 'Message me on SendBloc', url: link }); } catch (e) { if (e.name !== 'AbortError') copy(link, 'Link'); } };
+  const permanent = [h('p', { class: 'addr' }, long)];
+  return { title: 'Your invite code', body: [cv,
+    u ? h('p', { class: 'code', role: 'status' }, short1 || 'Making your code…') : permanent,
+    u && ready && !chat.invite.at && h('p', { class: 'muted' }, 'Sending your code to the relays. It works once that’s done.'),
+    !u && btn('Get a shorter code', () => openSheet(picture), 'primary'),
+    navigator.share && btn('Share invite', invite, u ? 'primary' : ''), btn('Copy invite link', () => copy(link, 'Link'), u && !navigator.share ? 'primary' : ''), btn('Copy code', () => copy(code, 'Code')),
+    h('p', { class: 'muted' }, 'Give this to people you want to hear from. Nobody can find you without it, not even by your username.' + (u ? ' The short code stops working if you don’t open SendBloc for about 30 days. The QR code always works.' : '')),
+    btn('Scan someone else’s code', scan),
+    u && h('details', {}, h('summary', {}, 'Permanent code'), h('p', { class: 'muted' }, 'Longer, but never expires.'), permanent, btn('Copy permanent code', () => copy(long, 'Code')))] };
 }
 function pickImage(onfile) {
   const i = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => { const f = i.files[0]; i.remove(); if (f) onfile(f); } });
@@ -236,10 +250,11 @@ async function scan() {
   video.muted = true;
   const use = text => {
     const code = text && C.fromCode(text);
+    if (text && !code && C.parseInvite(text)) { openSheet(() => newChat(text)); toast('Code scanned'); return true; }
     if (!code) { note.textContent = text ? 'That isn’t a SendBloc code.' : 'No QR code was found in that picture.'; return false; }
     if (code === chat.me.pub) { note.textContent = 'That’s your own code. Scan someone else’s.'; return false; }
     if (chat.convs[code]?.state === 'ok') { go(code); closeSheet(); return true; }
-    openSheet(() => newChat(C.toCode(code)));
+    openSheet(() => newChat(text));
     sheet.querySelector('input[name=n]').focus(); toast('Code scanned');
     return true;
   };
@@ -247,17 +262,22 @@ async function scan() {
   try { await scanCamera(video, use); } catch (e) { video.hidden = true; note.textContent = e.message; }
 }
 function picture() {
-  const set = async make => { try { await chat.setAvatar(await make()); openSheet(picture); } catch (e) { toast(e.message); } };
+  const set = async make => { try { await chat.setProfile({ d: await make() }); openSheet(picture); } catch (e) { toast(e.message); } };
   const mine = avatar(chat.me.pub); mine.classList.add('big');
-  return { title: 'Your picture', body: [mine, btn('Choose a photo', () => pickImage(f => set(() => photoAvatar(f))), 'primary'),
+  return { title: 'Your profile', body: [mine,
+    form([field('Username', { name: 'u', value: chat.username, placeholder: 'maya', minlength: 3, maxlength: 20, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }, 'Letters, numbers and _. Others may pick the same one, so your invite code adds a part that is only yours.')], 'Save username', async f => {
+      const u = f.get('u').trim().replace(/^@/, '').toLowerCase();
+      if (u && !C.validName(u)) throw new Error('Use 3 to 20 letters, numbers or _, starting with a letter.');
+      await chat.setProfile({ u }); if (u) openSheet(share); else { openSheet(picture); toast('Username removed'); }
+    }), h('h3', {}, 'Picture'), btn('Choose a photo', () => pickImage(f => set(() => photoAvatar(f))), 'primary'),
     h('div', { class: 'presets' }, PRESETS.map(p => { const d = presetAvatar(p); return h('button', { type: 'button', 'aria-label': p[0], title: p[0], onclick: () => set(() => d) }, h('img', { src: d, alt: '' })); })),
     chat.avatars[chat.me.pub]?.d && btn('Remove picture', () => set(() => '')),
-    h('p', { class: 'muted' }, 'Your picture is encrypted. People and groups you write to get it with your next message. Someone new sees it after they accept you.')] };
+    h('p', { class: 'muted' }, 'Your username and picture are encrypted. People and groups you write to get them with your next message. Someone new sees your picture after they accept you.')] };
 }
 function details(id) {
   const c = chat.convs[id], group = id.startsWith('g:');
   return { title: convName(id), body: [
-    group ? h('ul', { class: 'members' }, c.members.map(m => h('li', {}, avatar(m), h('span', {}, personName(m), h('small', {}, short(m)))))) : [h('p', { class: 'addr' }, address(id)), btn('Copy contact code', () => copy(C.toCode(id), 'Code')),
+    group ? h('ul', { class: 'members' }, c.members.map(m => h('li', {}, avatar(m), h('span', {}, personName(m), h('small', {}, about(m)))))) : [h('p', { class: 'addr' }, address(id)), btn('Copy contact code', () => copy(C.toCode(id), 'Code')),
       form([field('Name (only you see this)', { name: 'n', maxlength: 60, value: c.name, autocomplete: 'off' })], 'Save name', async f => { await chat.update(id, { name: f.get('n').trim() }); closeSheet(); })],
     btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
     btn(group ? 'Leave and block group' : 'Block', async () => { if (confirm('Block this conversation and clear its messages here?')) { await chat.block(id); view = null; closeSheet(); render(); } }, 'danger')] };
@@ -266,9 +286,9 @@ function settings() {
   const blocked = Object.keys(chat.convs).filter(i => chat.convs[i].state === 'blocked');
   const reveal = h('div', {});
   return { title: 'Settings', body: [
-    h('div', { class: 'line' }, avatar(chat.me.pub), h('span', { class: 'grow' }, 'Your picture'), btn('Change', () => openSheet(picture))),
+    h('div', { class: 'line' }, avatar(chat.me.pub), h('span', { class: 'grow' }, handle(chat.me.pub) || 'Your profile', h('small', {}, chat.username ? 'Username and picture' : 'Add a username and picture')), btn('Change', () => openSheet(picture))),
     h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'),
-    notifications(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there and enter your 12 words. Messages from the last 30 days sync across. Names and blocks don’t.'),
+    notifications(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there and enter your 12 words. Messages from the last 30 days sync across. Names you gave people and blocks don’t.'),
     form([field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })], 'Show my 12 words', async f => {
       const p = await C.unlockPhrase(JSON.parse(localStorage.vault), f.get('pw')); reveal.replaceChildren(h('ol', { class: 'phrase' }, p.split(' ').map(w => h('li', {}, w))));
     }), reveal,
@@ -299,7 +319,7 @@ if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorke
 
 function followLink() {
   if (chat && location.hash === '#scan') { history.replaceState(null, '', location.pathname); scan(); return; }
-  const m = location.hash.match(/^#add=(sb1[0-9a-z]+)$/);
+  const m = location.hash.match(/^#add=([\w.@&=-]{5,160})$/);
   if (!m || !chat) return;
   history.replaceState(null, '', location.pathname);
   openSheet(() => newChat(m[1]));

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SendBloc: Encrypted Wallet Messaging",
   "short_name": "SendBloc",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "End-to-end encrypted messages between wallets. No phone number or email needed.",
   "minimum_chrome_version": "116",
   "icons": { "16": "icon-16.png", "48": "icon-48.png", "128": "icon-128.png" },

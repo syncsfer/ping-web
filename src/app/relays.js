@@ -73,6 +73,8 @@ export class Pool {
   wake() { this.relays?.forEach(r => { if (!r.up && r.ws?.readyState !== 0) { r.wait = 1000; r.connect(); } }); }
   // Resolves once one relay has stored it; the rest carry on in the background.
   async publish(ev) {
+    // Someone who just opened the app may send before the first relay has answered.
+    for (let i = 0; i < 25 && !this.up; i++) await new Promise(r => setTimeout(r, 200));
     const jobs = this.relays.map(r => r.publish(ev));
     try { await Promise.any(jobs.map(async j => { const r = await j; if (!r.ok) throw r; })); }
     catch { const why = (await Promise.all(jobs)).map(r => r.why); throw new Error(why.every(w => w === 'not connected' || w === 'disconnected') ? 'No connection.' : 'No relay accepted it.'); }

@@ -16,7 +16,7 @@ export class Chat {
     this.events = {};   // relay event ids already handled -> time
     this.heard = {};    // person -> when we last received from them
     this.listening = {}; // person -> when we began watching their mailbox
-    this.avatars = {};  // person -> profile { t: when it was set, d: picture, u: username }
+    this.avatars = {};  // person -> profile { t: when it was set, d: picture, u: username, g: is a guest }
     this.invite = {};   // our short code, and when relays were last given it
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
@@ -122,7 +122,7 @@ export class Chat {
   async takeAvatar(from, av) {
     if (!av || !Number.isFinite(av.t) || !validAvatar(av.d) || (av.u && !C.validName(av.u)) || this.avatars[from]?.t >= av.t) return;
     if (!this.avatars[from] && Object.keys(this.avatars).length > 1000) return; // strangers can't fill the disk
-    this.avatars[from] = { t: av.t, d: av.d, u: av.u || '' };
+    this.avatars[from] = { t: av.t, d: av.d, u: av.u || '', g: !!av.g };
     await this.db.put('av:' + from, this.avatars[from]);
     this.onChange();
     if (from === this.me.pub) this.keepInvite();

@@ -27,7 +27,7 @@ const show = (...kids) => root.replaceChildren(...kids);
 const addr = {}, address = p => addr[p] ||= C.address(p);
 const short = p => { const c = address(p); return c.slice(0, 6) + '…' + c.slice(-4); };
 const handle = a => chat.avatars[a]?.u ? '@' + chat.avatars[a].u : '';
-const personName = a => a === chat.me.pub ? 'You' : chat.convs[a]?.name || handle(a) || short(a);
+const personName = a => a === chat.me.pub ? 'You' : chat.convs[a]?.name || handle(a) || (chat.avatars[a]?.g ? 'Guest ' : '') + short(a);
 const about = a => [chat.convs[a]?.name && handle(a), short(a)].filter(Boolean).join(' · ');
 const convName = id => id.startsWith('g:') ? chat.convs[id].name : personName(id);
 const time = ts => { const d = new Date(ts), t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
@@ -88,11 +88,41 @@ function readPassword(f) {
 // Onboarding
 const card = (...kids) => show(h('div', { class: 'gate' }, h('div', { class: 'gate-card' }, h('img', { src: 'icon-192.png', alt: '', width: 56, height: 56 }), kids)));
 function welcome() {
-  const needsInstall = isApple && !isInstalled;
-  card(h('h1', {}, 'Private messages, wallet to wallet'),
-    h('p', {}, 'Your wallet address is your identity. No phone number and no email.'),
+  const needsInstall = isApple && !isInstalled, link = invited(), who = link && (C.parseInvite(link)?.u || link.match(/&u=([a-z0-9_]+)/)?.[1]);
+  const guest = btn(link ? `Message ${who ? '@' + who : 'them'} as a guest` : 'Try it as a guest', async () => { guest.disabled = true; try { await startGuest(link); } catch (e) { guest.disabled = false; toast(e.message); } }, link ? 'primary' : '');
+  card(h('h1', {}, link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Private messages, wallet to wallet'),
+    h('p', {}, link ? 'Your messages are end-to-end encrypted. You don’t need an account, a phone number or an email.' : 'Your wallet address is your identity. No phone number and no email.'),
+    link && [guest, h('hr'), h('p', { class: 'muted' }, 'Or use your own account:')],
     needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create your wallet inside it.'),
-    btn('Create a new wallet', createWallet, 'primary'), btn('I have a recovery phrase', restore));
+    btn('Create a new wallet', createWallet, link ? '' : 'primary'), btn('I have a recovery phrase', restore), !link && guest);
+}
+const invited = () => location.hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
+// A guest is an ordinary identity made without showing the 12 words, so replies and encryption work as usual.
+async function startGuest(link) {
+  const phrase = C.newPhrase();
+  await saveVault('device', phrase); localStorage.guest = 1; localStorage.offered = 1;
+  if (link) history.replaceState(null, '', location.pathname);
+  await begin(phrase);
+  await chat.setProfile({ g: 1 });
+  if (!link) return;
+  toast('Finding them…');
+  try { const a = await chat.resolve(link); await chat.addContact(a, ''); await go(a); toastEl.hidden = true; }
+  catch (e) { openSheet(() => newChat(link)); toast(e.message); }
+}
+const isGuest = () => !!localStorage.guest;
+async function saveAccount() {
+  const phrase = await openVault(), words = phrase.split(' '), ask = [2, 6, 10];
+  openSheet(() => ({ title: 'Save your account', body: [h('p', {}, 'Write down these 12 words. They’re the only way to get your chats and identity back if this device or browser loses them.'),
+    h('ol', { class: 'phrase' }, words.map(w => h('li', {}, w))),
+    btn('I wrote them down', () => openSheet(() => ({ title: 'Check your words', body: [form([
+      ask.map(i => field(`Word ${i + 1}`, { name: 'w' + i, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' })), howToOpen(),
+    ], 'Save account', async f => {
+      for (const i of ask) if (f.get('w' + i).trim().toLowerCase() !== words[i]) throw new Error(`Word ${i + 1} doesn't match.`);
+      const [how, pw] = readHow(f);
+      await saveVault(how, phrase, pw); if (how !== 'device') await unlocked.set(phrase);
+      localStorage.removeItem('guest'); navigator.storage?.persist?.();
+      await chat.setProfile({ g: 0 }); closeSheet(); render(); toast('Account saved');
+    }), btn('Show the words again', saveAccount)] })), 'primary')] }));
 }
 function createWallet() {
   const phrase = C.newPhrase(), words = phrase.split(' ');
@@ -200,6 +230,7 @@ function sidebar() {
   return h('aside', { class: 'side' },
     h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
       icon('New conversation', '+', () => openSheet(() => newChat())), icon('Settings', '⚙', () => openSheet(settings))),
+    isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'You’re a guest. Your chats exist only here and can be lost if this browser’s data is cleared.'), btn('Save account', saveAccount)),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     h('div', { class: 'convs' }, ids.length ? ids.map(row) : h('div', { class: 'first' }, h('p', {}, 'Share your contact code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat())))));
 }
@@ -217,7 +248,7 @@ function conversation() {
     group && !mine && h('span', { class: 'who' }, personName(m.from)), h('p', {}, m.text),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : time(m.ts) + (mine ? ' · Sent' : ''))); };
   const compose = c.state === 'request'
-    ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. They won’t know you’ve seen this.`),
+    ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), (chat.avatars[id]?.g ? 'Guest ' : '') + short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. ${chat.avatars[id]?.g ? 'They’re writing without an account. ' : ''}They won’t know you’ve seen this.`),
       btn('Accept', () => chat.update(id, { state: 'ok' }), 'primary'), btn('Block', async () => { await chat.block(id); view = null; render(); }, 'danger'))
     : h('form', { class: 'compose', onsubmit: e => { e.preventDefault(); send(); } },
       h('textarea', { id: 'text', rows: 1, maxlength: 8000, placeholder: 'Encrypted message', 'aria-label': 'Message', value: drafts[id] || '',
@@ -343,10 +374,10 @@ function settings() {
     h('h3', {}, 'What stays private'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. Each one is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name, who you’re writing to or what you wrote.'),
     h('p', { class: 'muted' }, 'Relays can see your IP address and when you connect or send, as with any internet service. To hide that too, use a VPN or Tor Browser. Anyone with your contact code can see how many first messages arrive for you, but not who sent them.'),
     h('p', { class: 'muted' }, 'If someone gets your 12 words, they can read messages still stored on relays. Relays are asked to delete after 30 days but may not. This is beta software and has not had an independent security audit.'),
-    h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn('Remove account from this device', removeAccount, 'danger')] };
+    h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn(isGuest() ? 'End guest session and erase chats' : 'Remove account from this device', removeAccount, 'danger')] };
 }
 async function removeAccount() {
-  if (!confirm('Erase your wallet and message history from this device? You need your 12 words to get back in.')) return;
+  if (!confirm(isGuest() ? 'Erase this guest identity and its chats? They can’t be recovered.' : 'Erase your wallet and message history from this device? You need your 12 words to get back in.')) return;
   await chat.erase();
   await clearVault(); await shareWithBackground(null); await unlocked.clear(); location.hash = ''; location.reload();
 }
@@ -356,10 +387,11 @@ if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorke
 
 function followLink() {
   if (chat && location.hash === '#scan') { history.replaceState(null, '', location.pathname); scan(); return; }
-  const m = location.hash.match(/^#add=([\w.@&=-]{5,160})$/);
-  if (!m || !chat) return;
+  const link = invited();
+  if (!chat) { if (link && !hasVault() && document.querySelector('.gate')) welcome(); return; }
+  if (!link) return;
   history.replaceState(null, '', location.pathname);
-  openSheet(() => newChat(m[1]));
+  openSheet(() => newChat(link));
 }
 addEventListener('hashchange', followLink);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { if (view) chat.openConv(view).then(render); chat.wake(); } });

@@ -65,4 +65,4 @@ export async function openVault(password) {
   catch { throw new Error('This device’s key is missing. Sign in with your 12 words.'); }
 }
 const dropKey = () => wrap(indexedDB.deleteDatabase(KEYS)).catch(() => {});
-export async function clearVault() { localStorage.removeItem('vault'); localStorage.removeItem('offered'); await dropKey(); }
+export async function clearVault() { localStorage.removeItem('vault'); localStorage.removeItem('offered'); localStorage.removeItem('guest'); await dropKey(); }

@@ -1,0 +1,54 @@
+import jsQR from 'jsqr';
+const AVATAR = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/, MAX_AVATAR = 7000;
+// Pictures from other people must be small JPEGs. '' means the picture was removed.
+export const validAvatar = d => typeof d === 'string' && (d === '' || (d.length <= MAX_AVATAR && AVATAR.test(d)));
+
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; }
+function toAvatar(c) {
+  for (let q = 0.85; q > 0.1; q -= 0.1) { const d = c.toDataURL('image/jpeg', q); if (validAvatar(d)) return d; }
+  throw new Error('That picture couldn’t be made small enough. Try another one.');
+}
+async function load(file) { try { return await createImageBitmap(file); } catch { throw new Error('That file couldn’t be opened as a picture.'); } }
+// Re-drawing the photo also drops hidden details such as where it was taken.
+export async function photoAvatar(file) {
+  const img = await load(file), side = Math.min(img.width, img.height), [c, x] = canvas(128, 128);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 128, 128); x.imageSmoothingQuality = 'high';
+  x.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, 128);
+  return toAvatar(c);
+}
+export const PRESETS = [['Fox', '🦊', '#ffd9b8'], ['Panda', '🐼', '#cfe8d5'], ['Owl', '🦉', '#e6d8c3'], ['Frog', '🐸', '#d3f0b5'], ['Octopus', '🐙', '#ffd0dc'], ['Unicorn', '🦄', '#e3d6ff'], ['Rocket', '🚀', '#c9dcff'], ['Ghost', '👻', '#d9dbe8']];
+export function presetAvatar([, char, color]) {
+  const [c, x] = canvas(128, 128);
+  x.fillStyle = color; x.fillRect(0, 0, 128, 128); x.fillStyle = '#222';
+  x.font = '76px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(char, 64, 70);
+  return toAvatar(c);
+}
+
+function readQr(img, w, h, max) {
+  const k = Math.min(1, max / Math.max(w, h)), [c, x] = canvas(Math.round(w * k), Math.round(h * k));
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  return jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height)?.data || null;
+}
+export async function qrFromFile(file) {
+  const img = await load(file);
+  for (const max of [800, 1600, 400]) { const t = readQr(img, img.width, img.height, max); if (t) return t; }
+  return null;
+}
+// Reads frames until onText returns true or the video leaves the screen, then turns the camera off.
+export async function scanCamera(video, onText) {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser can’t use the camera. Choose a picture of the code instead.');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false }); }
+  catch (e) { throw new Error(e.name === 'NotAllowedError' ? 'Camera access is off. Allow it for SendBloc in your browser or device settings, or choose a picture of the code.' : e.name === 'NotFoundError' ? 'No camera was found. Choose a picture of the code instead.' : 'The camera couldn’t start. Close other apps using it, or choose a picture of the code.'); }
+  const live = () => video.isConnected && video.closest('dialog')?.open;
+  try {
+    if (!live()) return;
+    video.srcObject = stream; await video.play();
+    while (live()) {
+      if (video.videoWidth && !document.hidden) { const t = readQr(video, video.videoWidth, video.videoHeight, 640); if (t && live() && onText(t)) return; }
+      await new Promise(r => setTimeout(r, 150));
+    }
+  } catch (e) { if (live()) throw new Error('The camera stopped. Close this and try again.'); }
+  finally { stream.getTracks().forEach(t => t.stop()); video.srcObject = null; }
+}

@@ -20,4 +20,5 @@ After changing `src/app` or `extension`, run `npm run build:app` and commit `app
 - Messages are Nostr kind 1059 events signed by a one-time key. Content is ECDH, HKDF-SHA256 and AES-256-GCM, padded to at least 1 KB. The sender and their wallet signature are inside.
 - Mailboxes change weekly. The first-contact mailbox can be computed by anyone with the contact code. After a reply, a mailbox only the two people can compute is used.
 - Relays can see IP addresses, connection and arrival times, and which mailboxes one connection asks for. VPN or Tor hides the IP address.
+- Pictures are small JPEGs sent inside encrypted messages. They make that one message larger, which relays can notice. QR scanning runs on the device.
 - No forward secrecy: someone who obtains a recovery phrase can read messages still held by relays. Relays may ignore the 30 day expiry. Not independently audited.

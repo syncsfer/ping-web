@@ -72,3 +72,6 @@ hr{border:0;border-top:1px solid var(--line);width:100%}
   .in-chat .side{display:none}.in-chat>main{display:flex}.back{display:block}
 }
 .dot{width:10px;height:10px;flex:none;border-radius:50%;background:var(--bad)}.dot.up{background:var(--safe)}
+img.avatar{object-fit:cover;background:var(--line)}.shell header img.avatar{border-radius:50%}.avatar.big{width:112px;height:112px;font-size:36px;align-self:center}
+.presets{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;justify-items:center}.presets button{padding:0;border:0;background:none;border-radius:50%}.presets img{display:block;width:60px;height:60px;border-radius:50%}
+.scan{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;background:#000}

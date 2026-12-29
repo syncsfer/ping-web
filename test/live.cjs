@@ -14,8 +14,9 @@ const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
   const say = async (p, t) => { await p.getByLabel('Message', { exact: true }).fill(t); await p.getByRole('button', { name: 'Send', exact: true }).click(); };
   await new Promise(r => setTimeout(r, 5000));
   await x.p.getByRole('button', { name: 'New conversation' }).click(); await x.p.getByLabel('Contact code or invite link').fill(y.code); await x.p.getByRole('button', { name: 'Start chat' }).click();
+  await x.p.getByRole('button', { name: 'Back' }).click(); await x.p.getByRole('button', { name: 'Settings' }).click(); await x.p.getByRole('button', { name: 'Change' }).click(); await x.p.getByRole('button', { name: 'Fox' }).click(); await x.p.locator('img.avatar.big').waitFor(); await x.p.getByRole('button', { name: 'Close' }).click(); await x.p.locator('.conv').click();
   let t = Date.now(); await say(x.p, 'live hello'); await y.p.locator('.conv').click({ timeout: 25000 }); console.log('delivered in', Date.now() - t, 'ms');
-  await y.p.getByRole('button', { name: 'Accept' }).click(); t = Date.now(); await say(y.p, 'live reply'); await x.p.locator('.msg p', { hasText: 'live reply' }).waitFor({ timeout: 25000 }); console.log('reply in', Date.now() - t, 'ms');
+  await y.p.getByRole('button', { name: 'Accept' }).click(); await y.p.locator('.chat header img.avatar').waitFor({ timeout: 10000 }); console.log('picture delivered in the first message'); t = Date.now(); await say(y.p, 'live reply'); await x.p.locator('.msg p', { hasText: 'live reply' }).waitFor({ timeout: 25000 }); console.log('reply in', Date.now() - t, 'ms');
   await y.p.getByRole('button', { name: 'Settings' }).click(); console.log((await y.p.locator('.sheet .members li').allInnerTexts()).map(v => v.replace('\n', ' ')).join(' | '));
   clearTimeout(deadline); await b.close(); s.close(); console.log('LIVE PASSED');
 })().catch(e => { console.log('LIVE FAILED', e.message.slice(0, 400)); process.exit(1); });

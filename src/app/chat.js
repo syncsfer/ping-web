@@ -2,6 +2,7 @@ import * as C from './crypto.js';
 import { openDb } from './db.js';
 import { Pool, allRelays } from './relays.js';
 import { shareWithBackground } from './platform.js';
+import { validAvatar } from './images.js';
 
 export const MAX_GROUP = 20;
 const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
@@ -15,6 +16,8 @@ export class Chat {
     this.events = {};   // relay event ids already handled -> time
     this.heard = {};    // person -> when we last received from them
     this.listening = {}; // person -> when we began watching their mailbox
+    this.avatars = {};  // person -> { t: when it was set, d: picture }
+    this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
     this.queue = Promise.resolve(); this.lastActivity = Date.now();
   }
@@ -23,6 +26,7 @@ export class Chat {
     const all = await this.db.all(), meta = all.get('meta');
     if (meta) Object.assign(this, meta);
     for (const id in this.events) if (this.events[id] < now() - KEEP - 3 * DAY) delete this.events[id];
+    for (const [k, v] of all) if (k.startsWith('av:')) this.avatars[k.slice(3)] = v;
     for (const [k, m] of all) if (k.startsWith('m:')) {
       if (m.status === 'sending') m.status = 'failed'; // the app closed mid-send
       if (this.convs[m.conv]) this.index(m); // otherwise it is collected again from the relays
@@ -47,7 +51,7 @@ export class Chat {
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent });
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
@@ -83,7 +87,9 @@ export class Chat {
   async receive(ev) {
     const m = await C.open(this.me, ev); // throws on junk or forged events
     const b = m.body, mine = m.from === this.me.pub;
-    if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b || typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id)) return;
+    if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b) return;
+    if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
+    if (typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id)) return;
     if (!mine) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
     let conv;
     if (b.g) {
@@ -110,6 +116,27 @@ export class Chat {
   }
   // Duplicates and junk are recorded too, so they aren't counted as new later.
   saveSoon() { this.saveTimer ||= setTimeout(() => { this.saveTimer = 0; this.save().catch(() => {}); }, 300); }
+
+  // Pictures travel inside encrypted messages, so relays never see them.
+  async takeAvatar(from, av) {
+    if (!av || !Number.isFinite(av.t) || !validAvatar(av.d) || this.avatars[from]?.t >= av.t) return;
+    if (!this.avatars[from] && Object.keys(this.avatars).length > 1000) return; // strangers can't fill the disk
+    this.avatars[from] = { t: av.t, d: av.d };
+    await this.db.put('av:' + from, this.avatars[from]);
+    this.onChange();
+  }
+  async setAvatar(d) {
+    const me = this.me.pub, av = this.avatars[me] = { t: Date.now(), d };
+    await this.db.put('av:' + me, av);
+    this.onChange();
+    // Our other devices get it now. If that fails, it goes along with the next message.
+    C.seal(this.me, me, this.boxFor(me), { id: C.newId(), ts: Date.now(), body: { av } }).then(ev => this.pool.publish(ev)).catch(() => {});
+  }
+  // Sent again every 20 days because relays drop messages after 30.
+  avatarFor(to) {
+    const av = this.avatars[this.me.pub], sent = this.avSent[to];
+    return av && (sent?.t !== av.t || sent.at < now() - 20 * DAY) ? av : null;
+  }
 
   async addContact(pub, name) {
     if (pub === this.me.pub) throw new Error("That's your own code.");
@@ -146,7 +173,9 @@ export class Chat {
       // The last copy goes to our own mailbox so our other devices show the message too.
       for (const to of [...others, this.me.pub]) {
         if (m.done.includes(to)) continue;
-        await this.pool.publish(await C.seal(this.me, to, this.boxFor(to), { id: m.id, ts: m.ts, body }));
+        const av = this.avatarFor(to);
+        await this.pool.publish(await C.seal(this.me, to, this.boxFor(to), { id: m.id, ts: m.ts, body: av ? { ...body, av } : body }));
+        if (av) { this.avSent[to] = { t: av.t, at: now() }; this.saveSoon(); }
         m.done.push(to);
       }
       m.status = 'sent'; delete m.done;

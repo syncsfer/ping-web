@@ -4,7 +4,7 @@ import { Pool, allRelays } from './relays.js';
 import { shareWithBackground } from './platform.js';
 import { validAvatar } from './images.js';
 
-export const MAX_GROUP = 20;
+export const MAX_GROUP = C.MAX_GROUP;
 const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -17,6 +17,8 @@ export class Chat {
     this.heard = {};    // person -> when we last received from them
     this.listening = {}; // person -> when we began watching their mailbox
     this.avatars = {};  // person -> profile { t: when it was set, d: picture, u: username, g: is a guest }
+    this.outbox = [];   // group changes still to be delivered
+    this.early = [];    // requests to join a group this device hasn't heard about yet
     this.invite = {};   // our short code, and when relays were last given it
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
@@ -35,7 +37,7 @@ export class Chat {
     for (const list of Object.values(this.msgs)) list.sort((a, b) => a.ts - b.ts);
     this.watchPeople();
     this.pool = new Pool({
-      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepInvite(); },
+      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepInvite(); this.flush(); },
       onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
@@ -46,13 +48,13 @@ export class Chat {
     });
     this.pool.open(allRelays());
     this.week = C.weekOf(now());
-    this.timer = setInterval(() => { if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } }, 60000);
+    this.timer = setInterval(() => { if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); }, 60000);
   }
   stop() { clearInterval(this.timer); clearTimeout(this.saveTimer); this.pool?.close(); }
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early });
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
@@ -90,13 +92,19 @@ export class Chat {
     const b = m.body, mine = m.from === this.me.pub;
     if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b) return;
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
+    if (b.join || b.nojoin) return this.takeJoin(m, mine);
+    const g = b.g && !b.g.members && C.readGroup(b.g);
+    if (g) { if (!await this.takeGroup(g, m, mine)) return; }
     if (typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id)) return;
     if (!mine) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
     let conv;
-    if (b.g) {
+    if (g) conv = 'g:' + g.id;
+    else if (b.g) {
+      // Groups made before admins existed. Their members are fixed.
       if (!validGroup(b.g) || !b.g.members.includes(this.me.pub)) return;
       conv = 'g:' + b.g.id;
       const known = this.convs[conv];
+      if (known?.g || known?.state === 'left') return;
       if (!(known ? known.members : b.g.members).includes(m.from)) return;
       if (!known) this.convs[conv] = { name: b.g.name.slice(0, 60), members: b.g.members, unread: 0, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
     } else {
@@ -182,12 +190,137 @@ export class Chat {
     this.watchPeople(); await this.save();
   }
   async addGroup(name, others) {
-    const conv = 'g:' + C.newId();
-    this.convs[conv] = { name, members: [this.me.pub, ...others], unread: 0, state: 'ok' };
+    const g = C.newGroup(this.me, name, others), conv = 'g:' + g.id;
+    this.convs[conv] = { name, members: g.members, g, gone: [], unread: 0, state: 'ok' };
     this.watchPeople(); await this.save();
     this.send(conv, `Created the group "${name}"`);
     return conv;
   }
+  isAdmin(conv) { const g = this.convs[conv]?.g; return !!g && C.adminOf(g) === this.me.pub; }
+  // Brings our copy of a group up to date. Returns true if the message that came with it should be shown.
+  async takeGroup(g, m, mine) {
+    const conv = 'g:' + g.id, inside = g.members.includes(this.me.pub);
+    let c = this.convs[conv];
+    if (c?.state === 'blocked') return false;
+    if (!c) {
+      if (!inside) return false;
+      c = this.convs[conv] = { name: g.name, members: g.members, g, gone: [], unread: 0, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
+      this.watchPeople();
+      if (!m.body.text && !mine && !m.body.leave) { await this.notice(conv, 'add', [this.me.pub]); if (this.active !== conv) c.unread++; }
+    } else if (!c.g || C.newerGroup(c.g, g)) await this.applyGroup(conv, g);
+    else if (c.state === 'joining' && c.g.z === g.z) await this.applyGroup(conv, g);
+    this.onChange();
+    const waiting = this.early.filter(e => e.body.join.id === g.id);
+    if (waiting.length) { this.early = this.early.filter(e => !waiting.includes(e)); for (const e of waiting) await this.takeJoin(e, false); }
+    const joined = c.g.w[c.members.indexOf(m.from)];
+    if (m.body.leave && (mine ? !(joined > g.v) : g.v >= joined)) { await this.someoneLeft(conv, m, mine); return false; }
+    return !!joined && c.state !== 'left' && c.state !== 'joining'; // removed people can't write any more
+  }
+  async applyGroup(conv, g) {
+    const c = this.convs[conv], old = c.g, before = c.members, went = c.gone || [], me = this.me.pub, was = c.state, out0 = was === 'left' || was === 'joining';
+    const since = (x, p) => x?.w[x.members.indexOf(p)] || 0;
+    Object.assign(c, { g, name: g.name, members: g.members, gone: went.filter(p => since(g, p) && since(g, p) === since(old, p)) });
+    if (!since(g, me)) { if (!out0) { c.state = 'left'; await this.notice(conv, 'remove', [me]); } return; }
+    if (out0) {
+      if (since(g, me) <= (c.leftAt || 0)) return; // signed before they knew we had left
+      c.state = was === 'left' ? 'request' : 'ok'; await this.notice(conv, 'add', [me]);
+      if (was === 'left') c.unread++;
+    } else if (old) {
+      const out = before.filter(p => !g.members.includes(p) && !went.includes(p)), added = g.members.filter(p => !before.includes(p));
+      if (added.length) await this.notice(conv, 'add', added);
+      if (out.length) await this.notice(conv, 'remove', out);
+      if (old.name !== g.name) await this.notice(conv, 'name', [], g.name);
+      if (C.adminOf(old) !== C.adminOf(g)) await this.notice(conv, 'admin', [C.adminOf(g)]);
+    }
+    this.watchPeople();
+  }
+  async notice(conv, kind, who, name) {
+    const last = this.msgs[conv]?.at(-1)?.ts || 0, n = { id: C.newId(), conv, from: 'notice', text: '', notice: { kind, who, name }, ts: Math.max(Date.now(), last + 1), status: 'sent' };
+    this.index(n); await this.db.put('m:' + n.from + n.id, n);
+  }
+  // Admin only: sign the next version and send it to everyone it concerns, including people just removed.
+  async changeGroup(conv, { name, members, h, reset, renew }) {
+    const c = this.convs[conv], old = c.g, list = members || old.members, v = old.v + 1, everyone = new Set([...old.members, ...list]);
+    const fewer = old.members.some(p => !list.includes(p)); // people who are out shouldn't get back in with an old link
+    const g = C.signGroup(this.me, { ...old, h: h || old.h, name: name || old.name, members: list, w: list.map(p => p !== renew && old.members.includes(p) ? old.w[old.members.indexOf(p)] : v), v, j: old.j + (fewer || reset ? 1 : 0) });
+    if (!C.readGroup(C.packGroup(g))) return; // a forged handover
+    await this.applyGroup(conv, g);
+    this.post([...everyone], { g: C.packGroup(g) });
+    await this.save(); this.onChange();
+  }
+  async someoneLeft(conv, m, mine) {
+    const c = this.convs[conv], who = m.from;
+    // A new device can get our own requests and departures in any order.
+    if (mine && c.state === 'joining' && c.asked >= m.body.g.v) { c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); return; }
+    if (mine) { await this.clear(conv); c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); c.state = 'left'; c.unread = 0; return; }
+    if (c.state === 'left' || c.state === 'joining') return;
+    if (!c.gone.includes(who)) { c.gone.push(who); await this.notice(conv, 'leave', [who]); }
+    const pass = m.body.hand, was = C.adminOf(c.g);
+    const stay = c.members.filter(p => !c.gone.includes(p));
+    if (this.isAdmin(conv)) await this.changeGroup(conv, { members: stay });
+    else if (who === was && pass?.to === this.me.pub) await this.changeGroup(conv, { members: stay, h: [...c.g.h, { to: pass.to, z: String(pass.z) }] });
+  }
+  async leaveGroup(conv) {
+    const c = this.convs[conv], me = this.me.pub, others = c.members.filter(p => p !== me && !c.gone?.includes(p));
+    if (c.g && c.state !== 'left' && c.state !== 'joining') {
+      const body = { g: C.packGroup(c.g), leave: 1 };
+      if (this.isAdmin(conv) && others.length) body.hand = C.handOver(this.me, c.g, others[0]);
+      this.post([...others, me], body);
+      c.leftAt = c.g.v;
+    }
+    await this.clear(conv);
+    c.state = 'left'; c.unread = 0;
+    await this.save(); this.onChange();
+  }
+
+  // Joining by link: we ask the admin, and their app lets us in when it next opens.
+  async joinGroup({ admin, id, k, name }) {
+    const conv = 'g:' + id, c = this.convs[conv];
+    if (c && !['left', 'joining', 'blocked'].includes(c.state)) return conv;
+    this.convs[conv] = { gone: [], unread: 0, ...c, name: c?.name || name || 'Group', members: c?.members || [this.me.pub, admin], state: 'joining', refused: '', asked: c?.leftAt || 0 };
+    if (!this.convs[conv].members.includes(admin)) this.convs[conv].members = [...this.convs[conv].members, admin];
+    this.watchPeople();
+    this.post([admin, this.me.pub], { join: { id, k, n: name, left: c?.leftAt || 0 } });
+    await this.save(); this.onChange();
+    return conv;
+  }
+  async takeJoin(m, mine) {
+    const { join, nojoin } = m.body, id = String((join || nojoin).id), conv = 'g:' + id, c = this.convs[conv];
+    if (nojoin) { if (c?.state === 'joining' && c.members.includes(m.from)) { c.refused = nojoin.why === 'full' ? 'full' : 'old'; this.onChange(); } return; }
+    if (mine) { if (c?.state === 'left' && c.leftAt && join.left >= c.leftAt) { c.state = 'joining'; c.asked = join.left; this.onChange(); } else if (!c && /^[0-9a-f]{32}$/.test(id)) { this.convs[conv] = { asked: +join.left || 0, name: String(join.n || 'Group').slice(0, 60), members: [this.me.pub], gone: [], unread: 0, state: 'joining' }; this.onChange(); } return; }
+    if (this.convs[m.from]?.state === 'blocked') return;
+    if (!c?.g) { if (this.early.length < 100) this.early.push({ from: m.from, body: { join: { id, k: String(join.k), left: +join.left || 0 } } }); return; }
+    // Only people holding a link we really made get any answer, so nobody can probe whether we're online.
+    let j = c.g.j; while (j > 0 && join.k !== C.joinKey(this.me, { ...c.g, j })) j--;
+    if (!j) return;
+    const no = why => this.post([m.from], { nojoin: { id, why } });
+    if (!this.isAdmin(conv) || c.state !== 'ok' || j !== c.g.j) return no('old');
+    const at = c.g.w[c.members.indexOf(m.from)];
+    if (at > join.left) return this.post([m.from], { g: C.packGroup(c.g) });
+    if (at) return this.changeGroup(conv, { renew: m.from }); // their return reached us before their leaving
+    if (c.members.length >= MAX_GROUP) return no('full');
+    await this.changeGroup(conv, { members: [...c.members, m.from] });
+  }
+  // Group changes wait here until a relay has them, even if the app is closed in between.
+  post(people, body) {
+    const id = C.newId(), ts = Date.now();
+    for (const to of people) this.outbox.push({ to, id, ts, body });
+    this.flush();
+  }
+  async flush() {
+    if (this.flushing || !this.online) return;
+    this.flushing = true;
+    try {
+      while (this.outbox.length) {
+        const { to, id, ts, body } = this.outbox[0], av = body.join && to !== this.me.pub ? this.avatarFor(to) : null;
+        await this.pool.publish(await C.seal(this.me, to, this.boxFor(to), { id, ts, body: av ? { ...body, av } : body }));
+        if (av) this.avSent[to] = { t: av.t, at: now() };
+        this.outbox.shift(); this.saveSoon();
+      }
+    } catch {} // continues when a relay next connects
+    this.flushing = false;
+  }
+
   async send(conv, text) {
     if (text.length > MAX_TEXT) throw new Error(`Messages can be up to ${MAX_TEXT} characters.`);
     const m = { id: C.newId(), conv, from: this.me.pub, text, ts: Date.now(), status: 'sending', done: [] };
@@ -204,8 +337,8 @@ export class Chat {
     const key = 'm:' + m.from + m.id;
     await this.db.put(key, m);
     const c = this.convs[m.conv], group = m.conv.startsWith('g:');
-    const body = group ? { text: m.text, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, peer: m.conv };
-    const others = group ? c.members.filter(a => a !== this.me.pub) : [m.conv];
+    const body = c.g ? { text: m.text, g: C.packGroup(c.g) } : group ? { text: m.text, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, peer: m.conv };
+    const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [m.conv];
     try {
       // The last copy goes to our own mailbox so our other devices show the message too.
       for (const to of [...others, this.me.pub]) {
@@ -229,7 +362,7 @@ export class Chat {
     for (const m of this.msgs[conv] || []) await this.db.del('m:' + m.from + m.id);
     delete this.msgs[conv];
   }
-  async block(conv) { await this.clear(conv); await this.update(conv, { state: 'blocked', unread: 0 }); }
+  async block(conv) { if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.update(conv, { state: 'blocked', unread: 0 }); }
   async erase() { this.stop(); await this.queue; await this.db.destroy(); }
 }
 function validGroup(g) {

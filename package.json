@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.html",
   "scripts": {
-    "test": "node test/e2e.cjs && node test/restore.cjs && node test/profile.cjs && node test/invite.cjs && node test/signin.cjs && node test/guest.cjs",
+    "test": "node test/e2e.cjs && node test/restore.cjs && node test/profile.cjs && node test/invite.cjs && node test/signin.cjs && node test/guest.cjs && node test/groups.cjs",
     "dev": "node scripts/dev.mjs",
     "build:app": "node scripts/build.mjs"
   },

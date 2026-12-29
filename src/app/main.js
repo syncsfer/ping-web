@@ -88,9 +88,9 @@ function readPassword(f) {
 // Onboarding
 const card = (...kids) => show(h('div', { class: 'gate' }, h('div', { class: 'gate-card' }, h('img', { src: 'icon-192.png', alt: '', width: 56, height: 56 }), kids)));
 function welcome() {
-  const needsInstall = isApple && !isInstalled, link = invited(), who = link && (C.parseInvite(link)?.u || link.match(/&u=([a-z0-9_]+)/)?.[1]);
-  const guest = btn(link ? `Message ${who ? '@' + who : 'them'} as a guest` : 'Try it as a guest', async () => { guest.disabled = true; try { await startGuest(link); } catch (e) { guest.disabled = false; toast(e.message); } }, link ? 'primary' : '');
-  card(h('h1', {}, link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Private messages, wallet to wallet'),
+  const needsInstall = isApple && !isInstalled, join = C.parseJoin(location.hash), link = join || invited(), who = invited() && (C.parseInvite(invited())?.u || invited().match(/&u=([a-z0-9_]+)/)?.[1]);
+  const guest = btn(join ? 'Join as a guest' : link ? `Message ${who ? '@' + who : 'them'} as a guest` : 'Try it as a guest', async () => { guest.disabled = true; try { await startGuest(link); } catch (e) { guest.disabled = false; toast(e.message); } }, link ? 'primary' : '');
+  card(h('h1', {}, join ? `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}` : link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Private messages, wallet to wallet'),
     h('p', {}, link ? 'Your messages are end-to-end encrypted. You don’t need an account, a phone number or an email.' : 'Your wallet address is your identity. No phone number and no email.'),
     link && [guest, h('hr'), h('p', { class: 'muted' }, 'Or use your own account:')],
     needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create your wallet inside it.'),
@@ -98,13 +98,14 @@ function welcome() {
 }
 const invited = () => location.hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
 // A guest is an ordinary identity made without showing the 12 words, so replies and encryption work as usual.
-async function startGuest(link) {
+async function startGuest(link) { // link: a contact code, or a parsed group link
   const phrase = C.newPhrase();
   await saveVault('device', phrase); localStorage.guest = 1; localStorage.offered = 1;
   if (link) history.replaceState(null, '', location.pathname);
   await begin(phrase);
   await chat.setProfile({ g: 1 });
   if (!link) return;
+  if (link.admin) { await go(await chat.joinGroup(link)); return; }
   toast('Finding them…');
   try { const a = await chat.resolve(link); await chat.addContact(a, ''); await go(a); toastEl.hidden = true; }
   catch (e) { openSheet(() => newChat(link)); toast(e.message); }
@@ -222,10 +223,10 @@ function render() {
 }
 function sidebar() {
   const last = id => chat.msgs[id]?.at(-1);
-  const ids = Object.keys(chat.convs).filter(i => chat.convs[i].state !== 'blocked').sort((a, b) => (last(b)?.ts || 0) - (last(a)?.ts || 0));
+  const ids = Object.keys(chat.convs).filter(i => chat.convs[i].state !== 'blocked' && !(chat.convs[i].state === 'left' && !chat.msgs[i]?.length)).sort((a, b) => (last(b)?.ts || 0) - (last(a)?.ts || 0));
   const row = id => { const c = chat.convs[id], m = last(id); return h('button', { type: 'button', class: 'conv' + (id === view ? ' on' : ''), onclick: () => go(id) }, avatar(id),
     h('span', { class: 'conv-main' }, h('span', { class: 'conv-top' }, h('b', {}, convName(id)), m && h('time', {}, time(m.ts))),
-      h('span', { class: 'conv-last' }, c.state === 'request' ? 'Message request' : m ? (m.from === chat.me.pub ? 'You: ' : '') + m.text : 'No messages yet')),
+      h('span', { class: 'conv-last' }, c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m ? (m.from === chat.me.pub ? 'You: ' : '') + m.text : 'No messages yet')),
     c.unread > 0 && h('span', { class: 'count', 'aria-label': c.unread + ' unread' }, String(c.unread))); };
   return h('aside', { class: 'side' },
     h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
@@ -237,6 +238,11 @@ function sidebar() {
 // Show the new chat before saving, so nothing typed can go to the previous one.
 async function go(id) { view = id; const saved = chat.openConv(id); render(); if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
 const grow = b => { b.style.height = 'auto'; b.style.height = Math.min(b.scrollHeight + 2, 140) + 'px'; };
+const people = c => c.members.filter(p => !c.gone?.includes(p)).length;
+function noticeText({ kind, who, name }) {
+  const me = chat.me.pub, names = who.map(p => p === me ? 'You' : personName(p)).join(', '), was = who.length > 1 || who[0] === me ? 'were' : 'was';
+  return { add: `${names} joined`, remove: `${names} ${was} removed`, leave: `${names} left`, name: `The group is now called “${name}”`, admin: who[0] === me ? 'You’re now the admin' : `${names} is now the admin` }[kind] || '';
+}
 function conversation() {
   const id = view, c = chat.convs[id], group = id.startsWith('g:');
   const send = async () => {
@@ -244,10 +250,12 @@ function conversation() {
     if (!text) return;
     try { const p = chat.send(id, text); drafts[id] = ''; box.value = ''; render(); await p; } catch (e) { drafts[id] = text; render(); toast(e.message); }
   };
-  const bubble = m => { const mine = m.from === chat.me.pub; return h('div', { class: 'msg' + (mine ? ' mine' : '') },
+  const bubble = m => { if (m.notice) return h('p', { class: 'notice' }, noticeText(m.notice)); const mine = m.from === chat.me.pub; return h('div', { class: 'msg' + (mine ? ' mine' : '') },
     group && !mine && h('span', { class: 'who' }, personName(m.from)), h('p', {}, m.text),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : time(m.ts) + (mine ? ' · Sent' : ''))); };
-  const compose = c.state === 'request'
+  const compose = c.state === 'left' ? h('div', { class: 'request' }, h('p', {}, 'You’re no longer in this group.'), btn('Delete this chat', async () => { await chat.clear(id); view = null; render(); }))
+    : c.state === 'joining' ? h('div', { class: 'request' }, h('p', { role: 'status' }, c.refused === 'full' ? `This group is full. Groups can have up to ${MAX_GROUP} people.` : c.refused ? 'This link no longer works. Ask for a new one.' : 'Asking to join. You’ll be let in automatically when the group’s admin has SendBloc open.'), btn('Cancel', async () => { await chat.leaveGroup(id); view = null; render(); }))
+    : c.state === 'request'
     ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), (chat.avatars[id]?.g ? 'Guest ' : '') + short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. ${chat.avatars[id]?.g ? 'They’re writing without an account. ' : ''}They won’t know you’ve seen this.`),
       btn('Accept', () => chat.update(id, { state: 'ok' }), 'primary'), btn('Block', async () => { await chat.block(id); view = null; render(); }, 'danger'))
     : h('form', { class: 'compose', onsubmit: e => { e.preventDefault(); send(); } },
@@ -256,7 +264,7 @@ function conversation() {
         onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit' }, 'Send'));
   return h('main', { class: 'chat' },
-    h('header', {}, icon('Back', '‹', () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, group ? c.members.length + ' members' : about(id))), icon('Details', '⋯', () => openSheet(() => details(id)))),
+    h('header', {}, icon('Back', '‹', () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), icon('Details', '⋯', () => openSheet(() => details(id)))),
     h('div', { class: 'messages', 'data-conv': id, role: 'log' }, h('p', { class: 'sealed' }, 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)), compose);
 }
 
@@ -274,13 +282,14 @@ function newChat(preset = '') {
   return { title: 'New conversation', body: [
     btn('Scan a QR code', scan, 'primary'),
     form([field('Contact code or invite link', { name: 'a', required: true, placeholder: 'maya.7k3f9-q2xma', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: preset }), field('Name (only you see this)', { name: 'n', maxlength: 60, autocomplete: 'off' })], 'Start chat', async f => {
+      const join = C.parseJoin(f.get('a')); if (join) { openSheet(() => joinSheet(join)); return; }
       const a = await chat.resolve(f.get('a'));
       await chat.addContact(a, f.get('n').trim()); await go(a); closeSheet();
     }), h('hr'), h('h3', {}, 'New group'),
-    people.length < 2 ? h('p', { class: 'muted' }, 'Add at least two contacts to create a group.') : form([field('Group name', { name: 'n', required: true, maxlength: 60, autocomplete: 'off' }),
-      h('div', { class: 'pick' }, people.map(p => h('label', {}, h('input', { type: 'checkbox', name: 'm', value: p }), avatar(p), personName(p))))], 'Create group', async f => {
+    form([field('Group name', { name: 'n', required: true, maxlength: 60, autocomplete: 'off' }),
+      h('p', { class: 'muted' }, people.length ? 'Choose people now, or invite them with a link afterwards.' : 'You can invite people with a link afterwards.'),
+      people.length > 0 && h('div', { class: 'pick' }, people.map(p => h('label', {}, h('input', { type: 'checkbox', name: 'm', value: p }), avatar(p), personName(p))))], 'Create group', async f => {
       const m = f.getAll('m');
-      if (m.length < 2) throw new Error('Choose at least two people.');
       if (m.length >= MAX_GROUP) throw new Error(`Groups can have up to ${MAX_GROUP} people.`);
       const id = await chat.addGroup(f.get('n').trim(), m); await go(id); closeSheet();
     })] };
@@ -316,6 +325,7 @@ async function scan() {
   const video = h('video', { class: 'scan', playsinline: true, 'aria-label': 'Camera view' }), note = h('p', { class: 'muted', role: 'status' }, 'Point the camera at a SendBloc QR code.');
   video.muted = true;
   const use = text => {
+    const join = text && C.parseJoin(text); if (join) { openSheet(() => joinSheet(join)); return true; }
     const code = text && C.fromCode(text);
     if (text && !code && C.parseInvite(text)) { openSheet(() => newChat(text)); toast('Code scanned'); return true; }
     if (!code) { note.textContent = text ? 'That isn’t a SendBloc code.' : 'No QR code was found in that picture.'; return false; }
@@ -341,13 +351,45 @@ function picture() {
     chat.avatars[chat.me.pub]?.d && btn('Remove picture', () => set(() => '')),
     h('p', { class: 'muted' }, 'Your username and picture are encrypted. People and groups you write to get them with your next message. Someone new sees your picture after they accept you.')] };
 }
+function joinSheet(join) {
+  return { title: 'Join a group', body: [h('p', {}, `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}.`), h('p', { class: 'muted' }, 'Members can see your wallet address, and your username and picture if you have them.'),
+    btn('Join group', async () => { await go(await chat.joinGroup(join)); closeSheet(); }, 'primary'), btn('Not now', closeSheet)] };
+}
+function groupLink(id) {
+  const link = `${SITE}/app/#${C.joinLink(chat.me, chat.convs[id].g)}`, cv = h('canvas', { class: 'qr', role: 'img', 'aria-label': 'QR code with the group invite link' });
+  QR.toCanvas(cv, link, { width: 260, margin: 2 });
+  const give = async () => { try { await navigator.share({ title: 'SendBloc', text: `Join “${convName(id)}” on SendBloc`, url: link }); } catch (e) { if (e.name !== 'AbortError') copy(link, 'Link'); } };
+  return { title: 'Group invite link', body: [cv, navigator.share && btn('Share link', give, 'primary'), btn('Copy link', () => copy(link, 'Link'), navigator.share ? '' : 'primary'),
+    h('p', { class: 'muted' }, 'Anyone with this link can join until the group is full. People are let in while you have SendBloc open. The link changes when someone leaves or is removed.'),
+    btn('Reset link', async () => { if (!confirm('Stop the current link from working and make a new one?')) return; await chat.changeGroup(id, { reset: true }); openSheet(() => groupLink(id)); toast('New link made'); }),
+    btn('Back', () => openSheet(() => details(id)))] };
+}
+function groupDetails(id) {
+  const c = chat.convs[id], admin = c.g && C.adminOf(c.g), mine = chat.isAdmin(id) && c.state === 'ok', here = c.members.filter(p => !c.gone?.includes(p));
+  const free = Object.keys(chat.convs).filter(p => !p.startsWith('g:') && chat.convs[p].state === 'ok' && !here.includes(p));
+  const again = () => openSheet(() => groupDetails(id));
+  return { title: c.name, body: [
+    mine && btn('Invite with a link', () => openSheet(() => groupLink(id)), 'primary'),
+    h('ul', { class: 'members' }, here.map(p => h('li', {}, avatar(p), h('span', { class: 'grow' }, personName(p), h('small', {}, (p === admin ? 'Admin · ' : '') + about(p))),
+      mine && p !== chat.me.pub && btn('Remove', async () => { if (confirm(`Remove ${personName(p)} from this group? They keep the messages they already have.`)) { await chat.changeGroup(id, { members: c.members.filter(x => x !== p) }); again(); } }, '', { 'aria-label': 'Remove ' + personName(p) })))),
+    mine && [h('h3', {}, 'Add people'), here.length >= MAX_GROUP ? h('p', { class: 'muted' }, `This group is full. Groups can have up to ${MAX_GROUP} people.`) : free.length ? form([h('div', { class: 'pick' }, free.map(p => h('label', {}, h('input', { type: 'checkbox', name: 'm', value: p }), avatar(p), personName(p))))], 'Add to group', async f => {
+      const m = f.getAll('m'); if (!m.length) throw new Error('Choose at least one person.');
+      const all = [...here, ...m]; if (all.length > MAX_GROUP) throw new Error(`Groups can have up to ${MAX_GROUP} people.`);
+      await chat.changeGroup(id, { members: all }); again();
+    }) : h('p', { class: 'muted' }, 'All your contacts are already here. Use the link to invite someone new.'),
+    form([field('Group name', { name: 'n', required: true, maxlength: 60, value: c.name, autocomplete: 'off' })], 'Rename group', async f => { const name = f.get('n').trim(); if (!name) throw new Error('Enter a name.'); if (name !== c.name) await chat.changeGroup(id, { name }); again(); })],
+    !mine && c.state === 'ok' && h('p', { class: 'muted' }, c.g ? `Only the admin, ${personName(admin)}, can change this group.` : 'This group was made with an earlier version, so its members can’t be changed. Make a new group to do that.'),
+    h('hr'), btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
+    c.state !== 'left' && btn('Leave group', async () => { if (confirm(mine && here.length > 1 ? `Leave this group? ${personName(here.find(p => p !== chat.me.pub))} will become the admin.` : 'Leave this group? Its messages will be cleared from this device.')) { await chat.leaveGroup(id); view = null; closeSheet(); render(); } }, 'danger')] };
+}
 function details(id) {
-  const c = chat.convs[id], group = id.startsWith('g:');
+  if (id.startsWith('g:')) return groupDetails(id);
+  const c = chat.convs[id];
   return { title: convName(id), body: [
-    group ? h('ul', { class: 'members' }, c.members.map(m => h('li', {}, avatar(m), h('span', {}, personName(m), h('small', {}, about(m)))))) : [h('p', { class: 'addr' }, address(id)), btn('Copy contact code', () => copy(C.toCode(id), 'Code')),
+    [h('p', { class: 'addr' }, address(id)), btn('Copy contact code', () => copy(C.toCode(id), 'Code')),
       form([field('Name (only you see this)', { name: 'n', maxlength: 60, value: c.name, autocomplete: 'off' })], 'Save name', async f => { await chat.update(id, { name: f.get('n').trim() }); closeSheet(); })],
     btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
-    btn(group ? 'Leave and block group' : 'Block', async () => { if (confirm('Block this conversation and clear its messages here?')) { await chat.block(id); view = null; closeSheet(); render(); } }, 'danger')] };
+    btn('Block', async () => { if (confirm('Block this conversation and clear its messages here?')) { await chat.block(id); view = null; closeSheet(); render(); } }, 'danger')] };
 }
 function settings() {
   const blocked = Object.keys(chat.convs).filter(i => chat.convs[i].state === 'blocked');
@@ -387,11 +429,11 @@ if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorke
 
 function followLink() {
   if (chat && location.hash === '#scan') { history.replaceState(null, '', location.pathname); scan(); return; }
-  const link = invited();
+  const join = C.parseJoin(location.hash), link = join || invited();
   if (!chat) { if (link && !hasVault() && document.querySelector('.gate')) welcome(); return; }
   if (!link) return;
   history.replaceState(null, '', location.pathname);
-  openSheet(() => newChat(link));
+  openSheet(() => join ? joinSheet(join) : newChat(link));
 }
 addEventListener('hashchange', followLink);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { if (view) chat.openConv(view).then(render); chat.wake(); } });

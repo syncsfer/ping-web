@@ -16,8 +16,9 @@ After changing `src/app` or `extension`, run `npm run build:app` and commit `app
 
 ## Security model
 - Identity: secp256k1 wallet from a 12 word phrase. A contact code (`sb1...`) is the public key with a checksum, so there is no user directory.
-- Messages are Nostr kind 1059 events signed by a one-time key. Content is ECDH, HKDF-SHA256 and AES-256-GCM, padded to at least 1 KB. The sender and their wallet signature are inside.
+- Messages are Nostr kind 1059 events signed by a one-time key. Content is ECDH, HKDF-SHA256 and AES-256-GCM, padded to at least 2 KB. The sender and their wallet signature are inside.
 - A guest is an ordinary wallet whose 12 words haven't been shown yet. It is marked as a guest inside encrypted messages; that mark is self-reported.
+- Groups have one admin, at first the creator. Each copy of a group carries the admin's signature over its version, name and members, plus the chain of handovers, so members can check every change without a server. Join links hold a secret derived from the admin's key; the admin's app must be open to let people in. Removing someone or a departure cancels old links.
 - Usernames aren't unique or searchable. A short code (`maya.7k3f9-q2xma`) is the username plus 50 bits of PBKDF2(public key, username), so a code can't be redirected to another key. It leads to an encrypted note on the relays, renewed every 5 days, under a label derived from the full code. Someone who has the code can flood that label and block lookups; the long code still works.
 - Mailboxes change weekly. The first-contact mailbox can be computed by anyone with the contact code. After a reply, a mailbox only the two people can compute is used.
 - Relays can see IP addresses, connection and arrival times, and which mailboxes one connection asks for. VPN or Tor hides the IP address.

@@ -87,7 +87,7 @@ export async function decrypt(key, box, aad = new Uint8Array()) {
 
 // Sizes are rounded up to a power of two so length says little about the text.
 function pad(b) {
-  let n = 1024; while (n < b.length + 4) n *= 2;
+  let n = 2048; while (n < b.length + 4) n *= 2;
   const out = new Uint8Array(n);
   new DataView(out.buffer).setUint32(0, b.length);
   out.set(b, 4);
@@ -166,4 +166,56 @@ export async function openInvite(invite, key, ev) {
   const { pub } = JSON.parse(new TextDecoder().decode(unpad(await decrypt(key, unb64(ev.content).slice(1), hexToBytes(ev.pubkey)))));
   if (!isPub(pub) || (await inviteFor(pub, invite.u)).tag !== invite.tag) throw new Error('Not the owner of this code');
   return pub;
+}
+
+// Groups have no server, so every copy of a group carries its own proof. The id is a fingerprint of the creator,
+// h is the chain of handovers from the creator to the present admin, and z is that admin's signature on the rest.
+// w holds the version each member joined at, so an old "I left" can't undo a later return.
+export const MAX_GROUP = 20;
+const pack = hex => b64(hexToBytes(hex)), hexOf = s => bytesToHex(unb64(s));
+const groupId = (creator, salt) => bytesToHex(sha256(utf8ToBytes('sendbloc/group/v1' + creator + salt))).slice(0, 32);
+const groupText = g => 'SendBloc group v1\n' + JSON.stringify([g.id, g.h.length, g.v, g.j, g.name, g.members, g.w]);
+const passText = (id, depth, from, to) => 'SendBloc group handover v1\n' + JSON.stringify([id, depth, from, to]);
+export const signGroup = (me, g) => ({ ...g, z: me.sign(groupText(g)) });
+export function newGroup(me, name, others) {
+  const s = newId(), members = [me.pub, ...others];
+  return signGroup(me, { id: groupId(me.pub, s), c: me.pub, s, h: [], v: 1, j: 1, name, members, w: members.map(() => 1) });
+}
+export const handOver = (me, g, to) => ({ to, z: me.sign(passText(g.id, g.h.length, me.pub, to)) });
+export const adminOf = g => g.h.length ? g.h.at(-1).to : g.c;
+const checked = new Set();
+function groupOk(g) {
+  const n = g.members.length, count = x => Number.isSafeInteger(x) && x > 0;
+  if (!/^[0-9a-f]{32}$/.test(g.s) || !isPub(g.c) || groupId(g.c, g.s) !== g.id || !count(g.v) || !count(g.j) || g.h.length > 40) return false;
+  if (typeof g.name !== 'string' || !g.name || g.name.length > 60 || !n || n > MAX_GROUP || new Set(g.members).size !== n || !g.members.every(isPub) || g.w.length !== n || !g.w.every(count) || !g.members.includes(adminOf(g))) return false;
+  const key = g.z + groupText(g) + JSON.stringify(g.h); // everything the signatures cover
+  if (checked.has(key)) return true;
+  let from = g.c;
+  for (const [i, p] of g.h.entries()) { if (!isPub(p.to) || !signedBy(from, passText(g.id, i, from, p.to), p.z)) return false; from = p.to; }
+  if (!signedBy(from, groupText(g), g.z)) return false;
+  if (checked.size > 500) checked.clear();
+  checked.add(key);
+  return true;
+}
+export const packGroup = g => ({ ...g, c: pack(g.c), z: pack(g.z.slice(2)), members: undefined, m: g.members.map(pack), h: g.h.map(p => ({ to: pack(p.to), z: pack(p.z.slice(2)) })) });
+export function readGroup(x) {
+  try {
+    const g = { id: x.id, c: hexOf(x.c), s: x.s, v: x.v, j: x.j, name: x.name, w: x.w, members: x.m.map(hexOf), z: '0x' + hexOf(x.z), h: x.h.map(p => ({ to: hexOf(p.to), z: '0x' + hexOf(p.z) })) };
+    return groupOk(g) ? g : null;
+  } catch { return null; }
+}
+// A later admin beats an earlier one. Two different handovers at the same step can't both be right, so the first one seen stays.
+export function newerGroup(old, g) {
+  const n = Math.min(old.h.length, g.h.length);
+  for (let i = 0; i < n; i++) if (old.h[i].to !== g.h[i].to) return false;
+  return g.h.length !== old.h.length ? g.h.length > old.h.length : g.v !== old.v ? g.v > old.v : g.z > old.z;
+}
+// The link secret comes from the admin's key, so any of their devices can check it. Raising j cancels old links.
+export const joinKey = (me, g) => [...hkdf(sha256, me.priv, undefined, `sendbloc/join/v1/${g.id}/${g.j}`, 16)].map(b => ABC[b & 31]).join('');
+export const joinLink = (me, g) => `join=${toCode(me.pub)}.${g.id}.${joinKey(me, g)}&n=${encodeURIComponent(g.name)}`;
+export function parseJoin(s) {
+  const m = s.trim().match(/#join=(sb1[0-9a-z]+)\.([0-9a-f]{32})\.([0-9a-z]{16})(?:&n=([^&\s]*))?$/), admin = m && fromCode(m[1]);
+  if (!admin) return null;
+  let name = ''; try { name = decodeURIComponent(m[4] || '').slice(0, 60); } catch {}
+  return { admin, id: m[2], k: m[3], name };
 }

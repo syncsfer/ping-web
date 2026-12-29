@@ -64,7 +64,9 @@ const shot = (page, n) => OUT && page.screenshot({ path: `${OUT}/${n}.png` });
     await phone.getByRole('button', { name: 'New conversation' }).click(); await phone.getByLabel('Group name').fill('Weekend');
     for (const c of await phone.locator('.pick input').all()) await c.check(); await phone.getByRole('button', { name: 'Create group' }).click();
     await say(phone, 'Group hello'); await desk.locator('.conv', { hasText: 'Weekend' }).click({ timeout: 20000 }); await sees(desk, 'Group hello');
-    await carolP.locator('.conv', { hasText: 'Weekend' }).click({ timeout: 20000 }); await carolP.getByRole('button', { name: 'Accept' }).click(); await say(carolP, 'Carol here');
+    await carolP.locator('.conv', { hasText: 'Weekend' }).waitFor({ timeout: 20000 });
+    // The chat must change in the same tick as the tap, or a fast message could go to the previous one
+    assert.equal(await carolP.locator('.conv', { hasText: 'Weekend' }).evaluate(e => { e.click(); return document.querySelector('.chat header strong')?.textContent; }), 'Weekend'); await carolP.getByRole('button', { name: 'Accept' }).click(); await say(carolP, 'Carol here');
     await sees(phone, 'Carol here'); await sees(desk, 'Carol here'); step('three-person encrypted group works');
 
     await phone.reload(); await phone.locator('.conv', { hasText: 'Weekend' }).click(); await sees(phone, 'Carol here'); step('history survives reload');

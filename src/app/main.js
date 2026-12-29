@@ -159,7 +159,8 @@ function sidebar() {
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     h('div', { class: 'convs' }, ids.length ? ids.map(row) : h('div', { class: 'first' }, h('p', {}, 'Share your contact code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(newChat)))));
 }
-async function go(id) { view = id; await chat.openConv(id); render(); if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); }
+// Show the new chat before saving, so nothing typed can go to the previous one.
+async function go(id) { view = id; const saved = chat.openConv(id); render(); if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
 const grow = b => { b.style.height = 'auto'; b.style.height = Math.min(b.scrollHeight + 2, 140) + 'px'; };
 function conversation() {
   const id = view, c = chat.convs[id], group = id.startsWith('g:');

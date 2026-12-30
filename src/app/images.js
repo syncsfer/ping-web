@@ -1,4 +1,5 @@
 import jsQR from 'jsqr';
+import { blocUrl } from './blocs.js';
 const AVATAR = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/, MAX_AVATAR = 7000;
 // Pictures from other people must be small JPEGs. '' means the picture was removed.
 export const validAvatar = d => typeof d === 'string' && (d === '' || (d.length <= MAX_AVATAR && AVATAR.test(d)));
@@ -29,6 +30,12 @@ export function presetAvatar(char, color) {
   x.fillStyle = color; x.fillRect(0, 0, 128, 128); x.fillStyle = '#222';
   x.font = '76px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
   x.fillText(char, 64, 70);
+  return toAvatar(c);
+}
+
+export async function blocAvatar(name, hue) {
+  const img = new Image(), [c, x] = canvas(128, 128);
+  img.src = blocUrl(name, hue); await img.decode(); x.drawImage(img, 0, 0, 128, 128);
   return toAvatar(c);
 }
 

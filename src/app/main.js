@@ -4,7 +4,8 @@ import { Chat, MAX_GROUP } from './chat.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
-import { COLORS, photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
+import { blocAvatar, COLORS, photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
+import { BLOCS, blocUrl, HUES } from './blocs.js';
 import { alertAbout, alertsOn, canAlert, clearAlerts, onAlertClick, turnOnAlerts } from './notify.js';
 
 const root = document.getElementById('app');
@@ -371,10 +372,14 @@ async function scan() {
   openSheet(() => ({ title: 'Scan a QR code', body: [video, note, btn('Choose a picture instead', () => pickImage(async f => { try { use(await qrFromFile(f)); } catch (e) { note.textContent = e.message; } })), btn('Type the code', () => openSheet(newChat))] }));
   try { await scanCamera(video, use); } catch (e) { video.hidden = true; note.textContent = e.message; }
 }
+let hue = -1;  // color of the Blocs; -1 means a different one each
 let tint = ''; // background for ready-made pictures; empty means a different one each
 function picture() {
   const set = async make => { try { await chat.setProfile({ d: await make() }); openSheet(picture); } catch (e) { toast(e.message); } };
   const mine = avatar(chat.me.pub); mine.classList.add('big');
+  const blocs = Object.keys(BLOCS).map((name, i) => { const img = h('img', { alt: '' }), own = () => hue < 0 ? i % HUES.length : hue; return { show: () => { img.src = blocUrl(name, own()); }, el: h('button', { type: 'button', 'aria-label': 'SendBloc ' + name, title: name, onclick: () => set(() => blocAvatar(name, own())) }, img) }; });
+  const showBlocs = () => blocs.forEach(b => b.show());
+  showBlocs();
   let n = 0;
   const faces = Object.entries(PRESETS).map(([group, list]) => [group, list.map(([name, char]) => { const f = { own: COLORS[n++ % (COLORS.length - 1)][1] }; f.el = h('button', { type: 'button', 'aria-label': name, title: name, onclick: () => set(() => presetAvatar(char, tint || f.own)) }, char); return f; })]);
   const paint = () => faces.forEach(([, list]) => list.forEach(f => { f.el.style.background = tint || f.own; }));
@@ -385,7 +390,9 @@ function picture() {
       if (u && !C.validName(u)) throw new Error('Use 3 to 20 letters, numbers or _, starting with a letter.');
       await chat.setProfile({ u }); if (u) openSheet(share); else { openSheet(picture); toast('Username removed'); }
     }), h('h3', {}, 'Picture'), btn('Choose a photo', () => pickImage(f => set(() => photoAvatar(f))), 'primary'),
-    h('fieldset', { class: 'plain colors' }, h('legend', {}, 'Or pick one. Background:'), [['Mixed colors', ''], ...COLORS].map(([n, c]) => h('label', { title: n, style: c ? `--c:${c}` : '' }, h('input', { type: 'radio', name: 'tint', 'aria-label': n, checked: c === tint, onchange: () => { tint = c; paint(); } })))),
+    h('h3', {}, 'SendBloc originals'), h('fieldset', { class: 'plain colors', 'aria-label': 'Color of the SendBloc originals' }, [['Mixed'], ...HUES].map(([n, c1, c2], i) => h('label', { title: n, style: c1 ? `--c:linear-gradient(135deg,${c1},${c2})` : '--c:conic-gradient(#3b82fb,#9b7bff,#ff8df0,#ffa14f,#14d79a,#3b82fb)' }, h('input', { type: 'radio', name: 'hue', 'aria-label': n, checked: i - 1 === hue, onchange: () => { hue = i - 1; showBlocs(); } })))),
+    h('div', { class: 'presets blocs' }, blocs.map(b => b.el)),
+    h('fieldset', { class: 'plain colors' }, h('legend', {}, 'Emoji. Background:'), [['Mixed colors', ''], ...COLORS].map(([n, c]) => h('label', { title: n, style: c ? `--c:${c}` : '' }, h('input', { type: 'radio', name: 'tint', 'aria-label': n, checked: c === tint, onchange: () => { tint = c; paint(); } })))),
     faces.map(([group, list]) => [h('h4', {}, group), h('div', { class: 'presets' }, list.map(f => f.el))]),
     chat.avatars[chat.me.pub]?.d && btn('Remove picture', () => set(() => '')),
     h('p', { class: 'muted' }, 'Your username and picture are encrypted. People and groups you write to get them with your next message. Someone new sees your picture after they accept you.')] };

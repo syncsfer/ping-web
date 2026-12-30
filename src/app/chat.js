@@ -111,7 +111,7 @@ export class Chat {
     for (const [id, c] of Object.entries(this.convs).filter(([id, c]) => c.state === 'request' && !isSecret(id)).sort((a, b) => last(b[0]) - last(a[0])).slice(0, 30)) if (C.isPub(c.by || id)) s.add(c.by || id);
     return [...s];
   }
-  watchPeople() {
+  watchPeople() { queueMicrotask(() => this.keepWake());
     let added = false;
     for (const p of [this.me.pub, ...this.people()]) if (!this.listening[p]) { this.listening[p] = now(); added = true; }
     if (added && this.pool) this.pool.resubscribe();
@@ -315,24 +315,32 @@ export class Chat {
   }
   keepWake() {
     if (!this.waker || !this.online) return;
-    const to = this.wakers().filter(p => this.wakeSent[p] !== this.waker.id); if (!to.length) return;
-    for (const p of to) this.wakeSent[p] = this.waker.id;
+    // Again every 20 days, because relays drop messages after 30 and people get new devices.
+    const to = this.wakers().filter(p => this.wakeSent[p]?.id !== this.waker.id || this.wakeSent[p].at < now() - 20 * DAY); if (!to.length) return;
+    for (const p of to) this.wakeSent[p] = { id: this.waker.id, at: now() };
     this.post(to, { wake: this.waker }); this.saveSoon();
   }
   takeWake(m, mine) {
-    if (mine || !this.people().includes(m.from)) return;
+    if (mine || this.convs[m.from]?.state === 'blocked') return;
+    // It can arrive before the first message from someone new, so it's kept, but only for 50 people we don't know.
+    const known = this.people(), others = Object.keys(this.wakes).filter(p => !known.includes(p));
+    if (!known.includes(m.from) && !this.wakes[m.from] && others.length >= 50) delete this.wakes[others[0]];
     const w = m.body.wake, all = this.wakes[m.from] ||= {}, id = String(w.id);
     if (all[id]?.t >= m.ts) return;
     if (w.off) all[id] = { t: m.ts }; else { const token = readToken(w); if (token) all[id] = { ...token, t: m.ts }; }
     const ids = Object.keys(all).sort((a, b) => all[b].t - all[a].t); for (const x of ids.slice(8)) delete all[x];
     this.saveSoon();
   }
-  // Alerts people who asked for it. At most one alert every 15 seconds each, except for calls.
+  // Alerts people who asked for it. Several messages in a row become one alert now and one after 4 seconds. Calls don't wait.
   wakeUp(people, call = false) {
     if (localStorage.wakeOthers === 'off') return;
     for (const p of people) {
-      const all = this.wakes[p]; if (!all || !call && this.woke[p] > Date.now() - 15000) continue;
-      if (!call) this.woke[p] = Date.now();
+      const all = this.wakes[p]; if (!all) continue;
+      if (!call) {
+        const gap = (this.woke[p] || 0) + 4000 - Date.now(); if (gap > 4000) continue; // one is already waiting
+        this.woke[p] = Date.now() + Math.max(gap, 0);
+        if (gap > 0) { setTimeout(() => { if (!this.stopped) { this.woke[p] = 0; this.wakeUp([p]); } }, gap); continue; }
+      }
       for (const w of Object.values(all).filter(w => w.e).slice(-5)) wake(w, call).then(r => { if (r === 'gone') { all[w.id] = { t: w.t }; this.saveSoon(); } }).catch(() => {});
     }
   }

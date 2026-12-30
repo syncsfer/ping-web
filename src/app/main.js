@@ -1,7 +1,7 @@
 import QR from 'qrcode';
 import * as C from './crypto.js';
 import { Chat, findOnce, MAX_GROUP, REACTIONS } from './chat.js';
-import { canPush, stillOn, subscribe, unsubscribe } from './push.js';
+import { canPush, stillOn, subscribe, unsubscribe, wake } from './push.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
@@ -344,8 +344,8 @@ function sidebar() {
     h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
       icon('My QR code', drawn(ICONS.qr), () => openSheet(share)), icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat())), icon('Settings', drawn(ICONS.gear), () => openSheet(settings))),
     isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'You’re a guest. Your chats exist only here and can be lost if this browser’s data is cleared.'), btn('Save account', saveAccount)),
-    !isGuest() && canAlert && !isExtension && ids.length > 0 && Notification.permission === 'default' && !localStorage.alertsAsked && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
-      btn('Turn on', async () => { const on = await turnOnAlerts(); localStorage.alertsAsked = 1; render(); if (on && canPush) try { await alertsWhenClosed(true); } catch (e) { return toast(e.message); } toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), btn('Not now', () => { localStorage.alertsAsked = 1; render(); })),
+    canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
+      btn('Turn on', async () => { const on = await turnOnAlerts(); localStorage.alertsAsked = 1; if (on && canPush) try { await alertsWhenClosed(true); } catch (e) { return toast(e.message); } localStorage.closedAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     ids.length > 0 && h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { id: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations', autocomplete: 'off', value: finding, oninput: e => { finding = e.target.value; render(); } })),
     h('div', { class: 'convs' }, ids.length ? found.length ? found.map(row) : h('p', { class: 'first muted' }, 'Nothing found.') : h('div', { class: 'first' }, h('p', {}, 'No conversations yet. Share your contact code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat())))));
@@ -490,6 +490,15 @@ async function alertsWhenClosed(on) {
   if (!on) { await unsubscribe(); return chat.setWake(null); }
   const token = await subscribe(C.newId()); if (!token) throw new Error('Alerts are blocked. Allow notifications for SendBloc in your browser or device settings.');
   localStorage.alerts = 'on'; await chat.setWake(token);
+}
+async function testAlert(e) {
+  const b = e.currentTarget, say = b.nextElementSibling; b.disabled = true; say.textContent = 'Sending…';
+  try {
+    if (!await stillOn(chat.waker)) await alertsWhenClosed(true);
+    let r = await wake(chat.waker, false, true); if (r === 'gone') { await alertsWhenClosed(true); r = await wake(chat.waker, false, true); }
+    say.textContent = r === 'ok' ? 'Sent. An alert should pop up within a few seconds. If it doesn’t, your device is hiding it: allow notifications for SendBloc or your browser in the device’s settings, and turn off Do Not Disturb or Focus.' : 'The alert service didn’t accept it. Turn “Also when SendBloc is closed” off and on, then try again.';
+  } catch (x) { say.textContent = x instanceof TypeError ? 'Couldn’t reach the alert service. Check your connection and try again.' : x.message; }
+  b.disabled = false;
 }
 // Browsers sometimes replace or drop the address alerts go to.
 async function checkWake() {
@@ -859,6 +868,7 @@ const notifications = () => [h('h3', {}, 'Notifications'),
     try { await alertsWhenClosed(box.checked); } catch (e) { box.checked = false; return toast(e.message); }
     openSheet(settings);
   }),
+  canPush && chat.waker && [btn('Send a test alert', testAlert), h('p', { class: 'muted', role: 'status' })],
   !isExtension && !canPush && h('p', { class: 'muted' }, isApple ? 'To get alerts on iPhone or iPad, add SendBloc to your Home Screen and open it from there.' : 'This browser can’t show alerts while SendBloc is closed.'),
   !isExtension && choice('Alert others when I message or call', 'For people who’ve asked for alerts. Our forwarder sees your IP address and which device to alert, and keeps no record.', localStorage.wakeOthers !== 'off', box => { localStorage.wakeOthers = box.checked ? 'on' : 'off'; }),
   canCallHere && [h('h3', {}, 'Calls'), choice('Allow voice and video calls', 'Only people and groups you’ve accepted can call you. Your device rings while SendBloc is open, or shows an alert if you’ve turned that on. Everyone in a call can see your IP address.', callsOn(), box => { localStorage.calls = box.checked ? 'on' : 'off'; render(); })],
@@ -872,6 +882,7 @@ function onNew(conv) {
     return localStorage.alertNames === 'on' && convs.length === 1 ? `${what} ${convs[0].startsWith('g:') ? 'in' : 'from'} ${convName(convs[0])}` : what;
   });
 }
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'in-use?') e.ports[0]?.postMessage(chat && !document.hidden && document.hasFocus() ? 'yes' : 'no'); });
 onAlertClick(conv => { if (chat && conv && chat.convs[conv]) { closeSheet(); go(conv); } });
 addEventListener('focus', clearAlerts);
 if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});

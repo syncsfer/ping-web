@@ -8,7 +8,7 @@ import { concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { isExtension, SITE } from './platform.js';
 
 export const canPush = !isExtension && 'PushManager' in window && 'serviceWorker' in navigator && 'Notification' in window;
-const HOSTS = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)+notify\.windows\.com)$/;
+const HOSTS = /^(fcm\.googleapis\.com|jmt17\.google\.com|updates\.push\.services\.mozilla\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)+notify\.windows\.com)$/;
 const url64 = b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const EC = { name: 'ECDSA', namedCurve: 'P-256' }, DH = { name: 'ECDH', namedCurve: 'P-256' };
 
@@ -46,9 +46,11 @@ async function pass(token) {
   const part = o => url64(utf8ToBytes(JSON.stringify(o))), head = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: new URL(token.e).origin, exp: Math.floor(Date.now() / 1000) + 43200, sub: 'https://www.sendbloc.com' });
   return `vapid t=${head}.${url64(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, utf8ToBytes(head))))}, k=${token.k}`;
 }
-// Resolves to 'gone' if that device has turned alerts off.
-export async function wake(token, call) {
-  const body = url64(await sealPush(token, utf8ToBytes(JSON.stringify({ k: call ? 'c' : 'm' }))));
+// Resolves to 'ok', 'failed', or 'gone' if that device has turned alerts off.
+// test: an alert to this device itself, to see whether alerts get through.
+export async function wake(token, call, test) {
+  const body = url64(await sealPush(token, utf8ToBytes(JSON.stringify({ k: test ? 't' : call ? 'c' : 'm' }))));
   const r = await fetch(SITE + '/api/wake', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ e: token.e, auth: await pass(token), body, call }) });
-  return r.ok && (await r.json()).gone ? 'gone' : 'ok';
+  const got = r.ok ? await r.json() : {};
+  return got.gone ? 'gone' : got.ok ? 'ok' : 'failed';
 }

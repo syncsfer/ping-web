@@ -28,7 +28,7 @@ export function alertNow(conv, message) { if (alertsOn()) { target = conv; retur
 async function display(message) {
   try {
     if (isExtension) chrome.notifications.create(ID, { type: 'basic', iconUrl: 'icon-128.png', title: 'SendBloc', message });
-    else await (await navigator.serviceWorker.ready).showNotification('SendBloc', { body: message, tag: ID, renotify: true, icon: '/app/icon-192.png' }).then(async () => { for (const n of await (await navigator.serviceWorker.ready).getNotifications({ tag: 'push' })) n.close(); });
+    else await (await navigator.serviceWorker.ready).showNotification('SendBloc', { body: message, tag: ID, data: Date.now(), renotify: true, icon: '/app/icon-192.png' }).then(async () => { for (const n of await (await navigator.serviceWorker.ready).getNotifications({ tag: 'push' })) n.close(); });
   } catch {}
 }
 export async function clearAlerts() {

@@ -23,6 +23,7 @@ export class Links {
   arrive(from, k, ts) {
     const l = this.find(k); if (!l) return 'ask'; // made on another device that we haven't heard from yet
     if (l.gone || l.x && ts > l.x || l.one && l.who.length && !l.who.includes(from)) return 'shut';
+    if (l.x && Date.now() > l.x) return 'ask'; // sent in time, they say, but only their own clock says so
     if (l.one && !l.who.length) { l.who.push(from); this.tell([l]); }
     return l.in ? 'in' : 'ask';
   }

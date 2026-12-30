@@ -29,7 +29,7 @@ function shared(dir, head) {
 {
   shared(WEB, web); fs.writeFileSync(WEB + '/media.js', media);
   for (const n of [180, 512]) fs.copyFileSync(`src/app/icon-${n}.png`, `${WEB}/icon-${n}.png`);
-  const version = createHash('sha256').update(js).update(media).update(fs.readFileSync('src/app/style.css')).digest('hex').slice(0, 10);
+  const version = createHash('sha256').update(js).update(media).update(fs.readFileSync('src/app/style.css')).update(html).update(web).update(fs.readFileSync(WEB + '/outfit.woff2')).update(fs.readFileSync('src/app/icon-192.png')).digest('hex').slice(0, 10);
   fs.writeFileSync(WEB + '/sw.js', fs.readFileSync('src/app/sw.js', 'utf8').replace('__VERSION__', version));
   fs.writeFileSync(WEB + '/manifest.webmanifest', JSON.stringify({ id: '/app/', name: 'SendBloc', short_name: 'SendBloc', description: 'End-to-end encrypted messages between wallets.', start_url: '/app/', scope: '/app/', display: 'standalone', background_color: '#f5f6fc', theme_color: '#1a5ff0',
     icons: [192, 512].map(n => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any maskable' })) }, null, 2));

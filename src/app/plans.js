@@ -85,15 +85,15 @@ export function makePlans(ui) {
   // Without a conversation, the form asks who it's for
   const editEvent = (conv, e, day = '') => openSheet(() => ({ title: e ? 'Change event' : 'New event', body: [form([!conv && whose(me()), field('Name', { name: 't', maxlength: 100, required: true, autocomplete: 'off', placeholder: 'Camping trip', value: e?.t }), h('div', { class: 'when' }, field('Date', { name: 'd', type: 'date', required: true, value: e?.d || day }), field('Time (optional)', { name: 'h', type: 'time', value: e?.h })), field('Place (optional)', { name: 'w', maxlength: 200, autocomplete: 'off', value: e?.w }), reminder(e ? e.r : 60, !conv || alone(conv))], e ? 'Save' : 'Create event', async f => {
     const i = { t: f.get('t').trim(), d: f.get('d'), h: f.get('h'), w: f.get('w').trim() }; if (f.get('r') !== '') Object.assign(i, { r: +f.get('r'), u: startOf(i.d, i.h) }); if (!i.t) throw new Error('Give the event a name.');
-    const to = conv || f.get('conv'); if (!conv) month = i.d.slice(0, 7); // so that it's on screen afterwards
+    const to = conv || f.get('conv'); if (!conv) months.tab = i.d.slice(0, 7); // so that it's on screen afterwards
     if (e) { await ui.chat.boards.set(conv, [[e.key, 'i', i]]); closeSheet(); showEvent(conv, e.key); } else await create(to, 'e', key => [[key, 'i', i]], `Event: ${i.t}, ${i.d}${i.h ? ' ' + i.h : ''}`);
     if (!conv) { if (!alone(to)) toast(`Shared with ${convName(to)}`); render(); }
   })] }));
-  let month = null;
+  const months = {}; // the Calendar tab and a chat's calendar each remember their own
   const dayLine = (x, named) => line(leaf(x.d), x.t, [when(x), x.w, x.kind === 'leading' && 'leading in the poll', named && nameOf(x.conv)].filter(Boolean).join(' · '), async () => { if (named && !alone(x.conv)) await go(x.conv); show(x.conv, x.key); });
   const showDay = (d, list, named, conv) => openSheet(() => ({ title: longDay(d), body: [h('div', { class: 'plan-rows' }, list.map(x => dayLine(x, named))), btn('New event', () => editEvent(conv, null, d), 'primary')] }));
   function calendar(list, again, named, conv) { // list: days with the conversation they're from
-    month ||= dayOf(new Date()).slice(0, 7); const first = dateOf(month + '-01'), move = n => () => { month = dayOf(new Date(first.getFullYear(), first.getMonth() + n, 1)).slice(0, 7); again(); };
+    const at = named ? 'tab' : 'chat', month = months[at] ||= dayOf(new Date()).slice(0, 7), first = dateOf(month + '-01'), move = n => () => { months[at] = dayOf(new Date(first.getFullYear(), first.getMonth() + n, 1)).slice(0, 7); again(); };
     let start = 7; try { const l = new Intl.Locale(navigator.language); start = (l.getWeekInfo?.() || l.weekInfo).firstDay; } catch {}
     const lead = (first.getDay() - start % 7 + 7) % 7, days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(), today = dayOf(new Date()), here = list.filter(x => x.d.startsWith(month)).sort(byDay), busy = new Set(here.map(x => +x.d.slice(8)));
     return [h('div', { class: 'month-top' }, icon('Previous month', drawn(ICONS.back, 20), move(-1)), h('strong', { role: 'status' }, first.toLocaleDateString([], { month: 'long', year: 'numeric' })), icon('Next month', drawn(ICONS.back, 20), move(1), 'flip')),
@@ -101,7 +101,7 @@ export function makePlans(ui) {
       h('div', { class: 'plan-rows' }, here.length ? here.map(x => dayLine(x, named)) : h('p', { class: 'muted none' }, 'Nothing planned this month.'))];
   }
   const daysOf = conv => board(conv).days.map(d => ({ ...d, conv }));
-  const showCalendar = conv => { const next = daysOf(conv).find(x => x.d >= dayOf(new Date())); month = next?.d.slice(0, 7) || null; const build = () => ({ title: 'Calendar', cards: 1, body: [calendar(daysOf(conv), () => openSheet(build), false, conv), btn('New event', () => editEvent(conv), 'primary'), btn('Find a date with a poll', () => newPoll(conv, 'date'))] }); live(build); };
+  const showCalendar = conv => { const next = daysOf(conv).find(x => x.d >= dayOf(new Date())); months.chat = next?.d.slice(0, 7) || null; const build = () => ({ title: 'Calendar', cards: 1, body: [calendar(daysOf(conv), () => openSheet(build), false, conv), btn('New event', () => editEvent(conv), 'primary'), btn('Find a date with a poll', () => newPoll(conv, 'date'))] }); live(build); };
 
   // Expenses
   const debtText = d => d.f === me() ? `You owe ${personName(d.o)}` : d.o === me() ? `${personName(d.f)} owes you` : `${personName(d.f)} owes ${personName(d.o)}`;

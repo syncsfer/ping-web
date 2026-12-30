@@ -18,62 +18,13 @@ function toast(msg, type='info') {
   document.body.appendChild(el);
   setTimeout(() => { el.style.opacity='0'; el.style.transition='opacity .3s'; setTimeout(() => el.remove(), 300); }, 3000);
 }
-// ── 2. SEARCH MODAL (nav-search + "/" key) ──
-let searchOpen = false;
-$('.nav-search')?.addEventListener('click', openSearch);
-document.addEventListener('keydown', e => {
-  if (e.key === '/' && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) { e.preventDefault(); openSearch(); }
-  if (e.key === 'Escape') { closeSearch(); closeContactPicker(); closeEmojiPicker(); }
-});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeContactPicker(); closeEmojiPicker(); } });
 const contacts = [
   { n:'Maya', a:'sb1q4k...5f8a', c:'#627eea,#3b5998' },
   { n:'Leo', a:'sb1q8z...9c3v', c:'#00d68f,#00a86e' },
   { n:'Nora', a:'sb1q3e...7d6x', c:'#f7931a,#e2820e' },
   { n:'Sam', a:'sb1q5c...7l2e', c:'#0052ff,#003dcf' },
 ];
-function openSearch() {
-  if (searchOpen) return;
-  searchOpen = true;
-  const ov = document.createElement('div');
-  ov.id = 'sbSearch';
-  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);backdrop-filter:blur(4px);z-index:200;display:flex;align-items:flex-start;justify-content:center;padding-top:120px;animation:fadeIn .15s ease';
-  ov.innerHTML = `<div style="width:480px;max-width:92vw;background:var(--surface);border:1px solid var(--border);border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.15);overflow:hidden;animation:fadeUp .2s ease">
-    <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <input autofocus placeholder="Search contacts..." style="flex:1;font-size:15px;background:none;color:var(--text);border:none;outline:none;font-family:var(--font)" id="sbSearchIn"/>
-      <button id="sbSearchX" style="padding:3px 10px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);font-size:11px;color:var(--text3);font-family:var(--mono);cursor:pointer">ESC</button>
-    </div>
-    <div id="sbSearchRes" style="max-height:300px;overflow-y:auto;padding:8px"><div style="padding:24px;text-align:center;color:var(--text3);font-size:14px">Type a name or contact code</div></div>
-  </div>`;
-  ov.addEventListener('click', e => { if (e.target === ov) closeSearch(); });
-  document.body.appendChild(ov);
-  $('#sbSearchX').addEventListener('click', closeSearch);
-  setTimeout(() => $('#sbSearchIn')?.focus(), 50);
-  $('#sbSearchIn')?.addEventListener('input', e => searchFilter(e.target.value));
-}
-function closeSearch() { searchOpen = false; $('#sbSearch')?.remove(); }
-function searchFilter(q) {
-  const box = $('#sbSearchRes');
-  if (!box) return;
-  if (!q.trim()) { box.innerHTML = '<div style="padding:24px;text-align:center;color:var(--text3);font-size:14px">Type a name or contact code</div>'; return; }
-  const ql = q.toLowerCase();
-  const hits = contacts.filter(c => c.n.toLowerCase().includes(ql) || c.a.includes(ql));
-  if (hits.length) {
-    box.innerHTML = hits.map(c => `<div class="sb-sr sb-hover" data-n="${c.n}" data-a="${c.a}" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;cursor:pointer;transition:background .15s">
-      <div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,${c.c});display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff;font-weight:700">${c.n.slice(0,2).toUpperCase()}</div>
-      <div style="flex:1"><div style="font-size:14px;font-weight:600">${c.n}</div><div style="font-size:12px;color:var(--text3);font-family:var(--mono)">${c.a}</div></div>
-    </div>`).join('');
-    box.querySelectorAll('.sb-sr').forEach(r => r.addEventListener('click', () => { selectContact(r.dataset.n, r.dataset.a); closeSearch(); }));
-  } else if (/^sb1[0-9a-z]+$/i.test(q)) {
-    box.innerHTML = `<div class="sb-sr sb-hover" data-n="Unknown" data-a="${q.slice(0,10)}..." style="display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;cursor:pointer">
-      <div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-dark));display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff">?</div>
-      <div style="flex:1"><div style="font-size:14px;font-weight:600">New contact</div><div style="font-size:12px;color:var(--text3);font-family:var(--mono)">${q.length>14?q.slice(0,6)+'...'+q.slice(-4):q}</div></div>
-    </div>`;
-    box.querySelector('.sb-sr')?.addEventListener('click', () => { selectContact('New contact', q.slice(0,10)+'...'); closeSearch(); });
-  } else {
-    box.innerHTML = '<div style="padding:24px;text-align:center;color:var(--text3);font-size:14px">No results found</div>';
-  }
-}
 // ── 5. CONTACT PICKER (To selector) ──
 let cpOpen = false;
 $$('.card-selector')[1]?.addEventListener('click', e => { e.stopPropagation(); toggleContactPicker(); });
@@ -107,7 +58,9 @@ $$('.card-tab').forEach(t => {
     else if (tab === 'QR Code') showQR();
   });
 });
+function moved() { const c = $('#cardCta'); if (c) { c.run = null; c.style.opacity = '1'; } } // stops a demo that is still running
 function showSend() {
+  moved();
   $$('.card-input,.card-divider,.card-message').forEach(el => el.style.display = '');
   $('#sbCustom')?.remove();
   refreshCta();
@@ -151,7 +104,9 @@ function showQR() {
   cta.textContent = 'Get Your Contact Code';
   cta.onclick = openApp;
 }
-function hideFields() { $$('.card-input,.card-divider,.card-message').forEach(el => el.style.display = 'none'); }
+// On a phone the card can be off the screen when something further down opens it.
+function showCard() { const r = $('#appCard').getBoundingClientRect(); if (r.top < 72 || r.bottom > innerHeight) $('#appCard').scrollIntoView({ block: r.height < innerHeight - 90 ? 'center' : 'start' }); }
+function hideFields() { moved(); $$('.card-input,.card-divider,.card-message').forEach(el => el.style.display = 'none'); }
 function injectCustom(html) {
   $('#sbCustom')?.remove();
   const d = document.createElement('div'); d.id = 'sbCustom'; d.innerHTML = html;
@@ -195,7 +150,7 @@ function showContacts() {
   </div>`);
   $('#sbFilterC')?.addEventListener('input', e => {
     const q = e.target.value.toLowerCase();
-    const f = contacts.filter(c => c.n.includes(q) || c.a.includes(q));
+    const f = contacts.filter(c => c.n.toLowerCase().includes(q) || c.a.includes(q));
     const el = $('#sbCList');
     el.innerHTML = f.length ? f.map(cRow).join('') : '<div style="padding:20px;text-align:center;color:var(--text3);font-size:13px">No contacts found</div>';
     el.querySelectorAll('.sb-crow').forEach(r => r.addEventListener('click', () => {
@@ -223,17 +178,16 @@ function showGroups() {
     { n:'Privacy Research', m:5, c:'#00d68f,#00a86e' },
   ];
   injectCustom(`<div style="padding:12px;display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto">
-    ${groups.map(g => `<div class="sb-edge" style="display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border);cursor:pointer;transition:border-color .15s">
+    ${groups.map(g => `<div class="sb-edge" style="display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border)">
       <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,${g.c});display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff;font-weight:700">${g.n.slice(0,2).toUpperCase()}</div>
       <div style="flex:1"><div style="font-size:14px;font-weight:600">${g.n}</div><div style="font-size:12px;color:var(--text3)">${g.m} members · Encrypted</div></div>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
     </div>`).join('')}
   </div>`);
   const cta = $('#cardCta'); cta.className = 'card-cta card-cta-send'; cta.textContent = '+ Create New Group';
   cta.onclick = () => { demoSend(); setTimeout(() => $$('.card-tab')[1]?.click(), 50); };
 }
 // ── 9. "VIEW ALL" TRENDING LINK ──
-$('.trending-link')?.addEventListener('click', e => { e.preventDefault(); showContacts(); });
+$('.trending-link')?.addEventListener('click', e => { e.preventDefault(); showContacts(); showCard(); });
 // ── 10. TRENDING CARD CLICKS (fix group card) ──
 $$('.trending-card').forEach(card => {
   card.style.cursor = 'pointer';
@@ -241,10 +195,10 @@ $$('.trending-card').forEach(card => {
     const name = card.querySelector('.trending-name')?.textContent;
     const addr = card.querySelector('.trending-addr')?.textContent;
     if (addr?.includes('members')) {
-      showGroups();
+      showGroups(); showCard();
     } else if (name && addr) {
       demoSend();
-      setTimeout(() => selectContact(name, addr), 50);
+      selectContact(name, addr); showCard();
     }
   });
 });
@@ -252,6 +206,8 @@ $$('.trending-card').forEach(card => {
 $('.nav-mobile')?.addEventListener('click', e => {
   const button = e.currentTarget, close = () => { $('#sbMobileNav')?.remove(); button.setAttribute('aria-expanded', 'false'); };
   if ($('#sbMobileNav')) return close();
+  const outside = x => { if (x.type === 'resize' ? innerWidth > 768 : x.type === 'keydown' ? x.key === 'Escape' : !x.target.closest('#sbMobileNav,.nav-mobile')) { close(); if (x.type === 'keydown') button.focus(); } if (!$('#sbMobileNav')) ['click', 'keydown', 'resize'].forEach(t => removeEventListener(t, outside)); };
+  ['click', 'keydown', 'resize'].forEach(t => addEventListener(t, outside));
   const drawer = document.createElement('div');
   drawer.id = 'sbMobileNav';
   drawer.style.cssText = 'position:fixed;top:72px;left:12px;right:12px;background:var(--surface);border-radius:20px;box-shadow:0 12px 40px rgba(20,24,60,.18);z-index:99;padding:8px;display:grid';
@@ -264,7 +220,8 @@ function openApp() { location.href = '/app/'; }
 async function finishDemo(cta, done) {
   cta.onclick = null;
   cta.innerHTML = spinner() + ' Running demo...'; cta.style.opacity = '.7';
-  await sleep(1200);
+  const run = cta.run = {}; await sleep(1200);
+  if (cta.run !== run) return; // they've moved on
   cta.style.opacity = '1';
   cta.innerHTML = check() + ' ' + done + '. Open the App';
   cta.onclick = openApp;
@@ -272,7 +229,7 @@ async function finishDemo(cta, done) {
 function refreshCta() {
   const cta = $('#cardCta');
   if (!cta) return;
-  cta.style.opacity = '1';
+  moved();
   if (!$('#toField')?.value.trim()) {
     cta.className = 'card-cta card-cta-connect';
     cta.textContent = 'Select a Recipient';
@@ -288,8 +245,13 @@ function refreshCta() {
 }
 refreshCta();
 // Update CTA when To field changes
-$('#toField')?.addEventListener('input', refreshCta);
+const picker = $$('.card-selector')[1], unpicked = picker.innerHTML;
+$('#toField')?.addEventListener('input', e => { if (e.isTrusted) { picker.innerHTML = unpicked; picker.classList.add('card-selector-empty'); } refreshCta(); }); // typing over a picked person
 // ── SVG HELPERS ──
 function spinner() { return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="animation:spin .8s linear infinite"><path d="M21 12a9 9 0 11-6.219-8.56"/></svg>'; }
 function check() { return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>'; }
+// ── KEYBOARD ──
+const reach = () => [$$('.card-selector')[1], ...$$('.card-tab,.trending-card,.sb-crow,.sb-cp-row')].forEach(el => { if (!el.hasAttribute('tabindex')) { el.tabIndex = 0; el.setAttribute('role', 'button'); } });
+reach(); new MutationObserver(reach).observe(document.querySelector('main'), { childList: true, subtree: true });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role=button]')) { e.preventDefault(); e.target.click(); } });
 })();

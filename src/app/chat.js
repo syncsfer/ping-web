@@ -14,7 +14,8 @@ import { Boards, readKey } from './boards.js';
 export const MAX_GROUP = C.MAX_GROUP;
 export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉'], EDIT_FOR = 86400000;
 const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
-const MAX_REQUESTS = 200; // from strangers, waiting to be accepted
+const MAX_REQUESTS = 200, EACH = 3; // from strangers, waiting to be accepted: altogether, and from one person
+const AHEAD = 10 * 60000; // how far ahead of ours someone's clock can be before we stop going by it
 const now = () => Math.floor(Date.now() / 1000);
 
 // State and protocol logic, no UI. Conversation ids are a public key, "g:<group id>" or "s:<secret chat id>".
@@ -62,9 +63,10 @@ export class Chat {
   async start() {
     this.db = await openDb(this.me, this.side);
     const all = await this.db.all(), meta = all.get('meta');
-    if (meta) Object.assign(this, meta);
+    if (meta) Object.assign(this, meta); this.drafts = all.get('drafts') || {};
     // Entries that could never work, from before keys were checked properly
     for (const [id, c] of Object.entries(this.convs)) if (!(c.members || [c.peer || id]).every(C.isPub)) delete this.convs[id];
+    for (const who of Object.values(this.told)) for (const p in who) who[p] = Math.min(who[p], Date.now() + AHEAD);
     this.outbox = this.outbox.filter(o => C.isPub(o.to)); this.early = this.early.filter(e => e.at > now() - 7 * DAY);
     for (const id in this.events) if (this.events[id] < now() - KEEP - 3 * DAY) delete this.events[id];
     for (const k in this.rooms) if (!Object.values(this.rooms[k].who).some(p => p.t > Date.now() - DAY * 1000)) delete this.rooms[k];
@@ -172,18 +174,17 @@ export class Chat {
     let conv;
     if (g) conv = 'g:' + g.id;
     else if (b.g) {
-      // Groups made before admins existed. Their members are fixed.
+      // Groups made before admins existed. Their members are fixed, and nothing in them is signed, so ones we don't have yet
+      // are accepted only from our own other devices.
       if (!validGroup(b.g) || !b.g.members.includes(this.me.pub)) return;
       conv = 'g:' + b.g.id;
       const known = this.convs[conv];
-      if (known?.g || known?.state === 'left') return;
-      if (!(known ? known.members : b.g.members).includes(m.from)) return;
-      if (!known && !mine && this.crowded(m.from)) return;
-      if (!known) this.convs[conv] = { name: C.cleanName(b.g.name) || 'Group', members: b.g.members, unread: 0, by: m.from, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
+      if (known ? known.g || ['left', 'joining'].includes(known.state) || !known.members.includes(m.from) : !mine) return;
+      if (!known) this.convs[conv] = { name: C.cleanName(b.g.name) || 'Group', members: b.g.members, unread: 0, by: m.from, state: 'ok' };
     } else {
       conv = mine ? b.peer : m.from;
       if (!C.isPub(conv)) return;
-      if (!this.convs[conv] && !mine && how !== 'in' && this.crowded(m.from)) return;
+      if (!this.convs[conv] && !mine && how !== 'in' && await this.crowded(m.from)) return;
       const c = this.convs[conv] ||= { name: '', unread: 0, state: 'request' };
       if (via && !c.came) { c.came = via; c.cameAt = m.ts; } if (how === 'in') { c.state = 'ok'; c.accepted = 1; }
     }
@@ -240,7 +241,16 @@ export class Chat {
     if (!s.ids.length && m.id) { const kept = await this.db.getFile('ids:' + m.id).catch(() => null); if (kept) { s.ids = JSON.parse(new TextDecoder().decode(kept)); await this.db.delFile('ids:' + m.id); } }
     for (let i = 0; i < s.ids.length; i += 100) { await this.pool?.publish(C.eraseEvent(s.k, s.ids.slice(i, i + 100))).catch(() => {}); await new Promise(r => setTimeout(r, 200)); }
   }
-  crowded(from) { return this.convs[from]?.state !== 'ok' && Object.values(this.convs).filter(c => c.state === 'request').length >= MAX_REQUESTS; }
+  // Whether there's no room for another request from this person. When the list is full, the oldest makes way if it has
+  // been there for a day, so that a flood of strangers can't shut out everyone who comes later.
+  async crowded(from) {
+    if (this.convs[from]?.state === 'ok') return false;
+    const all = Object.entries(this.convs).filter(([, c]) => c.state === 'request'), last = id => this.msgs[id]?.at(-1)?.ts || 0;
+    if (all.filter(([id, c]) => (c.by || c.peer || id) === from).length >= EACH) return true;
+    if (all.length < MAX_REQUESTS) return false;
+    const old = all.map(([id]) => id).filter(id => !isSecret(id) && id !== this.active && last(id) < Date.now() - DAY * 1000).sort((a, b) => last(a) - last(b))[0]; if (!old) return true;
+    await this.clear(old); delete this.convs[old]; return false;
+  }
   // Duplicates and junk are recorded too, so they aren't counted as new later.
   saveSoon() { this.saveTimer ||= setTimeout(() => { this.saveTimer = 0; this.save().catch(() => {}); }, 300); }
 
@@ -253,7 +263,10 @@ export class Chat {
     const c = this.convs[conv];
     if (!c || c.state !== 'ok' || !this.visible) return;
     const told = this.told[conv] ||= {}, news = {};
-    for (const m of this.msgs[conv] || []) if (C.isPub(m.from) && m.from !== this.me.pub) { const t = m.at || m.ts; if (t > (told[m.from] || 0)) news[m.from] = told[m.from] = t; }
+    for (const m of this.msgs[conv] || []) if (C.isPub(m.from) && m.from !== this.me.pub) {
+      const t = m.at || m.ts, far = t > Date.now() + AHEAD; if (far ? m.rd : !(t > (told[m.from] || 0))) continue;
+      news[m.from] = Math.max(news[m.from] || 0, t); if (far) { m.rd = 1; await this.db.put('m:' + m.from + m.id, m); } else told[m.from] = t; // a clock that's far ahead says nothing about later messages
+    }
     if (!Object.keys(news).length) return;
     const group = conv.startsWith('g:');
     if (this.receipts) for (const [p, t] of Object.entries(news)) if (this.convs[p]?.state !== 'blocked') this.post([p], { read: { c: group || isSecret(conv) ? conv : '', t } });
@@ -267,7 +280,7 @@ export class Chat {
     if (mine) {
       if (typeof r.c !== 'string' || r.c.length > 70 || !r.all) return;
       const told = this.told[r.c] ||= {};
-      for (const [p, t] of Object.entries(r.all)) if (C.isPub(p) && Number.isFinite(t)) told[p] = Math.max(told[p] || 0, t);
+      for (const [p, t] of Object.entries(r.all)) if (C.isPub(p) && Number.isFinite(t)) { if (t > Date.now() + AHEAD) { for (const m of this.msgs[r.c] || []) if (m.from === p && m.at <= t) m.rd = 1; } else told[p] = Math.max(told[p] || 0, t); }
       this.recount(r.c);
     } else {
       const conv = group || isSecret(r.c) ? r.c : m.from;
@@ -404,7 +417,7 @@ export class Chat {
   }
   recount(conv) {
     const c = this.convs[conv], told = this.told[conv] || {};
-    if (c?.unread) c.unread = Math.min(c.unread, (this.msgs[conv] || []).filter(x => !x.deleted && C.isPub(x.from) && x.from !== this.me.pub && !(told[x.from] >= (x.at || x.ts))).length);
+    if (c?.unread) c.unread = Math.min(c.unread, (this.msgs[conv] || []).filter(x => !x.deleted && C.isPub(x.from) && x.from !== this.me.pub && !x.rd && !(told[x.from] >= (x.at || x.ts))).length);
   }
   // How many people have read one of our messages, and how many could.
   readBy(m) {
@@ -548,7 +561,7 @@ export class Chat {
     let c = this.convs[conv];
     if (c?.state === 'blocked' || this.wiped['room' + g.id] || C.roomEnd(g) && C.roomEnd(g) <= Date.now()) return false;
     if (!c) {
-      if (!inside || this.convs[m.from]?.state === 'blocked' || (!mine && this.crowded(m.from))) return false;
+      if (!inside || this.convs[m.from]?.state === 'blocked' || (!mine && await this.crowded(m.from))) return false;
       c = this.convs[conv] = { name: C.cleanName(g.name) || 'Group', members: g.members, g, gone: [], unread: 0, by: m.from, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
       this.watchPeople();
       if (!m.body.text && !mine && !m.body.leave) { await this.notice(conv, 'add', [this.me.pub]); if (this.active !== conv) c.unread++; }
@@ -641,8 +654,10 @@ export class Chat {
 
   // Joining by link: we ask the admin, and their app lets us in when it next opens.
   async joinGroup({ admin, id, k, name, x }) {
-    const conv = 'g:' + id, c = this.convs[conv];
+    const conv = 'g:' + id; let c = this.convs[conv];
     if (x <= Date.now() || this.wiped['room' + id]) throw new Error('This room has ended.');
+    // Without the admin's signature it only claims to be this group, because those from before admins had no links.
+    if (c && !c.g && !['left', 'joining', 'blocked'].includes(c.state)) { await this.clear(conv); await this.boards.drop(conv); c = undefined; }
     if (c && !['left', 'joining', 'blocked'].includes(c.state)) return conv;
     this.convs[conv] = { gone: [], unread: 0, ...c, name: c?.name || name || 'Group', members: c?.members || [this.me.pub, admin], state: 'joining', accepted: 1, refused: '', asked: c?.leftAt || 0, ...(x && { x }) };
     if (!this.convs[conv].members.includes(admin)) this.convs[conv].members = [...this.convs[conv].members, admin];
@@ -652,12 +667,12 @@ export class Chat {
     return conv;
   }
   async takeJoin(m, mine) {
-    const { join, nojoin } = m.body, id = String((join || nojoin).id), conv = 'g:' + id, c = this.convs[conv];
+    const { join, nojoin } = m.body, id = String((join || nojoin).id), conv = 'g:' + id, c = this.convs[conv]; if (!/^[0-9a-f]{32}$/.test(id)) return;
     if (nojoin) { if (c?.state === 'joining' && c.members.includes(m.from)) { c.refused = ['full', 'over'].includes(nojoin.why) ? nojoin.why : 'old'; this.onChange(); } return; }
-    if (mine) { if (c?.state === 'left' && c.leftAt && join.left >= c.leftAt) { c.state = 'joining'; c.asked = join.left; this.onChange(); } else if (!c && /^[0-9a-f]{32}$/.test(id) && !(join.x <= Date.now()) && !this.wiped['room' + id]) { this.convs[conv] = { asked: +join.left || 0, name: String(join.n || 'Group').slice(0, 60), members: [this.me.pub], gone: [], unread: 0, state: 'joining', ...(Number.isSafeInteger(join.x) && { x: join.x }) }; this.onChange(); } return; }
+    if (mine) { if (c?.state === 'left' && c.leftAt && join.left >= c.leftAt) { c.state = 'joining'; c.asked = join.left; this.onChange(); } else if (!c && !(join.x <= Date.now()) && !this.wiped['room' + id]) { this.convs[conv] = { asked: +join.left || 0, name: String(join.n || 'Group').slice(0, 60), members: [this.me.pub], gone: [], unread: 0, state: 'joining', ...(Number.isSafeInteger(join.x) && { x: join.x }) }; this.onChange(); } return; }
     if (this.convs[m.from]?.state === 'blocked') return;
     if (this.wiped['room' + id]) { if (!(this.refusals ||= new Set()).has(m.from + id)) { this.refusals.add(m.from + id); this.post([m.from], { nojoin: { id, why: 'over' } }); } return; }
-    if (!c?.g) { this.early = this.early.filter(e => e.at > now() - 7 * DAY); if (this.early.length < 100 && this.early.filter(e => e.from === m.from).length < 5) this.early.push({ at: now(), from: m.from, body: { join: { id, k: String(join.k).slice(0, 16), left: +join.left || 0 } } }); return; }
+    if (!c?.g) { this.early = this.early.filter(e => e.at > now() - 7 * DAY); if (this.early.filter(e => e.from === m.from).length < 5) this.early.push({ at: now(), from: m.from, body: { join: { id, k: String(join.k).slice(0, 16), left: +join.left || 0 } } }); if (this.early.length > 300) this.early.shift(); return; }
     // Only people holding a link we really made get any answer, so nobody can probe whether we're online.
     if (c.g.c !== this.me.pub && !c.g.h.some(p => p.to === this.me.pub)) return; // we never made any
     const first = Math.max(0, c.g.j - 50);
@@ -775,7 +790,7 @@ export class Chat {
     for (const m of this.msgs[conv] || []) { await this.db.del('m:' + m.from + m.id); if (m.file) { m.deleted = true; await this.db.delFile(m.from + m.id); } }
     delete this.msgs[conv];
   }
-  async block(conv) { for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id); if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.boards.drop(conv); await this.update(conv, { state: 'blocked', unread: 0 }); if (this.wakeSent[conv]) this.onWakeLeak?.(); }
+  async block(conv) { for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id); if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.boards.drop(conv); await this.boards.forget(conv); this.early = this.early.filter(e => e.from !== conv); await this.update(conv, { state: 'blocked', unread: 0 }); if (this.wakeSent[conv]) this.onWakeLeak?.(); }
   async erase() { this.stop(); await this.queue; await this.db.destroy(); }
 }
 function validGroup(g) {

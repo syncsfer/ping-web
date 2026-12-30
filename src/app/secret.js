@@ -86,7 +86,8 @@ export class Secrets {
   async accept(conv) {
     const id = conv.slice(2), c = this.chat.convs[conv], s = this.all[id];
     if (c?.state !== 'request' || !s?.ask) return;
-    const { pay, keys } = answerAsk(this.who(id), s.ask);
+    let answer; try { answer = answerAsk(this.who(id), s.ask); } catch { await this.drop(conv); throw new Error('That request was damaged, so it’s gone. Ask them to start again.'); }
+    const { pay, keys } = answer;
     this.all[id] = keys; c.state = 'ok'; c.unread = 0; await this.save(id); await this.chat.save();
     this.tellParts(c.peer, id, 'yes', pay, keys.tag); this.tell(this.chat.me.pub, id, 'taken', { t: keys.tag });
     this.chat.onChange();

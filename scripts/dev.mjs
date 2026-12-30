@@ -3,7 +3,7 @@
 import http from 'node:http'; import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws'; import { schnorr } from '@noble/curves/secp256k1'; import { sha256 } from '@noble/hashes/sha2'; import { bytesToHex } from '@noble/hashes/utils';
 const PORT = Number(process.env.PORT || 3000), log = [];
-const match = (f, e) => (!f.kinds || f.kinds.includes(e.kind)) && (!f['#p'] || e.tags.some(t => t[0] === 'p' && f['#p'].includes(t[1]))) && e.created_at >= (f.since || 0) && e.created_at <= (f.until || Infinity);
+const match = (f, e) => (!f.kinds || f.kinds.includes(e.kind)) && (!f.authors || f.authors.includes(e.pubkey)) && (!f['#p'] || e.tags.some(t => t[0] === 'p' && f['#p'].includes(t[1]))) && e.created_at >= (f.since || 0) && e.created_at <= (f.until || Infinity);
 const relays = [1, 2, 3].map(n => {
   const events = new Map(), wss = new WebSocketServer({ port: PORT + n, host: '127.0.0.1' });
   wss.on('connection', ws => {

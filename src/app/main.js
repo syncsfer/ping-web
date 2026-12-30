@@ -1,4 +1,5 @@
 import QR from 'qrcode';
+import { keep, listen, update } from './patch.js';
 import * as C from './crypto.js';
 import { Chat, findOnce, MAX_GROUP, REACTIONS } from './chat.js';
 import { canPush, once, stillOn, subscribe, unsubscribe, wake } from './push.js';
@@ -32,17 +33,19 @@ function as(s, run) { const was = chat; chat = s.chat; try { return run(); } fin
 
 // Text is always set as text nodes, never parsed as HTML.
 function h(tag, props = {}, ...kids) {
-  const el = document.createElement(tag);
+  const el = document.createElement(tag); el._on = {};
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'value') el.value = v;
+    if (k.startsWith('on')) listen(el, k.slice(2), v);
+    else if (k === 'value') { el.value = v; if (/^(INPUT|TEXTAREA)$/.test(el.tagName)) el._val = String(v); }
     else el.setAttribute(k, v === true ? '' : v);
   }
   el.append(...kids.flat(9).filter(x => x != null && x !== false));
   return el;
 }
-const btn = (label, onclick, cls = '', props = {}) => h('button', { type: 'button', class: 'btn ' + cls, onclick, ...props }, label);
+// A second click while the first is still being dealt with does nothing.
+const once1 = f => { let busy = false; return f && (e => { if (busy) return; const p = f(e); if (p?.then) { busy = true; const free = () => { busy = false; }; p.then(free, free); } return p; }); };
+const btn = (label, onclick, cls = '', props = {}) => h('button', { type: 'button', class: 'btn ' + cls, onclick: once1(onclick), ...props }, label);
 const icon = (label, char, onclick, cls = '') => h('button', { type: 'button', class: 'icon ' + cls, 'aria-label': label, title: label, onclick }, char);
 const show = (...kids) => root.replaceChildren(...kids);
 const addr = {}, address = p => addr[p] ||= C.address(p);
@@ -62,7 +65,7 @@ function avatar(id) {
   if (pic) return h('img', { class: 'avatar', src: pic, alt: '' });
   const hue = parseInt((id.startsWith('g:') ? id : address(id)).slice(2, 6), 16) % 360;
   const el = h('span', { class: 'avatar', 'aria-hidden': 'true' }, id.startsWith('g:') ? '#' : (chat.convs[id]?.name || chat.avatars[id]?.u || address(id).slice(2)).slice(0, 2).toUpperCase());
-  el.style.background = `hsl(${hue} 55% 38%)`;
+  el.style.background = `hsl(${hue} 55% 30%)`;
   return el;
 }
 let toastTimer;
@@ -311,10 +314,12 @@ function changeOpening(phrase) {
 // Two windows writing the same history would conflict, so one window is active at a time.
 function claimWindow() {
   return new Promise(ok => navigator.locks.request('sendbloc', { steal: true }, () => { ok(); return new Promise(() => {}); }).catch(() => {
-    dropVoice(); closeMedia(); for (const s of sessions.values()) { s.calls.clear(); s.chat.stop(); } ids?.stop(); chat = me = null;
+    closeSheet(); sheet?.remove(); dropVoice(); closeMedia(); for (const s of sessions.values()) { s.calls.clear(); s.chat.stop(); } ids?.stop(); chat = me = null;
     card(h('h1', {}, 'SendBloc is open in another window'), btn('Use it here', () => location.reload(), 'primary'));
   }));
 }
+// Unsent text is kept with the chats, encrypted the same way, except for secret chats.
+const keepDrafts = s => { clearTimeout(s.keeping); s.keeping = setTimeout(() => { if (!s.chat.stopped) s.chat.db.put('drafts', Object.fromEntries(Object.entries(s.drafts).filter(([id, t]) => t && !isSecret(id) && s.chat.convs[id]))).catch(() => {}); }, 400); };
 async function begin(phrase) {
   await claimWindow();
   if (vaultMode() !== 'device') await unlocked.set(phrase);
@@ -322,7 +327,7 @@ async function begin(phrase) {
   chat.onWakeLeak = () => alertsWhenClosed(true).catch(() => {});
   ids = new Identities(chat, phrase, { run: startSide, ended: endSide, change: () => { if (sheet?.open && sheet.build === identities) openSheet(identities); render(); } });
   readySound();
-  await chat.start();
+  await chat.start(); Object.assign(drafts, chat.drafts);
   render(); followLink(); checkWake().catch(() => {}); ids.start().catch(() => toast('Your other identities couldn’t be opened. Reopen SendBloc to try again.'));
   if (localStorage.offered) offerQuick();
 }
@@ -341,7 +346,7 @@ function session(key, item, phrase) {
 }
 // A call for another identity brings that one to the screen, unless we're already in a call.
 function ringOn(s) { if (me === s || !s.calls.cur) return; if (calls.cur) s.calls.hangUp(); else { show1(s); renderCall(); } }
-async function startSide(item, phrase) { const s = session(item.id, item, phrase); await s.chat.start(); return s.chat; }
+async function startSide(item, phrase) { const s = session(item.id, item, phrase); await s.chat.start(); Object.assign(s.drafts, s.chat.drafts); return s.chat; }
 async function endSide(item) {
   const s = sessions.get(item.id); if (!s) return;
   if (me === s) { await s.calls.leave(); s.calls.clear(); show1(home); renderCall(); } else s.calls.clear();
@@ -381,7 +386,8 @@ async function deleteIdentity(s) {
 }
 
 // Main screen
-let tab = 'chats', shownTab = ''; // what the side shows: chats, calendar or plans
+const sideAt = {}; // how far down each tab has been scrolled
+let tab = 'chats', shownSide = ''; // what the side shows: chats, calendar or plans
 const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), toast, personName, convName, form, field, saveAs, go, render, avatar });
 const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), toast, form, field, saveAs, copy, ends, SITE, until: () => me.item?.until });
 // Someone opened a link to a file. It has connections of its own, so nothing ties it to an account on this device.
@@ -396,44 +402,45 @@ function render() {
   if (!chat) return;
   calls?.check();
   if (view && !chat.convs[view]) view = null;
-  const at = document.activeElement, held = !sheet?.open && at?.dataset?.focus, focused = ['text', 'find'].includes(at?.id) && at.id, sel = focused && [at.selectionStart, at.selectionEnd];
+  const at = document.activeElement, held = !sheet?.open && at?.dataset?.focus, focused = ['text', 'find'].includes(at?.id) && at.id, sel = focused && [at.selectionStart, at.selectionEnd], side = me.key + tab;
   const list = document.querySelector('.messages'), top = list && list.dataset.conv === view && list.scrollHeight - list.scrollTop - list.clientHeight > 80 ? list.scrollTop : null;
-  const sideTop = shownTab === tab && document.querySelector('.convs')?.scrollTop || 0; shownTab = tab;
-  show(h('div', { class: 'shell' + (view ? ' in-chat' : '') }, sidebar(), view ? conversation() : h('main', { class: 'empty' }, h('div', {}, h('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }), h('h2', {}, 'Your messages'), h('p', {}, 'Choose a conversation or start a new one.')))));
-  document.querySelector('.convs').scrollTop = sideTop;
+  const next = h('div', { class: 'shell' + (view ? ' in-chat' : '') }, sidebar(side), view ? conversation() : h('main', { class: 'empty' }, h('div', {}, h('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }), h('h2', {}, 'Your messages'), h('p', {}, 'Choose a conversation or start a new one.'))));
+  const now = root.firstElementChild; if (now?._on && now.classList.contains('shell')) update(now, next); else show(next);
+  const list1 = document.querySelector('.convs'), here = list1.clientHeight > 0 && side; if (here && here !== shownSide) list1.scrollTop = sideAt[side] || 0; shownSide = here;
   const msgs = document.querySelector('.messages');
-  if (msgs) msgs.scrollTop = top ?? msgs.scrollHeight;
+  if (msgs && top === null) msgs.scrollTop = msgs.scrollHeight;
   const box = document.getElementById('text');
   if (box) grow(box);
-  const back = focused && document.getElementById(focused); if (back) { back.focus(); back.setSelectionRange(...sel); }
+  const back = focused && document.getElementById(focused); if (back && back !== document.activeElement) { back.focus(); back.setSelectionRange(...sel); }
   if (msgs) { jumpable(); nearby(); }
-  if (held) document.querySelector(`[data-focus="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  if (held && document.activeElement !== at) document.querySelector(`[data-focus="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
   if (sheet?.open && sheet.build.live && sheet.rev !== chat.boards.rev) openSheet(sheet.build);
   const unread = [...sessions.values()].reduce((n, s) => n + unreadOf(s.chat), 0);
   document.title = (unread ? `(${unread}) ` : '') + 'SendBloc';
   if (navigator.setAppBadge) (unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
 }
 const TITLES = { chats: 'Chats', calendar: 'Calendar', plans: 'Plans', settings: 'Settings' };
-function sidebar() {
+function sidebar(side) {
   const last = id => chat.msgs[id]?.at(-1), when = id => last(id)?.ts || chat.convs[id].at || 0;
   const ids = Object.keys(chat.convs).filter(i => !['blocked', 'opening'].includes(chat.convs[i].state) && !(chat.convs[i].state === 'left' && !chat.msgs[i]?.length)).sort((a, b) => when(b) - when(a));
   const words = finding.trim().toLowerCase(), found = words ? ids.filter(i => convName(i).toLowerCase().includes(words) || chat.msgs[i]?.some(m => textOf(m).toLowerCase().includes(words))) : ids;
-  const row = id => { const c = chat.convs[id], m = last(id); return h('button', { type: 'button', class: 'conv' + (id === view ? ' on' : '') + (c.unread ? ' new' : ''), onclick: () => go(id) }, avatar(id),
+  const row = id => { const c = chat.convs[id], m = last(id); return h('button', { type: 'button', 'data-key': id, class: 'conv' + (id === view ? ' on' : '') + (c.unread ? ' new' : ''), onclick: () => go(id) }, avatar(id),
     h('span', { class: 'conv-main' }, h('span', { class: 'conv-top' }, h('b', {}, convName(id)), chat.roomEnd(id) > 0 && h('span', { class: 'timed', role: 'img', 'aria-label': 'Room' }, drawn(ICONS.timer, 15)), m && h('time', {}, time(m.ts))),
       h('span', { class: 'conv-last' }, isSecret(id) && c.state === 'request' ? 'Wants to start a secret chat' : isSecret(id) && !m ? { asking: 'Waiting for them to accept', ended: 'Secret chat ended' }[c.state] || 'Secret chat' : c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m?.deleted ? deletedText(m) : m ? (m.from === chat.me.pub ? 'You: ' : '') + textOf(m) : 'No messages yet')),
     c.unread > 0 && h('span', { class: 'count', 'aria-label': c.unread + ' unread' }, String(c.unread))); };
+  const onscroll = e => { if (e.target.clientHeight && e.target === e.currentTarget) sideAt[side] = e.target.scrollTop; };
   return h('aside', { class: 'side' + (tab === 'chats' ? '' : ' grouped') },
     h('header', {}, h('div', { class: 'grow' }, me !== home && h('strong', {}, labelOf(me)), me !== home && h('small', {}, kindOf(me)), h('h1', {}, TITLES[tab])),
       tab === 'chats' && icon('My QR code', drawn(ICONS.qr), () => openSheet(share)),
       tab === 'chats' ? icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat())) : tab === 'calendar' ? icon('New event', drawn(ICONS.plus), () => plans.newEvent()) : tab === 'plans' && icon('New plan', drawn(ICONS.plus), () => plans.newPlan()),
       h('span', { class: 'swap' }, h('button', { type: 'button', class: 'face', 'aria-label': 'Switch identity', title: 'Switch identity', onclick: () => openSheet(identities) }, avatar(chat.me.pub)), [...sessions.values()].some(s => s !== me && unreadOf(s.chat)) && h('i', { role: 'img', 'aria-label': 'New messages for another identity' }))),
-    tab !== 'chats' && h('div', { class: 'convs' }, tab === 'calendar' ? plans.calendarTab() : tab === 'plans' ? plans.plansTab() : settingsTab()),
+    tab !== 'chats' && h('div', { class: 'convs', 'data-key': side, onscroll }, tab === 'calendar' ? plans.calendarTab() : tab === 'plans' ? plans.plansTab() : settingsTab()),
     ...(tab !== 'chats' ? [] : [isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, h('b', {}, 'You’re a guest'), 'Your chats are only in this browser. Save your account so you don’t lose them.'), btn('Save account', saveAccount)),
     me === home && canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
       turning ? h('span', { role: 'status' }, 'Turning on…') : btn('Turn on', async () => { turning = true; render(); let on; try { on = await turnOnAlerts(); localStorage.alertsAsked = 1; if (on && canPush) await alertsWhenClosed(true); } catch (e) { return toast(e.message); } finally { turning = false; render(); } localStorage.closedAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), !turning && btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     ids.length > 0 && h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { id: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations', autocomplete: 'off', value: finding, oninput: e => { finding = e.target.value; render(); } })),
-    h('div', { class: 'convs' }, ids.length ? found.length ? found.map(row) : h('p', { class: 'first muted' }, 'Nothing found.') : h('div', { class: 'first' }, h('h2', {}, 'No chats yet'), h('p', { class: 'muted' }, 'Share your code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat()))))]),
+    h('div', { class: 'convs', 'data-key': side, onscroll }, ids.length ? found.length ? found.map(row) : h('p', { class: 'first muted' }, 'Nothing found.') : h('div', { class: 'first' }, h('h2', {}, 'No chats yet'), h('p', { class: 'muted' }, 'Share your code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat()))))]),
     tabs());
 }
 function tabs() {
@@ -453,7 +460,7 @@ function messageMenu(m) {
   const group = m.conv.startsWith('g:'), all = chat.canDeleteForAll(m);
   const act = (f, done) => async () => { closeSheet(); await f.call(chat, m); toast(done); };
   const can = chat.canChange(m), box = () => document.getElementById('text')?.focus();
-  return { title: 'Message', body: [can && h('div', { class: 'reacts', role: 'group', 'aria-label': 'React' }, REACTIONS.map(e => h('button', { type: 'button', 'aria-label': 'React with ' + e, 'aria-pressed': String(m.rx?.[chat.me.pub]?.e === e), onclick: () => { closeSheet(); chat.react(m, e); } }, e))),
+  return { title: 'Message options', body: [can && h('div', { class: 'reacts', role: 'group', 'aria-label': 'React' }, REACTIONS.map(e => h('button', { type: 'button', 'aria-label': 'React with ' + e, 'aria-pressed': String(m.rx?.[chat.me.pub]?.e === e), onclick: () => { closeSheet(); chat.react(m, e); } }, e))),
     h('p', { class: 'quote' }, m.file ? textOf(m) : m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), cells(can && cell(ICONS.reply, 'blue', 'Reply', () => { focusOn = { kind: 'reply', m }; closeSheet(); render(); box(); }, '', 'plain'), chat.canEdit(m) && cell(ICONS.pen, 'gray', 'Edit', () => { focusOn = { kind: 'edit', m }; drafts[m.conv] = m.text; closeSheet(); render(); box(); }, '', 'plain'),
     m.file ? chat.convs[m.conv].state !== 'request' && cell(ICONS.save, 'green', 'Save to this device', () => { closeSheet(); saveFile(m); }, '', 'plain') : cell(ICONS.file, 'gray', 'Copy text', () => copy(m.text, 'Message'), '', 'plain')),
     cells(all && cell(null, '', group ? 'Delete for everyone' : 'Delete for both of you', act(chat.deleteForAll, 'Deleted for ' + (group ? 'everyone' : 'both of you')), '', 'danger'), cell(null, '', 'Delete for me', act(chat.deleteForMe, 'Deleted for you'), '', 'danger')),
@@ -631,12 +638,12 @@ function fileBubble(m) {
   const get = () => { if (!wait && moving == null) return chat.getFile(m).catch(e => toast(e.message)); }, ready = f.have && !x ? '' : null;
   if (f.kind === 'photo' && !x?.bad) {
     const w = Math.max(120, Math.min(300, 340 * f.x / f.y));
-    return h('button', { type: 'button', class: 'photo', 'data-file': key, 'data-ready': ready, 'aria-label': 'Photo', style: `width:${w}px;aspect-ratio:${f.x}/${f.y}`, onclick: () => x?.img ? viewPhoto(m, x) : get() }, x?.img, h('span', { class: 'state' }, state || (!x?.img && !f.have ? 'Photo' : '')));
+    return h('button', { type: 'button', class: 'photo', 'data-file': key, 'data-ready': ready, 'aria-label': 'Photo', style: `width:${w}px;aspect-ratio:${f.x}/${f.y}`, onclick: () => x?.img ? viewPhoto(m, x) : get() }, keep(x?.img), h('span', { class: 'state' }, state || (!x?.img && !f.have ? 'Photo' : '')));
   }
   if (f.kind === 'voice') {
     const s = x?.sound, on = s && !s.paused;
     const toggle = () => { if (!s) return get(); if (on) return s.pause(); for (const o of media.values()) if (o !== x) o.sound?.pause(); s.play().catch(() => toast('This browser can’t play it. Save it from the message’s menu instead.')); };
-    return h('div', { class: 'voice', 'data-file': key, 'data-ready': ready }, h('button', { type: 'button', class: 'play', 'aria-label': on ? 'Pause' : 'Play voice message', onclick: toggle }, drawn(on ? ICONS.pause : ICONS.play)), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${played(m, x)}%` })), h('span', { class: 'state' }, state || clock(f.d)));
+    return h('div', { class: 'voice', 'data-file': key, 'data-ready': ready }, h('button', { type: 'button', class: 'play', 'data-key': 'play', 'aria-label': on ? 'Pause' : 'Play voice message', onclick: toggle }, drawn(on ? ICONS.pause : ICONS.play)), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${played(m, x)}%` })), h('span', { class: 'state' }, state || clock(f.d)));
   }
   if (f.kind === 'video') return h('button', { type: 'button', class: 'doc', 'data-file': key, 'aria-label': 'Play video', onclick: () => !wait && moving == null && playVideo(m) }, h('span', { class: 'play' }, drawn(ICONS.play)), h('span', {}, h('b', {}, 'Video'), h('span', { class: 'state' }, state || size(f.s) + (f.have ? '' : ' · Tap to load'))));
   return h('button', { type: 'button', class: 'doc', 'data-file': key, onclick: () => !wait && moving == null && saveFile(m) }, drawn(ICONS.file, 28), h('span', {}, h('b', {}, f.kind === 'photo' ? 'Photo' : f.n), h('span', { class: 'state' }, state || size(f.s) + (m.from === chat.me.pub ? '' : ' · Tap to save'))));
@@ -704,8 +711,8 @@ function conversation() {
   const send = async () => {
     const box = document.getElementById('text'), text = box.value.trim();
     if (!text) return;
-    const on = focusOn, own = drafts; focusOn = null;
-    try { const p = on?.kind === 'edit' ? chat.edit(on.m, text) : chat.send(id, text, on && { re: { id: on.m.id, of: on.m.from } }); own[id] = ''; box.value = ''; render(); await p; } catch (e) { own[id] = text; render(); toast(e.message); }
+    const on = focusOn, own = drafts, who = me; focusOn = null;
+    try { const p = on?.kind === 'edit' ? chat.edit(on.m, text) : chat.send(id, text, on && { re: { id: on.m.id, of: on.m.from } }); own[id] = ''; keepDrafts(who); box.value = ''; render(); await p; } catch (e) { own[id] = text; render(); toast(e.message); }
   };
   const secret = isSecret(id), pick = h('input', { type: 'file', hidden: true, 'aria-label': 'Choose a photo or file', onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) offerFile(id, f); } });
   const bubble = (m, i, all) => {
@@ -713,7 +720,7 @@ function conversation() {
     if (m.notice || m.deleted) return [day, h('p', { class: 'notice' }, m.notice ? noticeText(m.notice) : deletedText(m))];
     const mine = m.from === chat.me.pub, next = !fresh && prev.from === m.from && !prev.notice && !prev.deleted && m.ts - prev.ts < 5 * 60000; // follows on from the one above
     return [day, h('div', { class: 'msg' + (mine ? ' mine' : '') + (next ? ' next' : ''), 'data-id': m.from + m.id },
-    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : m.file ? fileBubble(m) : h('p', {}, c.state === 'request' ? m.text : linked(m.text)), reactions(m),
+    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : m.file ? fileBubble(m) : h('p', { dir: 'auto' }, c.state === 'request' ? m.text : linked(m.text)), reactions(m),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : [m.x && drawn(ICONS.timer, 13), m.ed && 'Edited · ', hour(m.ts), mine && ticks(receipt(m))], h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, drawn(ICONS.dots, 16))))]; };
   const forget = label => btn(label, async () => { await chat.secrets.remove(id); view = null; render(); }, c.state === 'request' ? 'danger' : '');
   const compose = secret && c.state === 'asking' ? h('div', { class: 'request' }, h('p', { role: 'status' }, `Waiting for ${convName(id)} to accept. They need the latest version of SendBloc. You can start writing once they do.`), forget('Cancel'))
@@ -728,9 +735,9 @@ function conversation() {
     : endedFor(id) ? h('div', { class: 'request' }, h('p', { role: 'status' }, `${convName(id)} used a temporary identity, and it has ended. New messages can’t reach them here.`))
     : rec?.conv === id ? recordingBar()
     : h('form', { class: 'compose' + (drafts[id]?.trim() ? ' typed' : ''), onsubmit: e => { e.preventDefault(); send(); } },
-      secret ? icon('Attach a photo or file', drawn(ICONS.clip), () => pick.click(), 'clip') : icon('Add to this chat', drawn(ICONS.plus), () => plans.add(id, () => document.querySelector('.compose input[type=file]')?.click()), 'clip'), pick,
-      h('textarea', { id: 'text', rows: 1, maxlength: 8000, placeholder: (secret ? 'Secret message' : 'Encrypted message') + (me === home ? '' : ` as ${labelOf(me)}`), 'aria-label': 'Message', value: drafts[id] || '',
-        oninput: e => { drafts[id] = e.target.value; e.target.form.classList.toggle('typed', !!e.target.value.trim()); grow(e.target); },
+      secret ? icon('Attach a photo or file', drawn(ICONS.clip), () => document.querySelector('.compose input[type=file]')?.click(), 'clip') : icon('Add to this chat', drawn(ICONS.plus), () => plans.add(id, () => document.querySelector('.compose input[type=file]')?.click()), 'clip'), pick,
+      h('textarea', { id: 'text', dir: 'auto', rows: 1, maxlength: 8000, placeholder: (secret ? 'Secret message' : 'Encrypted message') + (me === home ? '' : ` as ${labelOf(me)}`), 'aria-label': 'Message', value: drafts[id] || '',
+        oninput: e => { drafts[id] = e.target.value; keepDrafts(me); e.target.form.classList.toggle('typed', !!e.target.value.trim()); grow(e.target); },
         onpaste: e => { const f = e.clipboardData?.files[0]; if (f) { e.preventDefault(); offerFile(id, f); } },
         onkeydown: e => { if (e.key === 'Escape' && focusOn) return document.querySelector('.replying button')?.click(); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit', 'aria-label': 'Send', title: 'Send' }, drawn(ICONS.send)),
@@ -738,8 +745,8 @@ function conversation() {
   if (focusOn?.m.deleted) focusOn = null;
   const about1 = focusOn && c.state === 'ok' && h('div', { class: 'replying' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { if (focusOn.kind === 'edit') drafts[id] = ''; focusOn = null; render(); document.getElementById('text')?.focus(); }));
   const canSend = compose.classList.contains('compose');
-  return h('main', { class: 'chat' + (secret ? ' secret' : ''), ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
-    h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members') + (chat.roomEnd(id) ? ' · ends ' + ends(chat.roomEnd(id)) : '')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && !endedFor(id) && !c.closed && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
+  return h('main', { class: 'chat' + (secret ? ' secret' : ''), 'data-key': me.key + id, ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
+    h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', { role: 'heading', 'aria-level': 2 }, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members') + (chat.roomEnd(id) ? ' · ends ' + ends(chat.roomEnd(id)) : '')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && !endedFor(id) && !c.closed && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
     ongoing(id), plans.strip(id),
     h('div', { class: 'log' }, h('div', { class: 'messages', 'data-conv': id, role: 'log', onscroll: () => { jumpable(); nearby(); } }, h('p', { class: 'sealed' }, drawn(ICONS.lock, 14), secret ? 'Every message has its own key, deleted once it’s read. Nobody can open old messages with your 12 words.' : 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)),
       icon('Newest messages', drawn(ICONS.down), () => { const l = document.querySelector('.messages'); l.scrollTo({ top: l.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }, 'jump')), about1, compose);
@@ -749,26 +756,27 @@ function conversation() {
 function openSheet(build) {
   // Opening the sheet that's already showing updates it in place, so that it doesn't flash or lose its place.
   const again = sheet?.open && sheet.build === build && sheet;
-  if (!again) sheet?.remove();
-  const own = sheet = again || h('dialog', { class: 'sheet', onclick: e => { if (e.target === own) own.close(); }, onclose: () => own.remove() }); // removed so the 12 words don't linger in the page
+  if (!again && sheet) { sheet.close(); sheet.remove(); }
+  const own = sheet = again || h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-name', onclick: e => { if (e.target === own) own.close(); }, onclose: () => own.remove() }); // removed so the 12 words don't linger in the page
   const content = build();
   if (content.cards) { // each heading starts its own card
     const out = [h('section', { class: 'box' })];
     for (const el of [content.body].flat(9).filter(Boolean)) { if (el.tagName === 'H3') out.push(h('section', { class: 'box' })); out.at(-1).append(el); }
     content.body = out.filter(x => x.childNodes.length);
   }
-  own.build = build; own.rev = chat?.boards.rev; const top = own.scrollTop, at = again && document.activeElement, held = at?.dataset?.focus, typed = held && at.type === 'text' && [at.value, at.selectionStart, at.selectionEnd];
-  sheet.replaceChildren(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', {}, content.title), icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
-  if (again) { own.scrollTop = top; const el = held && own.querySelector(`[data-focus="${CSS.escape(held)}"]`); if (el) { if (typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); } el.focus({ preventScroll: true }); } } else { document.body.append(sheet); sheet.showModal(); }
+  own.build = build; own.rev = chat?.boards.rev; const top = own.scrollTop, at = again && document.activeElement, held = at && own.contains(at) && markOf(at), typed = held && at.type === 'text' && [at.value, at.selectionStart, at.selectionEnd];
+  sheet.replaceChildren(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', { id: 'sheet-name' }, content.title), icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
+  if (again) { own.scrollTop = top; const el = held && [...own.querySelectorAll(at.tagName)].find(x => markOf(x) === held); if (el) { if (typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); } el.focus({ preventScroll: true }); } } else { document.body.append(sheet); sheet.showModal(); }
 }
+const markOf = el => el.dataset.focus || el.getAttribute('aria-label') || el.name || el.textContent;
 const closeSheet = () => sheet?.close();
 function newChat(preset = '') {
   const own = chat, more = h('div', { class: 'plain', hidden: !preset }), typed = e => { more.hidden = !e.target.value.trim(); };
   const start = form([field('Contact code or invite link', { name: 'a', required: true, placeholder: 'maya.7k3f9-q2xma', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: preset, oninput: typed }), more], 'Start chat', async f => {
     const file = parseDrop(f.get('a').trim()); if (file) return openDrop(file, true);
     const join = C.parseJoin(f.get('a')); if (join) { openSheet(() => joinSheet(join)); return; }
-    const a = await own.resolve(f.get('a'));
-    if (chat !== own) return; // that identity has ended meanwhile
+    const mine = sheet, a = await own.resolve(f.get('a'));
+    if (chat !== own || sheet !== mine || !mine.open) return; // that identity has ended, or they've moved on
     await chat.addContact(a, f.get('n').trim()); await go(a); closeSheet();
   });
   more.append(field('Name (only you see this)', { name: 'n', maxlength: 60, autocomplete: 'off' }), start.lastChild); // the button waits until there's something to start with
@@ -781,7 +789,7 @@ function newGroup() {
   return { title: 'New group', body: [form([field('Group name', { name: 'n', required: true, maxlength: 60, autocomplete: 'off' }),
       h('p', { class: 'muted' }, people.length ? 'Choose people now, or invite them with a link afterwards.' : 'You can invite people with a link afterwards.'),
       people.length > 0 && h('div', { class: 'pick' }, people.map(p => h('label', {}, h('input', { type: 'checkbox', name: 'm', value: p }), avatar(p), personName(p))))], 'Create group', async f => {
-      const m = f.getAll('m');
+      const m = f.getAll('m'); if (!f.get('n').trim()) throw new Error('Give it a name.');
       if (m.length >= MAX_GROUP) throw new Error(`Groups can have up to ${MAX_GROUP} people.`);
       const id = await chat.addGroup(f.get('n').trim(), m); await go(id); closeSheet();
     })] };
@@ -1074,6 +1082,7 @@ function followLink(hash) {
   const file = parseDrop(hash); if (file) { if (!chat) return openDrop(file); history.replaceState(null, '', location.pathname); return openDrop(file, true); }
   const join = C.parseJoin(hash), link = join || invitedBy(hash);
   if (!chat) { if (link && !hasVault() && document.querySelector('.gate')) welcome(); return; }
+  if (!link && /^#(add|join|drop)=/.test(hash)) { history.replaceState(null, '', location.pathname); return toast('That link is damaged or incomplete. Ask for it again.'); }
   if (!link) return;
   history.replaceState(null, '', location.pathname);
   openSheet(() => join ? joinSheet(join) : newChat(link));

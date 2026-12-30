@@ -237,7 +237,8 @@ const ABC = '0123456789abcdefghjkmnpqrstvwxyz'; // no i, l, o or u
 const RESERVED = /^(send_?bloc.*|support|admin|administrator|official|security|system|you)$/;
 export const validName = u => typeof u === 'string' && /^[a-z][a-z0-9_]{2,19}$/.test(u) && !RESERVED.test(u);
 // Without invisible characters that can turn text around and make a name read as something else.
-export const cleanName = s => String(s).replace(/[\p{Cc}\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, '').slice(0, 60);
+// Without characters that are invisible, turn text around or pile up over other lines
+export const cleanName = s => String(s).replace(/(\p{M}{3})\p{M}+/gu, '$1').replace(/[\p{Cc}\u115f\u1160\u3164\uffa0\u2800\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, '').slice(0, 60);
 export function parseInvite(s) {
   const m = s.trim().replace(/^.*#add=/, '').replace(/&.*$/, '').toLowerCase().match(/^@?([a-z][a-z0-9_]{2,19})\.([0-9a-z]{5})[- ]?([0-9a-z]{5})$/);
   const tag = m && (m[2] + m[3]).replace(/o/g, '0').replace(/[il]/g, '1');

@@ -108,11 +108,17 @@ export class Pool {
     });
   }
   // Asks one relay at a time, so that a large thing isn't fetched from all of them.
-  async collect(filter, first, check) {
+  // want: which ones count, for a mailbox that others can write to. It then looks further back, past whatever they put there.
+  async collect(filter, first, check, want) {
     for (let i = 0; i < 25 && !this.up; i++) await new Promise(r => setTimeout(r, 200));
     const on = this.relays.filter(r => r.up).sort((a, b) => STRICT.includes(a.url) - STRICT.includes(b.url)), likely = on.splice(0, 3), n = first % (likely.length || 1);
     for (const r of [...likely.slice(n), ...likely.slice(0, n), ...on]) {
-      const got = []; await r.ask(filter, ev => { if (got.length < 5) got.push(ev); }, 20000);
+      const got = []; let until, last;
+      do {
+        last = until; let n = 0, oldest = Infinity;
+        await r.ask(until ? { ...filter, until } : filter, ev => { n++; oldest = Math.min(oldest, ev?.created_at || Infinity); if (got.length < 5 && (!want || want(ev))) got.push(ev); }, 20000);
+        until = want && !got.length && n >= 50 && oldest < Infinity ? oldest : 0;
+      } while (until && until !== last && (r.dug = (r.dug || 0) + 1) < 200);
       for (const ev of got) if (isEvent(ev)) try { return await check(ev); } catch {}
     }
     return null;

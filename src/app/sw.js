@@ -3,10 +3,21 @@ const REMINDED = 'sendbloc-reminded'; // which reminders this device has shown
 const SHELL = ['/app/', '/app/app.js', '/app/media.js', '/app/style.css', '/app/outfit.woff2', '/app/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== REMINDED).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+// The newest version when the site answers properly, or else the saved one: when offline, when the site has a fault, or after
+// a few seconds without an answer. A page opened from the saved copy gets the rest of its files from there too.
+const savedPages = new Set();
+async function load(e) {
+  const page = e.request.mode === 'navigate', saved = await (await caches.open(CACHE)).match(page ? '/app/' : e.request, { ignoreSearch: page });
+  if (saved && !page && savedPages.has(e.clientId)) return saved;
+  const fresh = fetch(e.request).catch(() => null), got = await (saved ? Promise.race([fresh, new Promise(r => setTimeout(r, 4000))]) : fresh);
+  if (got && (got.status < 500 || !saved)) return got;
+  if (saved && page) savedPages.add(e.resultingClientId);
+  return saved || Response.error();
+}
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || !u.pathname.startsWith('/app')) return;
-  e.respondWith(fetch(e.request).catch(async () => await caches.match(e.request.mode === 'navigate' ? '/app/' : e.request) || Response.error()));
+  e.respondWith(load(e));
 });
 // Asks an open page whether someone is looking at it. Browsers can wrongly report a paused app as in use, but a paused app
 // can't answer.

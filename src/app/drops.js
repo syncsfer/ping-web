@@ -30,8 +30,9 @@ export function readCard(v) {
 }
 // Notes about a drop: "got" from someone who downloaded it, "over" from the person who made it.
 export const sealNote = async (s, k, kind, x) => C.wrapDrop(k, boxOf(s, 'notes'), derive(s, 'note'), text({ kind, t: Date.now(), id: C.newId() }), x);
-async function notes(pool, s) {
-  const out = []; for (const ev of await pool.gather({ kinds: [1059], '#p': [boxOf(s, 'notes')] })) try { const v = parse(await C.unwrapDrop(derive(s, 'note'), ev)); if (['got', 'over'].includes(v.kind) && Number.isSafeInteger(v.t)) out.push({ ...v, id: ev.id, by: ev.pubkey }); } catch {}
+async function notes(pool, s, by) {
+  const all = await pool.gather({ kinds: [1059], '#p': [boxOf(s, 'notes')], ...(by && { authors: [by] }) }), out = []; out.many = all.length >= 50;
+  for (const ev of all) try { const v = parse(await C.unwrapDrop(derive(s, 'note'), ev)); if (['got', 'over'].includes(v.kind) && Number.isSafeInteger(v.t)) out.push({ ...v, id: ev.id, by: ev.pubkey }); } catch {}
   return out;
 }
 
@@ -40,11 +41,12 @@ export class Opening {
   constructor(pool, link) { this.pool = pool; this.link = link; }
   // Resolves with what's inside, or null if the password is missing or wrong.
   async look(password = '') {
-    const { s, mark, p } = this.link;
+    const { s, mark, p } = this.link, theirs = ev => { try { return bytesToHex(markOf(ev.pubkey)) === bytesToHex(mark); } catch { return false; } };
     if (!this.ev) {
       await this.pool.ready();
-      const find = () => this.pool.collect({ kinds: [1059], '#p': [boxOf(s, 'card')] }, 0, async ev => { if (bytesToHex(markOf(ev.pubkey)) !== bytesToHex(mark)) throw new Error('Not theirs'); return ev; });
+      const find = () => this.pool.collect({ kinds: [1059], '#p': [boxOf(s, 'card')] }, 0, async ev => { if (!theirs(ev)) throw new Error('Not theirs'); return ev; }, theirs);
       const [ev, said] = await Promise.all([find(), notes(this.pool, s)]); this.ev = ev || await find();
+      if (this.ev && said.many) said.push(...await notes(this.pool, s, this.ev.pubkey)); // anyone with the link can leave notes, so theirs could be buried
       if (!this.pool.up) { this.ev = null; throw new Error('No connection. Check your internet and try again.'); }
       if (!this.ev) throw new Error('This file is no longer available. The link may have ended, or the sender may have deleted the file.');
       if (said.some(n => n.kind === 'over' && n.by === this.ev.pubkey)) { this.dead = 'The sender has turned off this link.'; } this.got = said.some(n => n.kind === 'got');

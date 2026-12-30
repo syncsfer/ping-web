@@ -91,10 +91,11 @@ export class Boards {
     if (['blocked', 'left'].includes(this.chat.convs[conv]?.state)) return;
     // It can come before we know the group, know they're in it, or have accepted the conversation. It waits, within limits.
     if (this.late.filter(l => l.from === m.from).length >= 60) return;
-    this.late.push({ conv, from: m.from, o: b.o, at: Date.now() }); if (this.late.length > 400) this.late.shift();
+    // When there are too many, those of strangers go first.
+    this.late.push({ conv, from: m.from, o: b.o, at: Date.now() }); if (this.late.length > 400) { const known = new Set(this.chat.people()), i = this.late.findIndex(l => !known.has(l.from)); this.late.splice(Math.max(i, 0), 1); }
     await this.keepLate();
   }
-  fits(conv, from) { return this.usable(conv) && (from === this.chat.me.pub || this.chat.audience(conv).includes(from)); }
+  fits(conv, from) { return this.usable(conv) && this.chat.convs[from]?.state !== 'blocked' && (from === this.chat.me.pub || this.chat.audience(conv).includes(from)); }
   // Runs whenever conversations or their members change.
   async check() {
     const chat = this.chat, me = chat.me.pub, ready = this.late.filter(l => this.fits(l.conv, l.from)), convs = new Set();
@@ -118,6 +119,7 @@ export class Boards {
     for (const c of convs) await this.keep(c);
     if (convs.size) chat.onChange();
   }
+  async forget(from) { if (this.late.some(l => l.from === from)) { this.late = this.late.filter(l => l.from !== from); await this.keepLate(); } }
   async drop(conv) { if (!this.all[conv]) return; delete this.all[conv]; this.rev++; await this.chat.db.del('board:' + conv); }
   async restore(boards) {
     for (const [conv, b] of Object.entries(boards || {})) {
@@ -133,12 +135,14 @@ export class Boards {
     try {
       for (const conv of Object.keys(this.all)) {
         if (!this.usable(conv)) continue;
+        let lately = (chat.msgs?.[conv] || []).filter(m => m.notice?.kind === 'remind' && m.ts > t - 3600000).length;
         for (const x of this.view(conv).days) {
+          if (lately >= 10) break; // nobody has this many at once, unless someone is trying to be a nuisance
           const due = x.u - x.r * 60000, id = `${x.key.slice(-20)}-${Math.floor(x.u / 60000).toString(36)}-${x.r}`;
           // Not if it's over, or was set after the reminder would have been
           if (x.kind === 'leading' || x.r === undefined || !(t >= due) || t > x.u + 1800000 || x.set > due + 60000 || chat.seen.has('notice' + id) || chat.wiped['notice' + id]) continue;
           if (t < due + 300000) chat.wakeUp([...chat.audience(conv), chat.me.pub], 'r', id);
-          await chat.addReminder(conv, id, x);
+          lately++; await chat.addReminder(conv, id, x);
         }
       }
     } finally { this.reminding = false; }
@@ -195,13 +199,15 @@ export function balances({ bills, pays }) {
   return out;
 }
 // Who should pay whom, with few payments: the largest debt goes to the largest credit until all are even.
-export function debts(board) {
+const worked = new WeakMap(); // the same board is asked about several times while the screen is drawn
+export function debts(board) { if (!worked.has(board)) worked.set(board, settle(board)); return [...worked.get(board)]; }
+function settle(board) {
   const out = [];
   for (const [c, who] of Object.entries(balances(board)).sort()) {
-    const sort = l => l.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)), owed = sort(Object.entries(who).filter(x => x[1] > 0)), owe = sort(Object.entries(who).filter(x => x[1] < 0).map(([p, n]) => [p, -n]));
+    const order = (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1), sort = l => l.sort(order), owed = sort(Object.entries(who).filter(x => x[1] > 0)), owe = sort(Object.entries(who).filter(x => x[1] < 0).map(([p, n]) => [p, -n]));
     while (owed.length && owe.length) {
       const a = Math.min(owed[0][1], owe[0][1]); out.push({ f: owe[0][0], o: owed[0][0], a, c });
-      for (const l of [owed, owe]) { l[0][1] -= a; if (!l[0][1]) l.shift(); sort(l); }
+      for (const l of [owed, owe]) { const x = l.shift(); x[1] -= a; if (!x[1]) continue; let lo = 0, hi = l.length; while (lo < hi) { const mid = lo + hi >> 1; if (order(l[mid], x) < 0) lo = mid + 1; else hi = mid; } l.splice(lo, 0, x); }
     }
   }
   return out;

@@ -6,12 +6,19 @@ const WORDS = 'link|live|news|art|design|studio|agency|media|world|life|club|spa
 const FIND = new RegExp(`https?://[^\\s<>"“”]+|(?<![\\p{L}\\p{N}@._/:-])(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${ENDS})|www\\.(?:[a-z0-9-]{1,63}\\.)+(?:${WORDS})|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${WORDS})(?=/[^\\s]))(?![\\p{L}\\p{N}@_-]|\\.[\\p{L}\\p{N}])(?::\\d{2,5})?(?:[/?#][^\\s<>"“”]*)?`, 'giu');
 // A full stop after an address, or the bracket around it, isn't part of it.
 function trim(s) {
-  for (;;) {
-    const last = s.at(-1), open = { ')': '(', ']': '[', '}': '{' }[last];
-    if (/[.,!?;:'’*_…]/.test(last) || open && s.split(last).length > s.split(open).length) s = s.slice(0, -1); else return s;
+  const n = {}; for (const c of s) if ('()[]{}'.includes(c)) n[c] = (n[c] || 0) + 1;
+  let end = s.length;
+  for (; end; end--) {
+    const last = s[end - 1], open = { ')': '(', ']': '[', '}': '{' }[last];
+    if (open && n[last] > (n[open] || 0)) n[last]--; else if (!/[.,!?;:'’*_…]/.test(last)) break;
   }
+  return s.slice(0, end);
 }
+const known = new Map(); // a chat is drawn again on every change, and its messages stay the same
 export function findLinks(text) {
+  let out = known.get(text); if (!out) { if (known.size > 2000) known.clear(); known.set(text, out = look(text)); } return out;
+}
+function look(text) {
   const out = []; let at = 0;
   for (const m of text.matchAll(FIND)) {
     const shown = trim(m[0]); let u; try { u = new URL(/^https?:/i.test(shown) ? shown : 'https://' + shown); } catch { continue; }

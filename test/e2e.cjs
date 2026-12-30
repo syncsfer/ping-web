@@ -61,7 +61,7 @@ const shot = (page, n) => OUT && page.screenshot({ path: `${OUT}/${n}.png` });
     const carolCtx = await browser.newContext({ viewport: { width: 1200, height: 760 } }); const carolP = await carolCtx.newPage(); watch(carolP, 'web'); await carolP.goto(SITE + '/app/');
     const carol = await create(carolP);
     await phone.getByRole('button', { name: 'Back' }).click(); await add(phone, carol.address, 'Carol'); await phone.getByRole('button', { name: 'Back' }).click();
-    await phone.getByRole('button', { name: 'New conversation' }).click(); await phone.getByLabel('Group name').fill('Weekend');
+    await phone.getByRole('button', { name: 'New conversation' }).click(); await phone.getByRole('button', { name: 'New group' }).click(); await phone.getByLabel('Group name').fill('Weekend');
     for (const c of await phone.locator('.pick input').all()) await c.check(); await phone.getByRole('button', { name: 'Create group' }).click();
     await say(phone, 'Group hello'); await desk.locator('.conv', { hasText: 'Weekend' }).click({ timeout: 20000 }); await sees(desk, 'Group hello');
     await carolP.locator('.conv', { hasText: 'Weekend' }).waitFor({ timeout: 20000 });

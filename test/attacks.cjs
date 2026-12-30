@@ -29,7 +29,7 @@ const sees = (p, t) => p.locator('.msg p', { hasText: t }).waitFor(), say = asyn
     const v2ctx = await b.newContext(); await v2ctx.addInitScript(([port, ev]) => {
       const W = WebSocket; window.WebSocket = class extends W { constructor(u) { super(u); if (!String(u).includes(':' + port)) return; const send = this.send.bind(this); this.send = m => { const q = JSON.parse(m); if (q[0] === 'REQ') this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(['EVENT', q[1], { ...ev, content: 'AA==' }]) })); send(m); }; } };
     }, [PORT + 1, late]);
-    await btn(v, 'Settings').click(); await btn(v, 'Show my 12 words').click(); await v.locator('.sheet .phrase li').nth(11).waitFor(); const words = (await v.locator('.sheet .phrase li').allTextContents()).join(' ');
+    await btn(v, 'Settings').click(); await btn(v, 'Sign-in and 12 words').click(); await btn(v, 'Show my 12 words').click(); await v.locator('.sheet .phrase li').nth(11).waitFor(); const words = (await v.locator('.sheet .phrase li').allTextContents()).join(' ');
     await btn(v, 'Close').click(); await v.locator('.phrase').waitFor({ state: 'detached', timeout: 2000 });
     const v2 = await page(v2ctx); await btn(v2, 'I already have a wallet').click(); await v2.getByLabel('Recovery phrase').fill(words); await btn(v2, 'Log in').click(); await v2.locator('.conv').first().waitFor(); await wait(500);
     ws.slice(1).forEach(w => w.send(JSON.stringify(['EVENT', late]))); await v2.locator('.conv', { hasText: C.address(x.pub).slice(0, 6) }).click(); await sees(v2, 'Real message'); step('one bad relay can’t suppress what the others deliver');

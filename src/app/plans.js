@@ -158,7 +158,7 @@ export function makePlans(ui) {
       b.polls.filter(p => done || !p.closed).map(p => line(ICONS.poll, p.t, pollState(p) + (!p.closed && !p.votes[me()] ? ' · you haven’t voted' : ''), () => show(conv, p.key))), owe && line(ICONS.money, 'Expenses', owe, () => showMoney(conv))].flat().filter(Boolean);
   }
   return {
-    can, show, when,
+    can, show, when, newPlan, newEvent: () => editEvent(),
     // Under the header of a chat
     strip(conv) {
       if (!can(conv)) return null; const b = board(conv), next = b.days.find(d => d.d >= dayOf(new Date())), owe = standing(b);
@@ -182,10 +182,10 @@ export function makePlans(ui) {
       const mine = shares(x)[me()] || 0; return box(ICONS.money, x.t, `${money(x.a, x.c)} · paid by ${x.p === me() ? 'you' : personName(x.p)}`, h('span', { class: 'your' }, mine ? ['Your share ', h('b', {}, money(mine, x.c))] : 'You’re not part of this one'), btn('See who owes what', () => showMoney(conv)));
     },
     // The tabs, for all chats together
-    calendarTab() { const all = Object.keys(ui.chat.boards.all).filter(can).flatMap(daysOf); return h('div', { class: 'tab-page' }, btn('New event', () => editEvent(), 'primary'), calendar(all, render, true), !all.length && h('p', { class: 'muted none' }, 'Tap a day to add something, for just you or for a chat. Events from all your chats show up here too.')); },
+    calendarTab() { const all = Object.keys(ui.chat.boards.all).filter(can).flatMap(daysOf); return h('div', { class: 'tab-page' }, h('div', { class: 'box' }, calendar(all, render, true)), !all.length && h('p', { class: 'muted none' }, 'Tap a day to add something, for just you or for a chat. Events from all your chats show up here too.')); },
     plansTab() {
       const all = Object.keys(ui.chat.boards.all).filter(can).map(c => [c, rows(c)]).filter(x => x[1].length);
-      return h('div', { class: 'tab-page' }, btn('New plan', newPlan, 'primary'), all.length ? all.map(([c, list]) => h('section', {}, h('h3', {}, alone(c) ? 'Just me' : h('button', { type: 'button', onclick: () => go(c) }, convName(c))), h('div', { class: 'plan-rows' }, list))) : h('p', { class: 'muted none' }, 'Open checklists, polls and expenses from all your chats show up here.'));
+      return h('div', { class: 'tab-page' }, all.length ? all.map(([c, list]) => h('section', {}, h('h3', {}, alone(c) ? 'Just me' : h('button', { type: 'button', onclick: () => go(c) }, convName(c))), h('div', { class: 'plan-rows' }, list))) : h('p', { class: 'muted none' }, 'Checklists, polls and expenses from all your chats show up here. Tap + to add one.'));
     },
   };
 }

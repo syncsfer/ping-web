@@ -243,6 +243,8 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
 .share h2{font-size:30px;line-height:1.15;letter-spacing:-.8px;margin:0 0 12px}.share>div>p{color:var(--text2);line-height:1.6;margin:0}.share ul{list-style:none;margin:22px 0 0;padding:0;display:grid;gap:16px}.share li{display:flex;gap:14px;align-items:flex-start;font-size:14px;line-height:1.5;color:var(--text2)}.share li b{display:block;font-size:15px;color:var(--text)}.share li .feature-icon{flex:none;margin:0}
 .chat-pic{display:flex;flex-direction:column;gap:10px;padding:20px;border-radius:20px;background:#eef1fb;color:#1c1e33;font-size:14px}.chat-pic>*{max-width:82%;border-radius:18px 18px 18px 6px;background:#fff;box-shadow:0 4px 16px rgb(20 24 60/.07)}.chat-pic>.me{align-self:flex-end;border-radius:18px 18px 6px 18px;background:linear-gradient(160deg,#3b78ff,#1a5ff0);color:#fff}.chat-pic>:not(.me){align-self:flex-start}
 .chat-pic .say{padding:10px 14px}.chat-pic .pic{display:block;width:250px;height:auto}.chat-pic .vm{display:flex;align-items:center;gap:12px;width:250px;padding:10px 14px;font-variant-numeric:tabular-nums}.vm i{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:#1a5ff0;color:#fff}.me.vm i{background:#fff;color:#1a5ff0}.vm svg:last-of-type{flex:1;min-width:0}
+.chat-pic.hush{background:#e6f4ee}.hush>.me{background:linear-gradient(160deg,#0f8f66,#00704c)}.chat-pic .top{display:flex;align-items:center;gap:8px;align-self:center;padding:8px 14px;border-radius:12px;color:#007a52;font-size:13px;font-weight:600}.chat-pic .left{display:inline-flex;align-items:center;gap:5px;padding:0;background:none;box-shadow:none;color:#4f6b60;font-size:12px}.chat-pic .left.me{background:none;color:#4f6b60}
+@media(min-width:761px){.share .hush{order:-1}}
 @media(max-width:760px){.share{grid-template-columns:1fr;gap:28px;padding:24px 18px}.share h2{font-size:26px}}
 .guest-note{margin:14px 0 0;font-size:14px;color:var(--text2)}
 </style>
@@ -445,6 +447,30 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       </div>
     </div>
   </div>
+  <!-- Secret chats -->
+  <div class="features anim-fade anim-d5" id="secret">
+    <div class="share">
+      <div>
+        <h2>Secret chats for what matters most</h2>
+        <p>A separate chat between two people that not even your 12 recovery words can open.</p>
+        <ul>
+          <li><span class="feature-icon fi-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><span><b>A new key for every message</b>Each key is deleted once it’s used, so nobody can use it to open old messages.</span></li>
+          <li><span class="feature-icon fi-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span><b>Disappearing messages</b>Have your messages removed from both devices after an hour, a day, or a week.</span></li>
+          <li><span class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></span><span><b>Only on two devices</b>A secret chat is never copied to your other devices. If you lose the device, the chat is gone for good.</span></li>
+        </ul>
+        <a class="get-btn" href="/protocol.html">See how it works</a>
+      </div>
+      <div class="chat-pic hush" role="img" aria-label="Example secret chat with disappearing messages">
+        <div class="top"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Secret chat · only on this device</div>
+        <div class="say">Are we alone here?</div>
+        <div class="left"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Disappears in 1 hour</div>
+        <div class="say me">Just you and me. Only our two devices have this chat.</div>
+        <div class="say me">Not even my 12 words can open it.</div>
+        <div class="left me"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Disappears in 1 hour</div>
+        <div class="say">Perfect. Here’s the plan…</div>
+      </div>
+    </div>
+  </div>
   <!-- Features -->
   <div class="features anim-fade anim-d5" id="download">
     <div class="features-header">
@@ -585,7 +611,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
   "description": "Decentralized encrypted messaging app with wallet-based identity. Private Web3 messaging without phone numbers or a central message server.",
   "url": "https://sendbloc.com",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "featureList": ["AES-256-GCM end-to-end encryption", "Post-quantum message protection (ML-KEM-768)", "Wallet-based identity", "Independent public relays", "No phone number required", "Encrypted group chat", "Encrypted photos and files up to 5 MB", "Voice messages", "QR code sharing"]
+  "featureList": ["AES-256-GCM end-to-end encryption", "Post-quantum message protection (ML-KEM-768)", "Wallet-based identity", "Independent public relays", "No phone number required", "Encrypted group chat", "Encrypted photos and files up to 5 MB", "Voice messages", "Secret chats with disappearing messages", "QR code sharing"]
 }
 </script>
 <script type="application/ld+json">

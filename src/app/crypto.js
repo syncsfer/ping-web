@@ -137,8 +137,9 @@ export function callKeys(shared, { id, offerer, answerer, ek, ct }) {
 // The same 40 digits on both sides, only if each has the other's real keys, the quantum-safe ones included.
 export function safetyCode(a, aKem, b, bKem) {
   const h = hkdf(sha256, concatBytes(...[[a, aKem], [b, bKem]].sort((x, y) => x[0] < y[0] ? -1 : 1).flatMap(([p, k]) => [hexToBytes(p), k])), undefined, 'sendbloc/safety/v1', 64);
-  return Array.from({ length: 8 }, (_, i) => String(new DataView(h.buffer, h.byteOffset + i * 8).getBigUint64(0) % 100000n).padStart(5, '0')).join(' ');
+  return digits(h);
 }
+export const digits = h => Array.from({ length: 8 }, (_, i) => String(new DataView(h.buffer, h.byteOffset + i * 8).getBigUint64(0) % 100000n).padStart(5, '0')).join(' ');
 
 // A key card publishes someone's ML-KEM key, signed by their wallet, where only people with their contact code can look.
 const cardText = kemPub => 'SendBloc quantum-safe key v1\n' + bytesToHex(kemPub);

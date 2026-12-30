@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>The SendBloc Protocol, version 1</title>
+<title>The SendBloc Protocol, version 1.1</title>
 <link rel="icon" type="image/png" href="sendbloc-icon.png">
 <link rel="apple-touch-icon" href="sendbloc-icon.png">
 <style>
@@ -79,7 +79,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
   <div class="page-header">
     <h1 class="page-title">The SendBloc Protocol</h1>
     <p class="page-subtitle">How SendBloc delivers messages and calls without accounts, phone numbers, or a message server of its own.</p>
-    <div class="page-meta"><span>Version 1</span><span>Published December 30, 2026</span></div>
+    <div class="page-meta"><span>Version 1.1</span><span>Published December 30, 2026</span></div>
   </div>
   <div class="content-card">
     <h2>What it is</h2>
@@ -127,13 +127,24 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     </ul>
     <p>This needs a recent browser on both sides. Otherwise the call uses the browser's own encryption alone, and the call screen says so.</p>
 
-    <h2>7. Safety codes</h2>
+    <h2>7. Secret chats</h2>
+    <p>An ordinary message can be opened with the 12 words for as long as someone keeps a copy. A secret chat between two people cannot.</p>
+    <ul>
+      <li>Each of the two devices makes new secp256k1 and ML-KEM-768 key material for this chat alone. It does not come from the 12 words and never leaves the device.</li>
+      <li>Both exchanges are combined with everything said during setup, so a changed setup gives keys that do not match.</li>
+      <li>Every message has its own key, made from a chain that only runs forwards. A key is deleted once it has been used, so later keys cannot open earlier messages.</li>
+      <li>Secret messages travel inside ordinary encrypted messages of the same kind, so relays cannot tell which are secret.</li>
+      <li>Messages can be set to disappear from both devices after an hour, a day, or a week.</li>
+    </ul>
+    <p>A secret chat exists only on the two devices that opened it. It does not appear on other devices and cannot be restored. Someone who has the 12 words could still start a new secret chat in that person's name, which is why each secret chat has its own safety code. Someone who copies the keys from an unlocked device could read messages sent after that until the chat is ended.</p>
+
+    <h2>8. Safety codes</h2>
     <p>Two people can compare a 40-digit code made from both people's wallet and ML-KEM keys. If it matches, nobody has swapped a key or a contact code.</p>
 
     <h2>What it does not do</h2>
     <ul>
       <li><strong>Hide your IP address.</strong> Relays see it, along with connection times and which mailboxes a connection uses. They could use that to work out which connections are talking. People in a call see each other's IP address.</li>
-      <li><strong>Protect past messages if your 12 words are stolen.</strong> The words can open messages that relays still hold, or that someone recorded.</li>
+      <li><strong>Protect past messages if your 12 words are stolen.</strong> The words can open messages that relays still hold, or that someone recorded. Secret chats and quantum-safe calls are the exceptions.</li>
       <li><strong>Make signatures or mailbox labels quantum-safe.</strong> These use secp256k1. A quantum computer could one day forge a signature or, for someone who already has both contact codes, work out mailbox labels.</li>
       <li><strong>Hide a few details of a call.</strong> The first bytes of each frame, frame sizes, timing, and whether a camera is on have only the browser's own encryption.</li>
       <li><strong>Protect a device that is already compromised.</strong></li>

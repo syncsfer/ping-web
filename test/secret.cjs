@@ -1,0 +1,40 @@
+// Secret chats between two people, one of whom has two devices.
+const { chromium, devices } = require('playwright'); const { spawn } = require('node:child_process'); const assert = require('node:assert'); const { pathToFileURL } = require('node:url');
+const PORT = 4320, SITE = 'http://localhost:' + PORT, step = s => console.log('ok  ' + s), btn = (p, n) => p.getByRole('button', { name: n, exact: true }), wait = ms => new Promise(r => setTimeout(r, ms));
+const box = p => p.getByLabel('Message', { exact: true }), say = async (p, t) => { await box(p).fill(t); await btn(p, 'Send').click(); await p.locator('.msg.mine', { hasText: t }).locator('.meta', { hasText: /Sent|Read/ }).waitFor(); }, text = (p, t) => p.locator('.msg p', { hasText: t }), sees = (p, t) => text(p, t).waitFor();
+const shot = (p, n) => process.env.SHOTS && p.screenshot({ path: `${process.env.SHOTS}/${n}.png` }), row = (p, t) => p.locator('.conv', { hasText: t }), secretRow = p => p.locator('.conv:has(.secret-pic)'), back = async p => { if (await btn(p, 'Back').isVisible()) await btn(p, 'Back').click(); };
+(async () => {
+  const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); const b = await chromium.launch(), errors = [];
+  const page = async o => { const p = await (await b.newContext(o)).newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); await p.clock.install(); await p.goto(SITE + '/app/'); return p; };
+  const guest = async o => { const p = await page(o); await btn(p, 'Try it as a guest').click(); await btn(p, 'Share my code').click(); p.code = await p.locator('.sheet .addr').textContent(); await btn(p, 'Close').click(); return p; };
+  const words = async p => { await back(p); await btn(p, 'Settings').click(); await btn(p, 'Show my 12 words').click(); await p.locator('.sheet .phrase li').nth(11).waitFor(); const w = (await p.locator('.sheet .phrase li').allTextContents()).join(' '); await btn(p, 'Close').click(); return w; };
+  const login = async w => { const p = await page(); await btn(p, 'I already have a wallet').click(); await p.getByLabel('Recovery phrase').fill(w); await btn(p, 'Log in').click(); await p.locator('.conv').first().waitFor(); return p; };
+  const ask = async p => { await btn(p, 'Details').click(); await btn(p, 'Start secret chat').click(); await shot(p, 's1'); await btn(p, 'Ask to start').click(); await p.getByText('You can start writing once').waitFor(); };
+  try {
+    const [a, c] = await Promise.all([guest(devices['iPhone 14']), guest()]);
+    await btn(a, 'New conversation').click(); await a.getByLabel('Contact code or invite link').fill(c.code); await a.getByLabel(/^Name/).first().fill('Cat'); await btn(a, 'Start chat').click(); await say(a, 'Normal hello'); await row(c, 'Guest').click(); await btn(c, 'Accept').click(); await say(c, 'Normal reply'); await sees(a, 'Normal reply');
+    const c2 = await login(await words(c)); await row(c2, 'Guest').waitFor();
+    await ask(a); await Promise.all([c, c2].map(p => secretRow(p).waitFor())); await secretRow(c).click(); await shot(c, 's2'); await btn(c, 'Accept').click(); await box(a).waitFor(); await box(c).waitFor(); await secretRow(c2).waitFor({ state: 'detached' }); step('a secret chat opens on one device, and the request leaves the others');
+    await Promise.all([say(a, 'Secret one'), say(c, 'Secret two')]); await sees(c, 'Secret one'); await sees(a, 'Secret two'); await say(a, 'Secret three'); await sees(c, 'Secret three'); await a.locator('.msg.mine', { hasText: 'Secret three' }).locator('.meta', { hasText: 'Read' }).waitFor(); await shot(a, 's3'); await shot(c, 's4');
+    await wait(500); assert.equal(await c2.locator('.conv').count(), 1); await row(c2, 'Guest').click(); await sees(c2, 'Normal reply'); assert.equal(await text(c2, 'Secret').count(), 0); step('messages go both ways, and never to other devices');
+
+    const code = async p => { await btn(p, 'Details').click(); const t = await p.locator('.sheet .code').textContent(); await shot(p, 's5'); await btn(p, 'Close').click(); return t; }; assert.equal(await code(a), await code(c)); step('both sides have the same safety code');
+
+    // Somebody with both people's 12 words and everything the relays ever held
+    const C = await import(pathToFileURL(process.cwd() + '/src/app/crypto.js')), wa = await words(a), wc = await words(c), ids = [wa, wc].map(w => C.identity(w)), events = (await (await fetch(SITE + '/relay-log')).json()).filter(m => m[0] === 'EVENT').map(m => m[1]), opened = [];
+    for (const e of events) for (const me of ids) try { opened.push(JSON.stringify((await C.open(me, e)).body)); } catch {}
+    assert(opened.some(t => t.includes('Normal hello'))); assert(opened.some(t => t.includes('"msg"'))); assert(!opened.some(t => /Secret (one|two|three)/.test(t))); assert.equal(new Set(events.map(e => e.content.length)).size, 1); step('someone with both people’s 12 words reads the normal chat and nothing from the secret one');
+
+    await c.goto('about:blank'); await secretRow(a).click(); for (let i = 0; i < 4; i++) await say(a, 'While away ' + i); await a.reload(); await secretRow(a).click(); await sees(a, 'While away 3'); await say(a, 'After reload'); await c.goto(SITE + '/app/'); await secretRow(c).click(); for (let i = 0; i < 4; i++) await sees(c, 'While away ' + i); await sees(c, 'After reload'); await sees(c, 'Secret one'); await say(c, 'Back again'); await sees(a, 'Back again'); step('it carries on after closing and reopening on both sides');
+    await a.locator('.msg', { hasText: 'While away 0' }).getByRole('button', { name: 'Message options' }).click(); await btn(a, 'Delete for both of you').click(); await text(c, 'While away 0').waitFor({ state: 'detached' }); step('messages can be deleted for both');
+
+    await btn(a, 'Details').click(); await a.getByRole('radio', { name: '1 hour' }).check(); await btn(a, 'Close').click(); await a.getByText('disappear after 1 hour').waitFor(); await say(a, 'Gone soon'); await sees(c, 'Gone soon'); await Promise.all([a, c].map(p => p.clock.fastForward('59:00'))); await wait(500); assert.equal(await text(c, 'Gone soon').count(), 1); await Promise.all([a, c].map(p => p.clock.fastForward('02:00'))); await Promise.all([a, c].map(p => text(p, 'Gone soon').waitFor({ state: 'detached' }))); await sees(a, 'Back again'); step('messages disappear on both devices after the time you choose');
+
+    await btn(a, 'Details').click(); await btn(a, 'End and delete').click(); await secretRow(a).waitFor({ state: 'detached' }); await c.getByText('ended this secret chat').waitFor(); assert.equal(await box(c).count(), 0); await btn(c, 'Delete this chat').click(); await secretRow(c).waitFor({ state: 'detached' }); step('either side can end it');
+    await row(a, 'Cat').click(); await ask(a); await secretRow(c).click(); await btn(c, 'Decline').click(); await a.getByText('declined the secret chat').waitFor(); await btn(a, 'Delete this chat').click(); await secretRow(a).waitFor({ state: 'detached' }); step('a request can be declined');
+
+    // A person's two devices answer at the same moment
+    await row(a, 'Cat').click(); await ask(a); await Promise.all([c, c2].map(async p => { await secretRow(p).click(); await btn(p, 'Accept').waitFor(); })); await Promise.all([c, c2].map(p => btn(p, 'Accept').click().catch(() => {}))); await box(a).waitFor(); await wait(1500); await say(a, 'Only one gets this'); await wait(1000); assert.equal(await text(c, 'Only one').count() + await text(c2, 'Only one').count(), 1); step('if two devices accept at once, only one is connected');
+    assert.deepEqual(errors, []); console.log('SECRET PASSED');
+  } catch (e) { console.log('SECRET FAILED', e.stack.slice(0, 900), errors); let i = 0; for (const c of b.contexts()) for (const p of c.pages()) await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/sfail${i++}.png` }).catch(() => {}); process.exitCode = 1; } finally { await b.close(); srv.kill(); }
+})();

@@ -6,7 +6,7 @@ import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forg
 import { allRelays, customRelays } from './relays.js';
 import { blocAvatar, COLORS, photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
 import { BLOCS, blocUrl, HUES, namedBloc } from './blocs.js';
-import { Calls, callsOn, canCallHere, readySound, ringing } from './call.js';
+import { Calls, callsOn, canCallHere, MAX_CALL, readySound, ringing } from './call.js';
 import { alertAbout, alertNow, alertsOn, canAlert, clearAlerts, onAlertClick, turnOnAlerts } from './notify.js';
 
 const root = document.getElementById('app');
@@ -294,7 +294,7 @@ async function begin(phrase) {
   await claimWindow();
   if (vaultMode() !== 'device') await unlocked.set(phrase);
   chat = new Chat(phrase, render); chat.onNew = onNew;
-  calls = new Calls(chat, { change: renderCall, say: toast, missed: p => { if (document.hidden || !document.hasFocus()) alertNow(p, 'Missed call' + alertName(p)); } });
+  calls = new Calls(chat, { change: renderCall, room: () => render(), say: toast, missed: p => { if (document.hidden || !document.hasFocus()) alertNow(p, 'Missed call' + alertName(p)); } });
   readySound();
   await chat.start();
   render(); followLink();
@@ -306,6 +306,7 @@ async function lock() { await calls.leave(); chat.stop(); await unlocked.clear()
 let drafts = {};
 function render() {
   if (!chat) return;
+  calls?.check();
   if (view && !chat.convs[view]) view = null;
   const oldBox = document.getElementById('text'), focused = oldBox && document.activeElement === oldBox;
   const sel = focused ? [oldBox.selectionStart, oldBox.selectionEnd] : null;
@@ -358,7 +359,7 @@ function receipt(m) {
 }
 const people = c => c.members.filter(p => !c.gone?.includes(p)).length;
 function noticeText({ kind, who, name, r, sec, v }) {
-  if (kind === 'call') return { ok: (v ? 'Video' : 'Voice') + ' call · ' + clock(sec), missed: v ? 'Missed video call' : 'Missed call', no: 'Call not answered', declined: 'You declined a call', failed: 'Call didn’t connect' }[r] || 'Call';
+  if (kind === 'call') return { ok: (v ? 'Video' : 'Voice') + ' call · ' + clock(sec), missed: v ? 'Missed video call' : 'Missed call',  no: 'Call not answered', declined: 'You declined a call', failed: 'Call didn’t connect' }[r] || 'Call';
   const me = chat.me.pub, names = who.map(p => p === me ? 'You' : personName(p)).join(', '), was = who.length > 1 || who[0] === me ? 'were' : 'was';
   return { add: `${names} joined`, remove: `${names} ${was} removed`, leave: `${names} left`, name: `The group is now called “${name}”`, admin: who[0] === me ? 'You’re now the admin' : `${names} is now the admin` }[kind] || '';
 }
@@ -371,7 +372,20 @@ function drawn(path) {
   s.append(p); return s;
 }
 const alertName = p => localStorage.alertNames === 'on' ? ' from ' + convName(p) : '';
+// Shown in a group while a call is going on that we aren't in.
+function ongoing(id) {
+  const room = id.startsWith('g:') && chat.convs[id].state === 'ok' && canCallHere && callsOn() && calls.cur?.conv !== id && calls.room(id);
+  return room && h('div', { class: 'guest' }, h('span', { class: 'grow' }, `${room.who.map(personName).join(', ')} ${room.who.length > 1 ? 'are' : 'is'} in a call`), btn('Join', () => callGroup(id, false)), room.v && btn('Join with video', () => callGroup(id, true)));
+}
+function callGroup(id, video) {
+  const go = () => calls.startGroup(id, video).catch(e => toast(e.message));
+  if (localStorage.groupCallsTold) return go();
+  openSheet(() => ({ title: 'Before your first group call', body: [h('p', {}, 'Calls are encrypted and go straight between everyone’s devices. That means everyone in the call sees your IP address, which shows roughly where you are, including group members you don’t know.'),
+    h('p', {}, 'If you’re not comfortable with that, use a VPN to hide it.'), btn(video ? 'Continue with video' : 'Continue', () => { localStorage.groupCallsTold = 1; closeSheet(); go(); }, 'primary'), btn('Not now', closeSheet),
+    h('p', { class: 'muted' }, `Up to ${MAX_CALL} people can be in a call. People need to have SendBloc open to hear it ring, and anyone in the group can join later while it’s going on.`)] }));
+}
 function callPerson(id, video = false) {
+  if (id.startsWith('g:')) return callGroup(id, video);
   if (!chat.canCall(id)) return toast(`You can call ${convName(id)} once they’ve replied to you.`);
   const go = () => calls.start(id, video).catch(e => toast(e.message));
   if (localStorage.callsTold) return go();
@@ -379,38 +393,50 @@ function callPerson(id, video = false) {
     h('p', {}, 'Only call people you’re comfortable with, or use a VPN to hide it.'), btn(`${video ? 'Video call' : 'Call'} ${convName(id)}`, () => { localStorage.callsTold = 1; closeSheet(); go(); }, 'primary'), btn('Not now', closeSheet),
     h('p', { class: 'muted' }, 'They need to have SendBloc open to hear it ring. This can’t call emergency services or ordinary phone numbers.')] }));
 }
-let callTick, cameras = 0;
+let callTick, cameras = 0, partyIn = '';
 const callEl = document.getElementById('call'), callBar = h('div', { class: 'call-bar' });
 // These stay in place while the rest is redrawn, so the picture doesn't flicker. Sound is played separately.
 const [farPic, myPic] = ['far', 'mine'].map(c => { const v = h('video', { class: c, playsinline: true, autoplay: true, 'aria-label': c === 'far' ? 'Their video' : 'Your video' }); v.muted = true; return v; });
-const stage = h('div', { class: 'stage' }, farPic, myPic, h('p', {}, ''));
+const caption = h('p', {}, ''), stage = h('div', { class: 'stage' }, farPic, myPic, caption), tiles = new Map();
 callEl.append(callBar, stage);
 function film(el, track) { if (el.track !== track) { el.track = track; el.srcObject = track ? new MediaStream([track]) : null; if (track) el.play().catch(() => {}); } el.hidden = !track; }
+// One tile for each person in a group call. Tiles are kept, for the same reason.
+function drawTiles(c) {
+  const list = c ? [['me', c.eye, 'You'], ...[...c.peers.values()].map(q => [q.pub, q.theirCam && q.far, personName(q.pub) + ({ connecting: ' · connecting…', weak: ' · reconnecting…', lost: ' · not connected' }[q.state] || '')])] : [];
+  for (const [id, el] of tiles) if (!list.some(x => x[0] === id)) { film(el.firstChild, null); el.remove(); tiles.delete(id); }
+  for (const [id, track, name] of list) {
+    let el = tiles.get(id);
+    if (!el) { const v = h('video', { playsinline: true, autoplay: true }); v.muted = true; el = h('div', { class: 'tile' }, v, avatar(id === 'me' ? chat.me.pub : id), h('span', {}, '')); tiles.set(id, el); stage.append(el); }
+    film(el.firstChild, track || null); el.classList.toggle('selfie', id === 'me' && c.facing === 'user'); el.lastChild.textContent = name;
+  }
+  stage.style.setProperty('--cols', list.length > 4 ? 3 : list.length > 1 ? 2 : 1);
+}
 function renderCall() {
   const c = calls.cur; clearInterval(callTick);
   ringing(c?.state === 'ringing' && !c.opening ? 'in' : c?.state === 'calling' ? 'out' : '');
   callEl.hidden = !c;
-  const far = c?.theirCam ? c.far : null, mine = c?.eye, pictures = !!(far || mine), big = pictures && !c.small;
-  film(farPic, far || null); film(myPic, mine || null);
-  callEl.className = !c ? '' : [c.state === 'ringing' && 'ring', pictures && 'pictures', big && 'big', far && 'both', c.facing === 'user' && 'selfie'].filter(Boolean).join(' ');
+  const group = !!c?.group, far = c?.theirCam ? c.far : null, mine = group ? null : c?.eye, pictures = group ? !!c.eye || [...c.peers.values()].some(q => q.theirCam) : !!(far || mine), big = pictures && !c.small;
+  film(farPic, far || null); film(myPic, mine || null); drawTiles(group && pictures ? c : null);
+  callEl.className = !c ? '' : [c.state === 'ringing' && 'ring', pictures && 'pictures', big && 'big', far && 'both', group && 'party', c.facing === 'user' && 'selfie'].filter(Boolean).join(' ');
   document.body.classList.toggle('filming', big);
   if (chat && chat.covered !== big) { chat.covered = big; if (!big && view) chat.openConv(view).then(render); }
+  if (chat && partyIn !== (c?.conv || '')) { partyIn = c?.conv || ''; render(); }
   if (!c) { callBar.replaceChildren(); if (calls.rang) { calls.rang = null; clearAlerts(); } return; }
-  const kind = c.video ? 'video call' : 'call', ring = c.state === 'ringing', end = () => calls.hangUp(), tried = p => p.catch(e => toast(e.message));
-  const now = () => c.weak ? 'Reconnecting…' : c.state === 'on' ? clock(Math.floor((Date.now() - c.since) / 1000)) : { ringing: 'Incoming ' + kind, calling: 'Calling…', asking: `Waiting for your ${c.video ? 'camera and microphone' : 'microphone'}…`, connecting: 'Connecting…' }[c.state];
+  const kind = (group ? 'group ' : '') + (c.video ? 'video call' : 'call'), ring = c.state === 'ringing', end = () => calls.hangUp(), tried = p => p.catch(e => toast(e.message));
+  const now = () => c.weak ? 'Reconnecting…' : c.state === 'on' ? (group ? [...c.peers.values()].filter(q => q.state !== 'lost').map(q => personName(q.pub)).join(', ') + ' · ' : '') + clock(Math.floor((Date.now() - c.since) / 1000)) : { ringing: 'Incoming ' + kind + (c.caller ? ` · ${personName(c.caller)} is calling` : ''), calling: 'Calling…', asking: `Waiting for your ${c.video ? 'camera and microphone' : 'microphone'}…`, connecting: 'Connecting…' }[c.state];
   const status = h('small', { role: c.state === 'on' ? null : 'status' }, now());
   if (c.state === 'on') callTick = setInterval(() => { status.textContent = now(); }, 500);
-  stage.lastChild.textContent = pictures && !far && c.state === 'on' ? `${convName(c.peer)}’s camera is off` : '';
-  const answer = video => { localStorage.callsTold = 1; tried(calls.answer(video)); };
+  caption.textContent = !group && pictures && !far && c.state === 'on' ? `${convName(c.peer)}’s camera is off` : '';
+  const told = group ? 'groupCallsTold' : 'callsTold', answer = video => { localStorage[told] = 1; tried(calls.answer(video)); };
   callBar.replaceChildren(h('div', { class: 'line' }, avatar(c.peer), h('span', { class: 'grow' }, h('strong', {}, convName(c.peer)), status)),
-    ...[ring && !localStorage.callsTold && h('p', { class: 'muted' }, 'Answering connects your devices directly, so you’ll see each other’s IP address, which shows roughly where you are.'),
+    ...[ring && !localStorage[told] && h('p', { class: 'muted' }, group ? 'Answering connects your device directly to everyone in the call. They’ll see your IP address, which shows roughly where you are.' : 'Answering connects your devices directly, so you’ll see each other’s IP address, which shows roughly where you are.'),
       ring && c.video && h('p', { class: 'muted' }, '“Answer” turns on your camera.')].filter(Boolean),
     h('div', { class: 'pair' }, ...(ring ? [btn('Decline', end, 'stop'), c.video && btn('Voice only', () => answer(false)), btn('Answer', () => answer(c.video), 'yes')]
       : [c.state === 'on' && btn(c.muted ? 'Unmute' : 'Mute', () => calls.mute()),
         c.state === 'on' && calls.canFilm && btn(c.eye ? 'Stop video' : 'Start video', () => tried(calls.camera().then(countCameras))),
         c.state === 'on' && c.eye && cameras > 1 && matchMedia('(pointer:coarse)').matches && btn('Flip', () => tried(calls.flip())),
         pictures && btn(big ? 'Chat' : 'Full screen', () => { c.small = big; if (big && view !== c.peer) go(c.peer); renderCall(); }),
-        btn('End call', end, 'stop')]).filter(Boolean)));
+        btn(group && c.state !== 'calling' ? 'Leave call' : 'End call', end, 'stop')]).filter(Boolean)));
   if (c.eye && !cameras) countCameras();
   if (ring && calls.rang !== c.id) { calls.rang = c.id; closeSheet(); if (document.hidden || !document.hasFocus()) alertNow(c.peer, 'Incoming ' + kind + alertName(c.peer)); }
 }
@@ -437,7 +463,8 @@ function conversation() {
         onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit' }, 'Send'));
   return h('main', { class: 'chat' },
-    h('header', {}, icon('Back', '‹', () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !group && c.state === 'ok' && canCallHere && callsOn() && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', '⋯', () => openSheet(() => details(id)))),
+    h('header', {}, icon('Back', '‹', () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', '⋯', () => openSheet(() => details(id)))),
+    ongoing(id),
     h('div', { class: 'messages', 'data-conv': id, role: 'log' }, h('p', { class: 'sealed' }, 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)), compose);
 }
 
@@ -617,7 +644,7 @@ const notifications = () => [h('h3', {}, 'Notifications'),
   }),
   alertsOn() && choice('Show who it’s from', 'Names can then appear on your lock screen. Alerts never include the message.', localStorage.alertNames === 'on', box => { localStorage.alertNames = box.checked ? 'on' : 'off'; }),
   !isExtension && h('p', { class: 'muted' }, (isApple ? 'iPhone and iPad pause SendBloc when you leave it, so alerts can’t arrive until you open it again.' : 'There are no alerts once SendBloc is fully closed. The Chrome extension can still alert you then, as long as Chrome is open.') + ' Alerts to a closed app need a server that knows when you get messages, and there isn’t one here.'),
-  canCallHere && [h('h3', {}, 'Calls'), choice('Allow voice and video calls', 'Only people whose chats you’ve accepted can call you, and only while SendBloc is open. In a call, the other person can see your IP address.', callsOn(), box => { localStorage.calls = box.checked ? 'on' : 'off'; render(); })],
+  canCallHere && [h('h3', {}, 'Calls'), choice('Allow voice and video calls', 'Only people and groups you’ve accepted can call you, and only while SendBloc is open. Everyone in a call can see your IP address.', callsOn(), box => { localStorage.calls = box.checked ? 'on' : 'off'; render(); })],
   h('h3', {}, 'Read receipts'), choice('Send read receipts', 'People see when you’ve read their messages, and you see when they’ve read yours. If you turn this off, you won’t see theirs either.', chat.receipts, box => { localStorage.receipts = box.checked ? 'on' : 'off'; render(); })];
 function onNew(conv) {
   if (!document.hidden && (document.hasFocus() || view === conv)) return;

@@ -94,3 +94,7 @@ img.avatar{object-fit:cover;background:var(--line)}.shell header img.avatar{bord
 .stage p{position:absolute;left:0;right:0;bottom:12px;text-align:center;color:#fff;text-shadow:0 1px 4px #000}
 #call.big{flex:1;min-height:0;display:flex;flex-direction:column;padding-bottom:max(10px,env(safe-area-inset-bottom));border:0}#call.big .stage{flex:1;height:auto}
 .filming #app{display:none}
+.party .stage{display:none}.party.pictures .stage{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:6px;padding:6px}
+.tile{position:relative;display:grid;place-items:center;min-height:0;border-radius:10px;overflow:hidden;background:#23253a}.stage .tile video{object-fit:cover}.tile.selfie video{transform:scaleX(-1)}
+.tile>span:last-child{position:absolute;left:6px;bottom:6px;max-width:calc(100% - 12px);padding:2px 8px;border-radius:8px;background:rgb(0 0 0/.6);color:#fff;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:699px){.party.big .stage{grid-template-columns:repeat(min(var(--cols),2),minmax(0,1fr))}}

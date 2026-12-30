@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SendBloc | Encrypted Messaging App — Wallet-Based Decentralized Messenger</title>
 <meta name="description" content="SendBloc is a decentralized encrypted messaging app powered by wallet-based identity. No phone number, no email — just private Web3 messaging with AES-256 encryption and independent public relays.">
-<meta name="keywords" content="encrypted messaging app, wallet-based chat, decentralized messenger, Web3 messaging, private messaging without phone number, encrypted chat app no phone, wallet to wallet messaging, decentralized chat app, blockchain messenger, crypto messaging app, Web3 chat platform, end-to-end encrypted messenger, anonymous messaging app, peer-to-peer encrypted chat, self-sovereign identity messaging">
+<meta name="keywords" content="encrypted messaging app, wallet-based chat, decentralized messenger, Web3 messaging, private messaging without phone number, encrypted chat app no phone, wallet to wallet messaging, decentralized chat app, blockchain messenger, crypto messaging app, Web3 chat platform, end-to-end encrypted messenger, peer-to-peer encrypted chat, self-sovereign identity messaging">
 <link rel="canonical" href="https://sendbloc.com/">
 <!-- Open Graph -->
 <meta property="og:type" content="website">
@@ -458,7 +458,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       <div class="feature">
         <div class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4h-4z"/></svg></div>
         <div class="feature-name">Wallet-Based Identity</div>
-        <div class="feature-desc">No phone numbers, no emails. Your crypto wallet is your identity — self-sovereign and anonymous. Send messages without a phone number.</div>
+        <div class="feature-desc">No phone numbers, no emails. Your crypto wallet is your identity, so you can send messages without giving your name or phone number.</div>
       </div>
       <div class="feature">
         <div class="feature-icon fi-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></div>
@@ -478,7 +478,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       <div class="feature">
         <div class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg></div>
         <div class="feature-name">Hidden Sender and Recipient</div>
-        <div class="feature-desc">Every message uses a one-time key and an unlabelled mailbox that changes weekly, so relays never see either wallet address.</div>
+        <div class="feature-desc">Every message uses a one-time key and an unlabelled mailbox that changes weekly, so relays never see either wallet address. They can see your IP address and when you connect.</div>
       </div>
     </div>
   </div>
@@ -494,7 +494,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       </details>
       <details class="faq-item">
         <summary class="faq-q">What is a decentralized encrypted messaging app?</summary>
-        <p class="faq-a">A decentralized encrypted messaging app like SendBloc routes messages through independent relays instead of one company's servers. Messages are end-to-end encrypted, and relays never see who a message is from or to. They can still see your IP address and when you connect, which a VPN or Tor Browser hides.</p>
+        <p class="faq-a">A decentralized encrypted messaging app like SendBloc routes messages through independent relays instead of one company's servers. Messages are end-to-end encrypted, and relays never see who a message is from or to. They can still see your IP address and when you connect. A VPN or Tor Browser hides your IP address, but not the times.</p>
       </details>
       <details class="faq-item">
         <summary class="faq-q">How does wallet-based chat work without a phone number?</summary>
@@ -502,7 +502,11 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       </details>
       <details class="faq-item">
         <summary class="faq-q">Is SendBloc a private messaging app without phone number verification?</summary>
-        <p class="faq-a">Yes. SendBloc is built entirely on wallet-based identity, so you never need a phone number, email, or any personal information to start messaging. It's a truly anonymous messaging app for anyone who values privacy.</p>
+        <p class="faq-a">Yes. SendBloc is built entirely on wallet-based identity, so you never need a phone number, email, or any personal information to start messaging. That doesn't make you fully anonymous: relays can still see when you connect, and your IP address unless you hide it with a VPN or Tor Browser.</p>
+      </details>
+      <details class="faq-item">
+        <summary class="faq-q">Is SendBloc anonymous?</summary>
+        <p class="faq-a">Not completely, and no app that runs over the internet can promise that by itself. SendBloc doesn't ask who you are, and relays can't see your messages, your wallet address, or who you write to. They can see your IP address and when you connect. In a voice or video call, the other people in the call can see your IP address too. To hide it, use a VPN, or Tor Browser for messages.</p>
       </details>
       <details class="faq-item">
         <summary class="faq-q">How does SendBloc compare to Signal or Telegram?</summary>
@@ -558,9 +562,10 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
   "@type": "FAQPage",
   "mainEntity": [
     {"@type": "Question", "name": "Can I send a message without creating an account?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Open someone's invite link or choose Try as a guest, and you can start writing right away. Guest messages have the same end-to-end encryption. Guest chats exist only in that browser, so save the account if you want to keep them."}},
-    {"@type": "Question", "name": "What is a decentralized encrypted messaging app?", "acceptedAnswer": {"@type": "Answer", "text": "A decentralized encrypted messaging app like SendBloc routes messages through independent relays instead of one company's servers. Messages are end-to-end encrypted, and relays never see who a message is from or to. They can still see your IP address and when you connect, which a VPN or Tor Browser hides."}},
+    {"@type": "Question", "name": "What is a decentralized encrypted messaging app?", "acceptedAnswer": {"@type": "Answer", "text": "A decentralized encrypted messaging app like SendBloc routes messages through independent relays instead of one company's servers. Messages are end-to-end encrypted, and relays never see who a message is from or to. They can still see your IP address and when you connect. A VPN or Tor Browser hides your IP address, but not the times."}},
     {"@type": "Question", "name": "How does wallet-based chat work without a phone number?", "acceptedAnswer": {"@type": "Answer", "text": "Instead of verifying your identity with a phone number or email, SendBloc uses your crypto wallet address as your identity. You generate a key pair locally on your device — your public key is your address, your private key proves ownership. No signup form, no phone verification required."}},
-    {"@type": "Question", "name": "Is SendBloc a private messaging app without phone number verification?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. SendBloc is built entirely on wallet-based identity, so you never need a phone number, email, or any personal information to start messaging. It's a truly anonymous messaging app for anyone who values privacy."}},
+    {"@type": "Question", "name": "Is SendBloc a private messaging app without phone number verification?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. SendBloc is built entirely on wallet-based identity, so you never need a phone number, email, or any personal information to start messaging. That doesn't make you fully anonymous: relays can still see when you connect, and your IP address unless you hide it with a VPN or Tor Browser."}},
+    {"@type": "Question", "name": "Is SendBloc anonymous?", "acceptedAnswer": {"@type": "Answer", "text": "Not completely, and no app that runs over the internet can promise that by itself. SendBloc doesn't ask who you are, and relays can't see your messages, your wallet address, or who you write to. They can see your IP address and when you connect. In a voice or video call, the other people in the call can see your IP address too. To hide it, use a VPN, or Tor Browser for messages."}},
     {"@type": "Question", "name": "How does SendBloc compare to Signal or Telegram?", "acceptedAnswer": {"@type": "Answer", "text": "While Signal and Telegram offer encryption, both require phone numbers, which link your conversations to your real identity. SendBloc is a decentralized messenger that uses wallet-based chat — no phone number, no central server, and no wallet addresses visible to the relays."}},
     {"@type": "Question", "name": "What encryption does this Web3 messaging app use?", "acceptedAnswer": {"@type": "Answer", "text": "SendBloc uses AES-256-GCM encryption with keys derived from your wallet's cryptographic key pair. Messages pass through independent public relays that never see your content, your contacts, or your wallet address."}},
     {"@type": "Question", "name": "Can I use SendBloc as a blockchain messenger for my DAO?", "acceptedAnswer": {"@type": "Answer", "text": "Absolutely. SendBloc supports encrypted group chats perfect for DAOs, Web3 teams, and crypto communities. Every message is end-to-end encrypted and routed through decentralized infrastructure — ideal for sensitive governance discussions."}}

@@ -27,6 +27,7 @@ export class Chat {
     this.reads = {};    // conversation -> person -> time of the newest message of ours they've read
     this.told = {};     // the same for what we've read of theirs
     this.wiped = {};    // sender + message id -> when it was deleted, in case the message itself turns up later
+    this.rooms = {};    // group call id -> who we've heard is in it
     this.outbox = [];   // group changes still to be delivered
     this.early = [];    // requests to join a group this device hasn't heard about yet
     this.invite = {};   // our short code, and when relays were last given it
@@ -39,6 +40,7 @@ export class Chat {
     const all = await this.db.all(), meta = all.get('meta');
     if (meta) Object.assign(this, meta);
     for (const id in this.events) if (this.events[id] < now() - KEEP - 3 * DAY) delete this.events[id];
+    for (const k in this.rooms) if (!Object.values(this.rooms[k].who).some(p => p.t > Date.now() - DAY * 1000)) delete this.rooms[k];
     for (const k in this.wiped) if (this.wiped[k] < now() - KEEP - 3 * DAY) delete this.wiped[k];
     for (const [k, v] of all) if (k.startsWith('av:')) this.avatars[k.slice(3)] = v;
     for (const [k, m] of all) if (k.startsWith('m:')) {
@@ -65,7 +67,7 @@ export class Chat {
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms });
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
@@ -107,6 +109,7 @@ export class Chat {
     if (b.read) return this.takeRead(m, mine);
     if (b.del) return this.takeDelete(m, mine);
     if (b.call) return this.onCall?.(m, mine);
+    if (b.party) return this.onParty?.(m, mine);
     if (b.join || b.nojoin) return this.takeJoin(m, mine);
     const g = b.g && !b.g.members && C.readGroup(b.g);
     if (g) { if (!await this.takeGroup(g, m, mine)) return; }
@@ -418,6 +421,11 @@ export class Chat {
     const id = C.newId(), ts = Date.now();
     for (const to of people) this.outbox.push({ to, id, ts, body });
     this.flush();
+  }
+  // For group calls: to everyone at once, and not kept for later, because it would be out of date.
+  async signal(people, body) {
+    const id = C.newId(), ts = Date.now();
+    await Promise.all(people.map(async to => { try { await this.pool.publish(await C.seal(this.me, to, this.boxFor(to, true), { id, ts, body })); } catch {} }));
   }
   async flush() {
     if (this.flushing || !this.online) return;

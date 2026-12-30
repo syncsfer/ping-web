@@ -77,7 +77,7 @@ export class Chat {
     }
     for (const list of Object.values(this.msgs)) list.sort((a, b) => a.ts - b.ts);
     this.watchPeople();
-    await this.secrets.expire();
+    await this.secrets.expire(); await this.endRooms();
     this.pool = new Pool({
       filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepWake(); this.checkBoards(); this.keepInvite(); this.keepQuick(); this.flush(); },
       onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); for (const k in this.missed) if (this.missed[k] === 'No connection.') delete this.missed[k]; this.collectFiles(); },
@@ -93,8 +93,9 @@ export class Chat {
     });
     this.pool.open(allRelays());
     this.week = C.weekOf(now());
-    this.timer = setInterval(() => { this.boards.remind().catch(() => {}); this.links.check(); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); }, 30000);
+    this.timer = setInterval(() => { this.boards.remind().catch(() => {}); this.links.check(); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); this.checkRooms(); }, 30000);
   }
+  checkRooms() { return this.queue = this.queue.then(() => this.endRooms()).catch(() => {}); }
   stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.saveTimer); clearTimeout(this.readTimer); this.pool?.close(); }
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
@@ -158,6 +159,7 @@ export class Chat {
     if (b.party) return this.onParty?.(m, mine);
     if (b.join || b.nojoin) return this.takeJoin(m, mine);
     const g = b.g && !b.g.members && C.readGroup(b.g);
+    if (g && b.end) return this.takeEnd(g, m);
     if (g) { if (!await this.takeGroup(g, m, mine)) return; }
     if (typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id) || this.wiped[m.from + m.id]) return;
     // Someone new, through one of our links. Decided before anything about them is kept.
@@ -510,19 +512,38 @@ export class Chat {
     this.convs[pub] = { unread: 0, ...old, name: name || old?.name || '', state: 'ok', ...(via && { via }) }; delete this.convs[pub].closed;
     this.watchPeople(); await this.save();
   }
-  async addGroup(name, others) {
-    const g = C.newGroup(this.me, name, others), conv = 'g:' + g.id;
+  async addGroup(name, others, ends) { // ends: when it's a room, the time it's erased
+    const g = C.newGroup(this.me, name, others, ends), conv = 'g:' + g.id;
     this.convs[conv] = { name, members: g.members, g, gone: [], unread: 0, state: 'ok', accepted: 1 };
     this.watchPeople(); await this.save();
-    this.send(conv, `Created the group "${name}"`);
+    this.send(conv, `${ends ? 'Started the room' : 'Created the group'} "${name}"`);
     return conv;
+  }
+  // When a room ends, or 0 for other chats. c.x comes from the link, until we're let in and get the signed one.
+  roomEnd(conv) { const c = this.convs[conv]; return conv?.startsWith('g:') && c ? C.roomEnd(c.g) || c.state === 'joining' && c.x || 0 : 0; }
+  async endRooms() { for (const conv of Object.keys(this.convs)) { const t = this.roomEnd(conv); if (t && t <= Date.now()) await this.eraseRoom(conv); } }
+  async endRoom(conv) { // for everyone, before its time
+    const c = this.convs[conv]; if (!this.isAdmin(conv) || !this.roomEnd(conv)) return;
+    this.post([...this.audience(conv), this.me.pub], { g: C.packGroup(c.g), end: 1 }); await this.eraseRoom(conv);
+  }
+  async takeEnd(g, m) {
+    const conv = 'g:' + g.id, c = this.convs[conv]; if (!C.roomEnd(g) || C.adminOf(c?.g && C.newerGroup(g, c.g) ? c.g : g) !== m.from) return;
+    if (c) await this.eraseRoom(conv); else { this.wiped['room' + g.id] = now(); this.saveSoon(); }
+  }
+  async eraseRoom(conv) {
+    const c = this.convs[conv]; if (!c) return;
+    this.wiped['room' + conv.slice(2)] = now(); // its messages may still arrive again
+    for (const m of this.msgs[conv] || []) { if (m.sent) this.eraseFile({ id: m.id, sent: m.sent }).catch(() => {}); m.dropped = m.deleted = true; }
+    delete this.convs[conv]; if (this.active === conv) this.active = null;
+    await this.clear(conv); await this.boards.drop(conv); delete this.reads[conv]; delete this.told[conv]; this.early = this.early.filter(e => e.body.join.id !== conv.slice(2));
+    await this.save(); if (c.state !== 'left' && c.state !== 'blocked') this.onRoomEnd?.(c.name, conv); this.onChange();
   }
   isAdmin(conv) { const g = this.convs[conv]?.g; return !!g && C.adminOf(g) === this.me.pub; }
   // Brings our copy of a group up to date. Returns true if the message that came with it should be shown.
   async takeGroup(g, m, mine) {
     const conv = 'g:' + g.id, inside = g.members.includes(this.me.pub);
     let c = this.convs[conv];
-    if (c?.state === 'blocked') return false;
+    if (c?.state === 'blocked' || this.wiped['room' + g.id] || C.roomEnd(g) && C.roomEnd(g) <= Date.now()) return false;
     if (!c) {
       if (!inside || this.convs[m.from]?.state === 'blocked' || (!mine && this.crowded(m.from))) return false;
       c = this.convs[conv] = { name: C.cleanName(g.name) || 'Group', members: g.members, g, gone: [], unread: 0, by: m.from, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
@@ -615,21 +636,23 @@ export class Chat {
   }
 
   // Joining by link: we ask the admin, and their app lets us in when it next opens.
-  async joinGroup({ admin, id, k, name }) {
+  async joinGroup({ admin, id, k, name, x }) {
     const conv = 'g:' + id, c = this.convs[conv];
+    if (x <= Date.now() || this.wiped['room' + id]) throw new Error('This room has ended.');
     if (c && !['left', 'joining', 'blocked'].includes(c.state)) return conv;
-    this.convs[conv] = { gone: [], unread: 0, ...c, name: c?.name || name || 'Group', members: c?.members || [this.me.pub, admin], state: 'joining', accepted: 1, refused: '', asked: c?.leftAt || 0 };
+    this.convs[conv] = { gone: [], unread: 0, ...c, name: c?.name || name || 'Group', members: c?.members || [this.me.pub, admin], state: 'joining', accepted: 1, refused: '', asked: c?.leftAt || 0, ...(x && { x }) };
     if (!this.convs[conv].members.includes(admin)) this.convs[conv].members = [...this.convs[conv].members, admin];
     this.watchPeople();
-    this.post([admin, this.me.pub], { join: { id, k, n: name, left: c?.leftAt || 0 } });
+    this.post([admin, this.me.pub], { join: { id, k, n: name, left: c?.leftAt || 0, ...(x && { x }) } });
     await this.save(); this.onChange();
     return conv;
   }
   async takeJoin(m, mine) {
     const { join, nojoin } = m.body, id = String((join || nojoin).id), conv = 'g:' + id, c = this.convs[conv];
-    if (nojoin) { if (c?.state === 'joining' && c.members.includes(m.from)) { c.refused = nojoin.why === 'full' ? 'full' : 'old'; this.onChange(); } return; }
-    if (mine) { if (c?.state === 'left' && c.leftAt && join.left >= c.leftAt) { c.state = 'joining'; c.asked = join.left; this.onChange(); } else if (!c && /^[0-9a-f]{32}$/.test(id)) { this.convs[conv] = { asked: +join.left || 0, name: String(join.n || 'Group').slice(0, 60), members: [this.me.pub], gone: [], unread: 0, state: 'joining' }; this.onChange(); } return; }
+    if (nojoin) { if (c?.state === 'joining' && c.members.includes(m.from)) { c.refused = ['full', 'over'].includes(nojoin.why) ? nojoin.why : 'old'; this.onChange(); } return; }
+    if (mine) { if (c?.state === 'left' && c.leftAt && join.left >= c.leftAt) { c.state = 'joining'; c.asked = join.left; this.onChange(); } else if (!c && /^[0-9a-f]{32}$/.test(id) && !(join.x <= Date.now()) && !this.wiped['room' + id]) { this.convs[conv] = { asked: +join.left || 0, name: String(join.n || 'Group').slice(0, 60), members: [this.me.pub], gone: [], unread: 0, state: 'joining', ...(Number.isSafeInteger(join.x) && { x: join.x }) }; this.onChange(); } return; }
     if (this.convs[m.from]?.state === 'blocked') return;
+    if (this.wiped['room' + id]) { if (!(this.refusals ||= new Set()).has(m.from + id)) { this.refusals.add(m.from + id); this.post([m.from], { nojoin: { id, why: 'over' } }); } return; }
     if (!c?.g) { this.early = this.early.filter(e => e.at > now() - 7 * DAY); if (this.early.length < 100 && this.early.filter(e => e.from === m.from).length < 5) this.early.push({ at: now(), from: m.from, body: { join: { id, k: String(join.k).slice(0, 16), left: +join.left || 0 } } }); return; }
     // Only people holding a link we really made get any answer, so nobody can probe whether we're online.
     if (c.g.c !== this.me.pub && !c.g.h.some(p => p.to === this.me.pub)) return; // we never made any

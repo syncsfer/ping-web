@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>The SendBloc Protocol, version 1.7</title>
+<title>The SendBloc Protocol, version 1.8</title>
 <link rel="icon" type="image/png" href="sendbloc-icon.png">
 <link rel="apple-touch-icon" href="sendbloc-icon.png">
 <style>
@@ -79,7 +79,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
   <div class="page-header">
     <h1 class="page-title">The SendBloc Protocol</h1>
     <p class="page-subtitle">How SendBloc delivers messages and calls without accounts, phone numbers, or a message server of its own.</p>
-    <div class="page-meta"><span>Version 1.7</span><span>Published December 30, 2026</span></div>
+    <div class="page-meta"><span>Version 1.8</span><span>Published December 30, 2026</span></div>
   </div>
   <div class="content-card">
     <h2>What it is</h2>
@@ -99,6 +99,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>A person is a wallet made from 12 words. The words also produce an ML-KEM-768 key pair, separately from the wallet key, so that working out one does not reveal the other. The contact code (<code>sb1…</code>) is the wallet's public key with a checksum.</p>
     <p>One person can have several. An <strong>alias</strong> has its own 12 words, made with HKDF-SHA256 from the main ones and a random tag. Its keys do not reveal the main account or any other alias. The tags and private names are synced only in encrypted messages to yourself. A <strong>temporary identity</strong> has random words that never leave the device and are erased at a set time, which its contacts are told in advance. Aliases and temporary identities do not use alerts for a closed app, because the push address belongs to the device and would link them. They are not hidden from someone who watches the network: they share an IP address and connect at the same time.</p>
     <p>A <strong>named link</strong> is the contact code with a random key and, if chosen, an end time. A newcomer's app returns the key inside its first encrypted messages, and the owner's app decides whether to let them in, ask first, or answer that the link is over. No server takes part, so the rules apply when the owner's app receives the message. A link contains the address, so ending it does not prevent an ordinary message request.</p>
+    <p>A <strong>room</strong> is a group with an end time. The time is part of the value that the group's identifier is a fingerprint of, so nobody can move it, including the person who started the room. Each member's app erases the room at that time, or when it is next opened. The admin can end it earlier. This relies on members' apps: a changed app could keep a copy, and versions from before rooms treat it as an ordinary group.</p>
 
     <h2>2. Key cards</h2>
     <p>Each person publishes their ML-KEM public key on the relays, signed by their wallet. The card is encrypted, and both its label and its key come from the contact code, so only people who have the code can find and read it. Once an app has seen a card it keeps it, so nobody can later make it go back to the older lock alone.</p>
@@ -157,7 +158,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>A small forwarder on our website passes alerts to the push service, because browsers cannot do that directly. It has no database and holds no keys. It can see the sender's IP address and the push address being alerted, and the push service can see that a device was alerted and when. People who do not want this can leave alerts off, and can stop their own app from alerting others.</p>
 
     <h2>11. Backups</h2>
-    <p>A backup is a file encrypted with AES-256-GCM under a key made from the 12 words. Each part is tied to its place, so a file that was changed or cut short is refused. Secret chats are never included.</p>
+    <p>A backup is a file encrypted with AES-256-GCM under a key made from the 12 words. Each part is tied to its place, so a file that was changed or cut short is refused. Secret chats and rooms are never included.</p>
 
     <h2>12. Shared plans</h2>
     <p>Checklists, polls, events, and expenses have no shared document and no server. Each member's app keeps its own copy and sends small changes to the others inside encrypted messages. When two changes collide, the newer one wins, so every copy ends up the same.</p>

@@ -115,9 +115,9 @@ function welcome() {
   if (!hasVault()) forgetQuick(); // left over if someone stopped halfway
   const needsInstall = isApple && !isInstalled, join = C.parseJoin(location.hash), link = join || invited(), who = invited() && (C.parseInvite(invited())?.u || invited().match(/&u=([a-z0-9_]+)/)?.[1]);
   const guest = btn(join ? 'Join as a guest' : link ? `Message ${who ? '@' + who : 'them'} as a guest` : 'Try it as a guest', async () => { guest.disabled = true; try { await startGuest(link); } catch (e) { guest.disabled = false; toast(e.message); } }, link ? 'primary' : '');
-  card(h('h1', {}, join ? `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}` : link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Private messages, wallet to wallet'),
-    h('p', {}, link ? 'Your messages are end-to-end encrypted. You don’t need an account, a phone number or an email.' : 'Your wallet address is your identity. No phone number and no email.'),
-    link && [guest, h('hr'), h('p', { class: 'muted' }, 'Or use your own account:')],
+  card(h('h1', {}, join ? `You’re invited to ${join.name ? `“${join.name}”` : join.x ? 'a room' : 'a group'}` : link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Private messages, wallet to wallet'),
+    join?.x && h('p', {}, join.x <= Date.now() ? 'This room has already ended.' : `This room ends ${ends(join.x)}, and its messages are then erased from everyone’s SendBloc.`), h('p', {}, link ? 'Your messages are end-to-end encrypted. You don’t need an account, a phone number or an email.' : 'Your wallet address is your identity. No phone number and no email.'),
+    link && !(join?.x <= Date.now()) && [guest, h('hr'), h('p', { class: 'muted' }, 'Or use your own account:')],
     needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create or open your wallet there.'),
     btn('Create a new wallet', createWallet, link ? '' : 'primary'), btn('I already have a wallet', restore), !link && guest);
 }
@@ -326,7 +326,7 @@ async function lock() { dropVoice(); closeMedia(); for (const s of sessions.valu
 function session(key, item, phrase) {
   const s = { key, item, drafts: {} }, away = () => document.hidden || !document.hasFocus(), named = () => localStorage.alertNames === 'on';
   const c = s.chat = new Chat(phrase, render, !!item); c.covered = !!item; c.onMoved = (m, n) => { if (me === s) showMoved(m, n); };
-  c.onNew = conv => onNew(s, conv);
+  c.onNew = conv => onNew(s, conv); c.onRoomEnd = (name, conv) => { if (me === s && view === conv) { dropVoice(); closeMedia(); closeSheet(); focusOn = null; } delete s.drafts[conv]; toast(`The room “${name}” has ended and was erased from this device`); };
   c.onRemind = (conv, n) => { once(n.id); if (!away()) toast(noticeText(n.notice)); else alertNow(key + '|' + conv, 'Event coming up' + (named() ? ' in ' + as(s, () => convName(conv)) : '')); };
   s.calls = new Calls(c, { say: toast, room: () => render(), change: () => { if (me === s) renderCall(); else if (s.calls.cur) setTimeout(() => ringOn(s)); },
     missed: p => { if (away()) alertNow(key + '|' + p, 'Missed call' + as(s, () => alertName(p))); } });
@@ -404,7 +404,7 @@ function sidebar() {
   const ids = Object.keys(chat.convs).filter(i => !['blocked', 'opening'].includes(chat.convs[i].state) && !(chat.convs[i].state === 'left' && !chat.msgs[i]?.length)).sort((a, b) => when(b) - when(a));
   const words = finding.trim().toLowerCase(), found = words ? ids.filter(i => convName(i).toLowerCase().includes(words) || chat.msgs[i]?.some(m => textOf(m).toLowerCase().includes(words))) : ids;
   const row = id => { const c = chat.convs[id], m = last(id); return h('button', { type: 'button', class: 'conv' + (id === view ? ' on' : '') + (c.unread ? ' new' : ''), onclick: () => go(id) }, avatar(id),
-    h('span', { class: 'conv-main' }, h('span', { class: 'conv-top' }, h('b', {}, convName(id)), m && h('time', {}, time(m.ts))),
+    h('span', { class: 'conv-main' }, h('span', { class: 'conv-top' }, h('b', {}, convName(id)), chat.roomEnd(id) > 0 && h('span', { class: 'timed', role: 'img', 'aria-label': 'Room' }, drawn(ICONS.timer, 15)), m && h('time', {}, time(m.ts))),
       h('span', { class: 'conv-last' }, isSecret(id) && c.state === 'request' ? 'Wants to start a secret chat' : isSecret(id) && !m ? { asking: 'Waiting for them to accept', ended: 'Secret chat ended' }[c.state] || 'Secret chat' : c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m?.deleted ? deletedText(m) : m ? (m.from === chat.me.pub ? 'You: ' : '') + textOf(m) : 'No messages yet')),
     c.unread > 0 && h('span', { class: 'count', 'aria-label': c.unread + ' unread' }, String(c.unread))); };
   return h('aside', { class: 'side' },
@@ -448,12 +448,13 @@ function receipt(m) {
   const { n, of } = chat.receipts ? chat.readBy(m) : { n: 0 };
   return !n ? 'Sent' : of === 1 ? 'Read' : n === of ? 'Read by everyone' : `Read by ${n}`;
 }
+const kindName = id => chat.roomEnd(id) ? 'room' : 'group'; // what to call it
 const people = c => c.members.filter(p => !c.gone?.includes(p)).length;
 function noticeText({ kind, who, name, r, sec, v, d, h: at }) {
   if (kind === 'remind') return `Reminder: ${name}, ${plans.when({ d, h: at })}`;
   if (kind === 'call') return { ok: (v ? 'Video' : 'Voice') + ' call · ' + clock(sec), missed: v ? 'Missed video call' : 'Missed call',  no: 'Call not answered', declined: 'You declined a call', failed: 'Call didn’t connect' }[r] || 'Call';
   const me = chat.me.pub, names = who.map(p => p === me ? 'You' : personName(p)).join(', '), was = who.length > 1 || who[0] === me ? 'were' : 'was';
-  return { add: `${names} joined`, remove: `${names} ${was} removed`, leave: `${names} left`, name: `The group is now called “${name}”`, handle: `@${name} changed their username${handle(who[0]) ? ' to ' + handle(who[0]) : ''}`, admin: who[0] === me ? 'You’re now the admin' : `${names} is now the admin` }[kind] || '';
+  return { add: `${names} joined`, remove: `${names} ${was} removed`, leave: `${names} left`, name: `It’s now called “${name}”`, handle: `@${name} changed their username${handle(who[0]) ? ' to ' + handle(who[0]) : ''}`, admin: who[0] === me ? 'You’re now the admin' : `${names} is now the admin` }[kind] || '';
 }
 const clock = s => (s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
 const PHONE = 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z', CAMERA = 'M4 6h10a2 2 0 0 1 2 2v2.2l4.4-2.9a.7.7 0 0 1 1.1.6v8.2a.7.7 0 0 1-1.1.6L16 13.800V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z';
@@ -700,10 +701,10 @@ function conversation() {
   const compose = secret && c.state === 'asking' ? h('div', { class: 'request' }, h('p', { role: 'status' }, `Waiting for ${convName(id)} to accept. They need the latest version of SendBloc. You can start writing once they do.`), forget('Cancel'))
     : secret && c.state === 'request' ? h('div', { class: 'request' }, h('p', {}, `${convName(id)} wants to start a secret chat. It will exist only on this device and theirs. Your 12 words can’t bring it back.`), btn('Accept', () => chat.secrets.accept(id), 'primary'), forget('Decline'))
     : secret && c.state === 'ended' ? h('div', { class: 'request' }, h('p', { role: 'status' }, { no: 'They declined the secret chat.', device: 'This secret chat was opened on another of your devices.' }[c.why] || `${convName(id)} ended this secret chat. Its keys have been deleted.`), forget('Delete this chat'))
-    : c.state === 'left' ? h('div', { class: 'request' }, h('p', {}, 'You’re no longer in this group.'), btn('Delete this chat', async () => { await chat.clear(id); view = null; render(); }))
-    : c.state === 'joining' ? h('div', { class: 'request' }, h('p', { role: 'status' }, c.refused === 'full' ? `This group is full. Groups can have up to ${MAX_GROUP} people.` : c.refused ? 'This link no longer works. Ask for a new one.' : 'Asking to join. You’ll be let in automatically when the group’s admin has SendBloc open.'), btn('Cancel', async () => { await chat.leaveGroup(id); view = null; render(); }))
+    : c.state === 'left' ? h('div', { class: 'request' }, h('p', {}, `You’re no longer in this ${kindName(id)}.`), btn('Delete this chat', async () => { await chat.clear(id); view = null; render(); }))
+    : c.state === 'joining' ? h('div', { class: 'request' }, h('p', { role: 'status' }, c.refused === 'over' ? 'This room has ended.' : c.refused === 'full' ? `It’s full. There can be up to ${MAX_GROUP} people.` : c.refused ? 'This link no longer works. Ask for a new one.' : `Asking to join. You’ll be let in automatically when ${chat.roomEnd(id) ? 'whoever started the room' : 'the group’s admin'} has SendBloc open.`), btn('Cancel', async () => { await chat.leaveGroup(id); view = null; render(); }))
     : c.state === 'request'
-    ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), (chat.avatars[id]?.g ? 'Guest ' : '') + short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. ${chat.avatars[id]?.g ? 'They’re writing without an account. ' : ''}They won’t know you’ve seen this.`), cameFrom(id) && h('p', { class: 'muted' }, cameFrom(id)),
+    ? h('div', { class: 'request' }, h('p', {}, group ? `You were added to this ${kindName(id)} by someone not in your contacts.` : `${[handle(id), (chat.avatars[id]?.g ? 'Guest ' : '') + short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. ${chat.avatars[id]?.g ? 'They’re writing without an account. ' : ''}They won’t know you’ve seen this.`), cameFrom(id) && h('p', { class: 'muted' }, cameFrom(id)),
       btn('Accept', () => chat.update(id, { state: 'ok' }), 'primary'), btn('Block', async () => { await chat.block(id); view = null; render(); }, 'danger'))
     : c.closed ? h('div', { class: 'request' }, h('p', { role: 'status' }, 'This link no longer works, so your message didn’t reach them. Ask them for a new one.'))
     : endedFor(id) ? h('div', { class: 'request' }, h('p', { role: 'status' }, `${convName(id)} used a temporary identity, and it has ended. New messages can’t reach them here.`))
@@ -720,7 +721,7 @@ function conversation() {
   const about1 = focusOn && c.state === 'ok' && h('div', { class: 'replying' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { if (focusOn.kind === 'edit') drafts[id] = ''; focusOn = null; render(); document.getElementById('text')?.focus(); }));
   const canSend = compose.classList.contains('compose');
   return h('main', { class: 'chat' + (secret ? ' secret' : ''), ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
-    h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && !endedFor(id) && !c.closed && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
+    h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members') + (chat.roomEnd(id) ? ' · ends ' + ends(chat.roomEnd(id)) : '')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && !endedFor(id) && !c.closed && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
     ongoing(id), plans.strip(id),
     h('div', { class: 'log' }, h('div', { class: 'messages', 'data-conv': id, role: 'log', onscroll: () => { jumpable(); nearby(); } }, h('p', { class: 'sealed' }, drawn(ICONS.lock, 14), secret ? 'Every message has its own key, deleted once it’s read. Nobody can open old messages with your 12 words.' : 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)),
       icon('Newest messages', drawn(ICONS.down), () => { const l = document.querySelector('.messages'); l.scrollTo({ top: l.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }, 'jump')), about1, compose);
@@ -747,7 +748,7 @@ function newChat(preset = '') {
   const own = chat, people = Object.keys(chat.convs).filter(i => C.isPub(i) && chat.convs[i].state === 'ok');
   return { title: 'New conversation', cards: 1, body: [
     me !== home && h('p', { class: 'muted' }, `You’re writing as “${labelOf(me)}”.`),
-    btn('Scan a QR code', scan, 'primary'),
+    btn('Scan a QR code', scan, 'primary'), btn('Start a room', () => openSheet(newRoom)),
     form([field('Contact code or invite link', { name: 'a', required: true, placeholder: 'maya.7k3f9-q2xma', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: preset }), field('Name (only you see this)', { name: 'n', maxlength: 60, autocomplete: 'off' })], 'Start chat', async f => {
       const join = C.parseJoin(f.get('a')); if (join) { openSheet(() => joinSheet(join)); return; }
       const a = await own.resolve(f.get('a'));
@@ -870,35 +871,48 @@ function picture() {
     h('p', { class: 'muted' }, 'Your username and picture are encrypted. People and groups you write to get them with your next message. Someone new sees your picture after they accept you.')] };
 }
 function joinSheet(join) {
-  return { title: 'Join a group', body: [me !== home && h('p', { class: 'muted' }, `You’d join as “${labelOf(me)}”.`), h('p', {}, `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}.`), h('p', { class: 'muted' }, 'Members can see your wallet address, and your username and picture if you have them. The group’s name was chosen by whoever made it.'),
-    btn('Join group', async () => { await go(await chat.joinGroup(join)); closeSheet(); }, 'primary'), btn('Not now', closeSheet)] };
+  const room = !!join.x, over = join.x <= Date.now();
+  return { title: room ? 'Join a room' : 'Join a group', body: [me !== home && h('p', { class: 'muted' }, `You’d join as “${labelOf(me)}”.`), h('p', {}, over ? 'This room has ended.' : `You’re invited to ${join.name ? `“${join.name}”` : room ? 'a room' : 'a group'}.${room ? ` It ends ${ends(join.x)}, and its messages are then erased from everyone’s SendBloc.` : ''}`),
+    !over && h('p', { class: 'muted' }, `Members can see your wallet address, and your username and picture if you have them. The ${room ? 'room' : 'group'}’s name was chosen by whoever made it.`),
+    !over && btn(room ? 'Join room' : 'Join group', async () => { try { await go(await chat.joinGroup(join)); closeSheet(); } catch (e) { toast(e.message); } }, 'primary'), btn(over ? 'Close this' : 'Not now', closeSheet)] };
+}
+function newRoom() {
+  return { title: 'Start a room', body: [h('p', {}, 'A private space for a meeting, an event or a short project. Share its link or code, and people can join without an account. When its time is up, it’s erased from everyone’s SendBloc.'),
+    me !== home && h('p', { class: 'muted' }, `You’re starting it as “${labelOf(me)}”.`),
+    form([field('Name', { name: 'n', required: true, maxlength: 60, autocomplete: 'off', placeholder: 'Project kickoff' }, 'Everyone in the room sees this.'),
+      h('fieldset', { class: 'plain' }, h('legend', {}, 'Ends after'), h('div', { class: 'pair chips' }, LASTS.map(([label, ms], i) => h('label', {}, h('input', { type: 'radio', name: 'l', value: ms, checked: i === 1 }), h('span', {}, label)))))], 'Start room', async f => {
+      const name = f.get('n').trim(); if (!name) throw new Error('Enter a name.'); const id = await chat.addGroup(name, [], Date.now() + +f.get('l')); await go(id); openSheet(() => groupLink(id)); }),
+    h('p', { class: 'muted' }, `Up to ${MAX_GROUP} people. The end can’t be moved later, but you can end it early. Keep SendBloc open while people join, because your app lets them in. Erasing can’t undo a screenshot or a copy, and relays may hold encrypted messages for up to 30 days.`)] };
 }
 function groupLink(id) {
   const link = `${SITE}/app/#${C.joinLink(chat.me, chat.convs[id].g)}`, cv = h('canvas', { class: 'qr', role: 'img', 'aria-label': 'QR code with the group invite link' });
   QR.toCanvas(cv, link, { width: 260, margin: 2 });
   const give = async () => { try { await navigator.share({ title: 'SendBloc', text: `Join “${convName(id)}” on SendBloc`, url: link }); } catch (e) { if (e.name !== 'AbortError') copy(link, 'Link'); } };
-  return { title: 'Group invite link', body: [cv, navigator.share && btn('Share link', give, 'primary'), btn('Copy link', () => copy(link, 'Link'), navigator.share ? '' : 'primary'),
-    h('p', { class: 'muted' }, 'Anyone with this link can join until the group is full. People are let in while you have SendBloc open. The link changes when someone leaves or is removed.'),
+  const room = chat.roomEnd(id);
+  return { title: room ? `Invite people to “${convName(id)}”` : 'Group invite link', body: [cv, room && h('p', {}, `Ends ${ends(room)}.`), navigator.share && btn('Share link', give, 'primary'), btn('Copy link', () => copy(link, 'Link'), navigator.share ? '' : 'primary'),
+    h('p', { class: 'muted' }, `Anyone with this link can join until the ${kindName(id)} is full. People are let in while you have SendBloc open. The link changes when someone leaves or is removed.`),
     btn('Reset link', async () => { if (!confirm('Stop the current link from working and make a new one?')) return; await chat.changeGroup(id, { reset: true }); openSheet(() => groupLink(id)); toast('New link made'); }),
-    btn('Back', () => openSheet(() => details(id)))] };
+    room ? btn('Open the room', closeSheet) : btn('Back', () => openSheet(() => details(id)))] };
 }
 function groupDetails(id) {
   const c = chat.convs[id], admin = c.g && C.adminOf(c.g), mine = chat.isAdmin(id) && c.state === 'ok', here = c.members.filter(p => !c.gone?.includes(p));
   const free = Object.keys(chat.convs).filter(p => C.isPub(p) && chat.convs[p].state === 'ok' && !here.includes(p));
   const again = () => openSheet(() => groupDetails(id));
+  const room = chat.roomEnd(id), what = kindName(id);
   return { title: c.name, body: [
+    room > 0 && h('p', {}, `This room ends ${ends(room)}. It’s then erased from everyone’s SendBloc.`),
     mine && btn('Invite with a link', () => openSheet(() => groupLink(id)), 'primary'),
     h('ul', { class: 'members' }, here.map(p => h('li', {}, avatar(p), h('span', { class: 'grow' }, personName(p), h('small', {}, (p === admin ? 'Admin · ' : '') + about(p))),
-      mine && p !== chat.me.pub && btn('Remove', async () => { if (confirm(`Remove ${personName(p)} from this group? They keep the messages they already have.`)) { await chat.changeGroup(id, { members: c.members.filter(x => x !== p) }); again(); } }, '', { 'aria-label': 'Remove ' + personName(p) })))),
-    mine && [h('h3', {}, 'Add people'), here.length >= MAX_GROUP ? h('p', { class: 'muted' }, `This group is full. Groups can have up to ${MAX_GROUP} people.`) : free.length ? form([h('div', { class: 'pick' }, free.map(p => h('label', {}, h('input', { type: 'checkbox', name: 'm', value: p }), avatar(p), personName(p))))], 'Add to group', async f => {
+      mine && p !== chat.me.pub && btn('Remove', async () => { if (confirm(`Remove ${personName(p)} from this ${what}? They keep the messages they already have.`)) { await chat.changeGroup(id, { members: c.members.filter(x => x !== p) }); again(); } }, '', { 'aria-label': 'Remove ' + personName(p) })))),
+    mine && [h('h3', {}, 'Add people'), here.length >= MAX_GROUP ? h('p', { class: 'muted' }, `It’s full. There can be up to ${MAX_GROUP} people.`) : free.length ? form([h('div', { class: 'pick' }, free.map(p => h('label', {}, h('input', { type: 'checkbox', name: 'm', value: p }), avatar(p), personName(p))))], 'Add to ' + what, async f => {
       const m = f.getAll('m'); if (!m.length) throw new Error('Choose at least one person.');
       const all = [...here, ...m]; if (all.length > MAX_GROUP) throw new Error(`Groups can have up to ${MAX_GROUP} people.`);
       await chat.changeGroup(id, { members: all }); again();
     }) : h('p', { class: 'muted' }, 'All your contacts are already here. Use the link to invite someone new.'),
-    form([field('Group name', { name: 'n', required: true, maxlength: 60, value: c.name, autocomplete: 'off' })], 'Rename group', async f => { const name = f.get('n').trim(); if (!name) throw new Error('Enter a name.'); if (name !== c.name) await chat.changeGroup(id, { name }); again(); })],
-    !mine && c.state === 'ok' && h('p', { class: 'muted' }, c.g ? `Only the admin, ${personName(admin)}, can change this group.` : 'This group was made with an earlier version, so its members can’t be changed. Make a new group to do that.'),
+    form([field(room ? 'Room name' : 'Group name', { name: 'n', required: true, maxlength: 60, value: c.name, autocomplete: 'off' })], 'Rename ' + what, async f => { const name = f.get('n').trim(); if (!name) throw new Error('Enter a name.'); if (name !== c.name) await chat.changeGroup(id, { name }); again(); })],
+    !mine && c.state === 'ok' && h('p', { class: 'muted' }, c.g ? `Only the admin, ${personName(admin)}, can change this ${what}.` : 'This group was made with an earlier version, so its members can’t be changed. Make a new group to do that.'),
     h('hr'), btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
-    c.state !== 'left' && btn('Leave group', async () => { if (confirm(mine && here.length > 1 ? `Leave this group? ${personName(here.find(p => p !== chat.me.pub))} will become the admin.` : 'Leave this group? Its messages will be cleared from this device.')) { await chat.leaveGroup(id); view = null; closeSheet(); render(); } }, 'danger')] };
+    c.state !== 'left' && mine && room > 0 && btn('End room for everyone', async () => { if (!confirm(`End “${c.name}” now and erase it from everyone’s SendBloc? This can’t be undone.`)) return; closeSheet(); view = null; await chat.endRoom(id); render(); }, 'danger'), c.state !== 'left' && btn('Leave ' + what, async () => { if (confirm(mine && here.length > 1 ? `Leave this ${what}? ${personName(here.find(p => p !== chat.me.pub))} will become the admin.` : 'Leave this ' + what + '? Its messages will be cleared from this device.')) { await chat.leaveGroup(id); view = null; closeSheet(); render(); } }, 'danger')] };
 }
 // Comparing this code rules out a swapped contact code or key.
 function safety(id, kem) {
@@ -943,7 +957,7 @@ function settings() {
     !main && [h('h3', {}, me.item.kind === 'alias' ? 'This alias' : 'This temporary identity'), me.item.until && h('p', {}, `Ends ${ends(me.item.until)}.`), form([field('Name', { name: 'n', required: true, maxlength: 30, value: me.item.name, autocomplete: 'off' }, 'Only you see this.')], 'Save name', async f => { await ids.rename(me.item, f.get('n')); openSheet(settings); toast('Saved'); }), btn(me.item.kind === 'alias' ? 'Delete this alias' : 'End it now', () => deleteIdentity(me), 'danger'), h('p', { class: 'muted' }, 'For alerts, sign-in, relays and other settings of this device, switch to your main account.')],
     main && h('h3', {}, 'Opening SendBloc'), main && h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
     h('h3', {}, 'Appearance'), h('div', { class: 'pair chips', role: 'radiogroup', 'aria-label': 'Appearance' }, [['', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, name]) => h('label', {}, h('input', { type: 'radio', name: 'theme', checked: (localStorage.theme || '') === v, onchange: () => { if (v) localStorage.theme = v; else localStorage.removeItem('theme'); paintTheme(); } }), h('span', {}, name)))),
-    main && [quickSettings(), notifications()], me.item?.kind !== 'temporary' && backups(), main && [h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “I already have a wallet”, and use quick login or your 12 words. Messages from the last 30 days sync across. Your aliases come along too, but temporary identities don’t. Names you gave people, blocks and secret chats don’t. A backup brings back everything except secret chats.'),
+    main && [quickSettings(), notifications()], me.item?.kind !== 'temporary' && backups(), main && [h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “I already have a wallet”, and use quick login or your 12 words. Messages from the last 30 days sync across. Your aliases come along too, but temporary identities don’t. Names you gave people, blocks and secret chats don’t. A backup brings back everything except secret chats and rooms.'),
     form([vaultMode() === 'password' && field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })], 'Show my 12 words', async f => {
       const p = await openVault(f.get('pw')); reveal.replaceChildren(...phraseList(p));
     }), reveal],
@@ -971,7 +985,7 @@ function backups() {
     try { const blob = await makeBackup(c, files.checked, n => { state.textContent = `Making your backup… ${Math.round(n * 100)}%`; }); await saveAs(blob, `sendbloc-${main ? '' : labelOf(me).replace(/[^\p{L}\p{N}]+/gu, '-') + '-'}${new Date().toISOString().slice(0, 10)}.backup`, 'application/octet-stream'); if (main) localStorage.backupAt = Date.now(); state.textContent = `Backup made, ${size(blob.size)}. Keep it somewhere safe.`; }
     catch (x) { state.textContent = x.message; } b.disabled = false;
   };
-  return [h('h3', {}, 'Backup'), h('p', { class: 'muted' }, 'Relays keep messages for about 30 days. A backup file brings back older chats, names and blocks on a new device. Only your 12 words can open it. Secret chats are never included. ' + (main ? 'Aliases are listed in it, but each alias’s chats need their own backup.' : 'This one holds only this alias. To restore it, switch to this alias first.')),
+  return [h('h3', {}, 'Backup'), h('p', { class: 'muted' }, 'Relays keep messages for about 30 days. A backup file brings back older chats, names and blocks on a new device. Only your 12 words can open it. Secret chats and rooms are never included. ' + (main ? 'Aliases are listed in it, but each alias’s chats need their own backup.' : 'This one holds only this alias. To restore it, switch to this alias first.')),
     localStorage.guest ? h('p', {}, 'Save your account first. A backup needs its 12 words.') : [h('label', { class: 'opt' }, files, h('span', {}, 'Include photos and files', h('small', {}, 'Makes the backup larger.'))), btn('Save a backup', save), btn('Restore from a backup', () => pick.click()), pick, state]];
 }
 async function removeAccount() {
@@ -1026,7 +1040,7 @@ function followLink() {
   openSheet(() => join ? joinSheet(join) : newChat(link));
 }
 addEventListener('hashchange', followLink);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { clearAlerts(); if (view) chat.openConv(view).then(render); for (const s of sessions.values()) s.chat.wake(); ids?.tick(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { clearAlerts(); if (view) chat.openConv(view).then(render); for (const s of sessions.values()) { s.chat.wake(); s.chat.checkRooms(); } ids?.tick(); } });
 addEventListener('online', () => { for (const s of sessions.values()) s.chat.wake(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) for (const s of sessions.values()) s.chat.boards.remind().catch(() => {}); });
 

@@ -293,8 +293,12 @@ const groupId = (creator, salt) => bytesToHex(sha256(utf8ToBytes('sendbloc/group
 const groupText = g => 'SendBloc group v1\n' + JSON.stringify([g.id, g.h.length, g.v, g.j, g.name, g.members, g.w]);
 const passText = (id, depth, from, to) => 'SendBloc group handover v1\n' + JSON.stringify([id, depth, from, to]);
 export const signGroup = (me, g) => ({ ...g, z: me.sign(groupText(g)) });
-export function newGroup(me, name, others) {
-  const s = newId(), members = [me.pub, ...others];
+// A room is a group with an end. The time is part of the random number that the id is a fingerprint of, so nobody can change
+// it afterwards, not even the admin, and versions that don't know about rooms see an ordinary group.
+const ROOM = '5e4db10c';
+export function roomEnd(g) { const s = String(g?.s); if (!s.startsWith(ROOM)) return 0; const t = parseInt(s.slice(8, 20), 16); return t > 17e11 && t < 1e13 ? t : 0; }
+export function newGroup(me, name, others, ends) {
+  const s = ends ? ROOM + ends.toString(16).padStart(12, '0') + newId().slice(0, 12) : newId(), members = [me.pub, ...others];
   return signGroup(me, { id: groupId(me.pub, s), c: me.pub, s, h: [], v: 1, j: 1, name, members, w: members.map(() => 1) });
 }
 export const handOver = (me, g, to) => ({ to, z: me.sign(passText(g.id, g.h.length, me.pub, to)) });
@@ -328,10 +332,10 @@ export function newerGroup(old, g) {
 }
 // The link secret comes from the admin's key, so any of their devices can check it. Raising j cancels old links.
 export const joinKey = (me, g) => [...hkdf(sha256, me.priv, undefined, `sendbloc/join/v1/${g.id}/${g.j}`, 16)].map(b => ABC[b & 31]).join('');
-export const joinLink = (me, g) => `join=${toCode(me.pub)}.${g.id}.${joinKey(me, g)}&n=${encodeURIComponent(g.name)}`;
+export const joinLink = (me, g) => `join=${toCode(me.pub)}.${g.id}.${joinKey(me, g)}&n=${encodeURIComponent(g.name)}${roomEnd(g) ? '&x=' + roomEnd(g) : ''}`;
 export function parseJoin(s) {
-  const m = s.trim().match(/#join=(sb1[0-9a-z]+)\.([0-9a-f]{32})\.([0-9a-z]{16})(?:&n=([^&\s]*))?$/), admin = m && fromCode(m[1]);
+  const m = s.trim().match(/#join=(sb1[0-9a-z]+)\.([0-9a-f]{32})\.([0-9a-z]{16})(?:&n=([^&\s]*))?(?:&x=(\d{13}))?$/), admin = m && fromCode(m[1]);
   if (!admin) return null;
   let name = ''; try { name = cleanName(decodeURIComponent(m[4] || '')); } catch {}
-  return { admin, id: m[2], k: m[3], name };
+  return { admin, id: m[2], k: m[3], name, ...(m[5] && { x: +m[5] }) };
 }

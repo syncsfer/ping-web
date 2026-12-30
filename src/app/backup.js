@@ -1,5 +1,5 @@
 // A backup is one file that only this account's 12 words can open. It holds chats, names, blocks and, if asked, files.
-// Secret chats are never included. The file is a list of parts, each encrypted and tied to its place and to this backup,
+// Secret chats and rooms are never included. The file is a list of parts, each encrypted and tied to its place and to this backup,
 // so parts can't be swapped, dropped or mixed, and a file that was cut short is refused.
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
@@ -13,9 +13,9 @@ const keyOf = me => hkdf(sha256, me.localKey, undefined, 'sendbloc/backup/v1', 3
 export async function makeBackup(chat, files, moved = () => {}) {
   const key = keyOf(chat.me), id = randomBytes(16), out = [MAGIC, id]; let n = 0;
   const add = async (type, bytes) => { const box = await C.encrypt(key, concatBytes(new Uint8Array([type]), bytes), concatBytes(id, u32(n++))); out.push(new Blob([u32(box.length), box])); };
-  const plain = o => Object.fromEntries(Object.entries(o).filter(([k]) => !isSecret(k)));
-  const msgs = Object.entries(chat.msgs).filter(([c]) => !isSecret(c)).flatMap(x => x[1]);
-  await add(0, json({ meta: { convs: plain(chat.convs), reads: plain(chat.reads), told: plain(chat.told), wiped: chat.wiped, boards: chat.boards.all, ids: chat.aliases?.(), links: chat.linkList }, avatars: chat.avatars, at: Date.now() }));
+  const skip = k => isSecret(k) || chat.roomEnd(k), plain = o => Object.fromEntries(Object.entries(o).filter(([k]) => !skip(k)));
+  const msgs = Object.entries(chat.msgs).filter(([c]) => !skip(c)).flatMap(x => x[1]);
+  await add(0, json({ meta: { convs: plain(chat.convs), reads: plain(chat.reads), told: plain(chat.told), wiped: chat.wiped, boards: plain(chat.boards.all), ids: chat.aliases?.(), links: chat.linkList }, avatars: chat.avatars, at: Date.now() }));
   for (let i = 0; i < msgs.length; i += 200) await add(0, json({ msgs: msgs.slice(i, i + 200).map(({ sent, box, ...m }) => m) }));
   const held = files ? msgs.filter(m => m.file?.have) : [];
   for (const [i, m] of held.entries()) { const name = m.from + m.id, bytes = await chat.db.getFile(name).catch(() => null); if (bytes) { const k = utf8ToBytes(name); await add(1, concatBytes(new Uint8Array([k.length]), k, bytes)); } moved((i + 1) / held.length); }

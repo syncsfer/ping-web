@@ -249,7 +249,10 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
 .chat-pic .from{display:flex;align-items:flex-end;gap:8px;padding:0;border-radius:0;background:none;box-shadow:none}.from p{margin:0;padding:8px 14px 10px;border-radius:18px 18px 18px 6px;background:#fff;box-shadow:0 4px 16px rgb(20 24 60/.07);line-height:1.4}.from p b{display:block;font-size:12px}.chat-pic .joined{align-self:center;padding:5px 12px;border-radius:20px;color:#5d6079;font-size:12px;box-shadow:none}
 .lock-pic{display:grid;gap:12px;padding:32px 20px 24px;border-radius:20px;background:linear-gradient(170deg,#3f58c9,#8f7be0 60%,#f0a7c0);color:#1c1e33;font-size:14px}.lock-pic .time{margin-bottom:14px;color:#fff;text-align:center;font-size:52px;font-weight:600;line-height:1;letter-spacing:-1px}.lock-pic .time small{display:block;margin-bottom:8px;font-size:14px;font-weight:500;letter-spacing:0}
 .note{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:18px;background:rgb(255 255 255/.93)}.note img,.note i{flex:none;width:38px;height:38px;border-radius:10px}.note i{display:grid;place-items:center;background:#e0f8ef;color:#007a52}.note span{flex:1;min-width:0;line-height:1.4}.note b{display:block}.note small{align-self:flex-start;color:#5d6079;font-size:12px}
-@media(min-width:761px){.share .hush,.share .crew{order:-1}}.share .guest-note{margin-top:14px;font-size:13px}
+.plan-pic{gap:12px}.chat-pic.plan-pic>*{max-width:none;align-self:stretch}.chat-pic.plan-pic>.tool{border-radius:16px}.chat-pic.plan-pic>.pins{border-radius:0;background:none;box-shadow:none}.plan-pic .pins{display:flex;flex-wrap:wrap;gap:8px}.plan-pic .pins span{padding:6px 12px;border-radius:20px;background:#fff;color:#1a5ff0;font-size:13px;font-weight:600}.plan-pic .tool{display:grid;gap:8px;padding:14px;border-radius:16px;background:#fff;color:#222238;font-size:14px}.plan-pic .tool>b{font-size:15px}
+.plan-pic .pick{position:relative;display:flex;justify-content:space-between;padding:9px 12px;border-radius:10px;background:#f3f4fa;overflow:hidden}.plan-pic .pick i{position:absolute;inset:0 auto 0 0;background:#d9e5ff}.plan-pic .pick span,.plan-pic .pick b{position:relative}
+.plan-pic .todo{display:flex;align-items:center;gap:10px}.plan-pic .todo i{display:grid;place-items:center;flex:none;width:20px;height:20px;border:2px solid #b9bdd2;border-radius:6px}.plan-pic .todo.did{color:#62627e;text-decoration:line-through}.plan-pic .did i{border-color:#1a5ff0;background:#1a5ff0;color:#fff}.plan-pic .owe{display:flex;justify-content:space-between;gap:12px}
+@media(min-width:761px){.share .hush,.share .crew,.share .lock-pic{order:-1}}.share .guest-note{margin-top:14px;font-size:13px}
 @media(max-width:760px){.share{grid-template-columns:1fr;gap:28px;padding:24px 18px}.share h2{font-size:26px}}
 .guest-note{margin:14px 0 0;font-size:14px;color:var(--text2)}
 </style>
@@ -520,6 +523,29 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       </div>
     </div>
   </div>
+  <!-- Shared plans -->
+  <div class="features anim-fade anim-d5" id="plans">
+    <div class="share">
+      <div>
+        <h2>Plan the whole trip without leaving the chat</h2>
+        <p>Pick a date, split the bill, and share the packing list. Plans stay pinned at the top of the chat, and they’re end-to-end encrypted like your messages.</p>
+        <ul>
+          <li><span class="feature-icon fi-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span><span><b>Polls that fill in the calendar</b>Vote on a date and the winner goes straight onto the chat’s calendar.</span></li>
+          <li><span class="feature-icon fi-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11M3 6l1.500 1.500L7 5M3 12l1.500 1.500L7 11M3 18l1.500 1.500L7 17"/></svg></span><span><b>Live checklists</b>Everyone can add items and tick them off, and the others see it right away.</span></li>
+          <li><span class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l3-2 3 2 2-2 2 2 3-2 3 2V2l-3 2-3-2-2 2-2-2-3 2z"/><path d="M8 9h8M8 14h5"/></svg></span><span><b>Shared expenses</b>Add what you paid, and SendBloc splits it equally and shows who owes whom.</span></li>
+        </ul>
+        <a class="get-btn" href="/app/">Start planning</a>
+        <p class="guest-note">SendBloc keeps count of expenses. It doesn’t move any money.</p>
+      </div>
+      <div class="chat-pic plan-pic" role="img" aria-label="Example group chat with a date poll, a checklist and a shared expense">
+        <div class="bar"><span><b>Weekend trip</b><small>4 members</small></span></div>
+        <div class="pins"><span>Sat, Jun 20</span><span>Packing 2/3</span><span>You owe $15.00</span></div>
+        <div class="tool"><b>Which weekend?</b><div class="pick"><i style="width:25%"></i><span>Sat, Jun 13</span><b>1</b></div><div class="pick"><i style="width:75%"></i><span>Sat, Jun 20</span><b>3</b></div></div>
+        <div class="tool"><b>Packing</b><div class="todo did"><i><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg></i>Tent</div><div class="todo did"><i><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg></i>Torch</div><div class="todo"><i></i>Food</div></div>
+        <div class="tool"><b>Fuel</b><div class="owe"><span>$60.00, paid by Leo</span><span>Your share <b>$15.00</b></span></div></div>
+      </div>
+    </div>
+  </div>
   <!-- Alerts and backup -->
   <div class="features anim-fade anim-d5" id="alerts">
     <div class="share">
@@ -631,7 +657,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       </details>
       <details class="faq-item">
         <summary class="faq-q">What can I send with SendBloc?</summary>
-        <p class="faq-a">Text, photos, voice messages, videos, and files up to 20 MB, to one person or a group. Everything is encrypted on your device first, and photos have hidden details such as location removed. You can also make voice and video calls.</p>
+        <p class="faq-a">Text, photos, voice messages, videos, and files up to 20 MB, to one person or a group. Everything is encrypted on your device first, and photos have hidden details such as location removed. You can also share checklists, polls, events, and expenses, and make voice and video calls.</p>
       </details>
       <details class="faq-item">
         <summary class="faq-q">Is SendBloc anonymous?</summary>
@@ -682,7 +708,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
   "description": "Decentralized encrypted messaging app with wallet-based identity. Private Web3 messaging without phone numbers or a central message server.",
   "url": "https://sendbloc.com",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "featureList": ["AES-256-GCM end-to-end encryption", "Post-quantum message protection (ML-KEM-768)", "Wallet-based identity", "Independent public relays", "No phone number required", "Encrypted group chat", "Encrypted photos and files up to 20 MB", "Voice messages", "Voice and video calls", "Optional alerts while closed", "Encrypted backup", "Secret chats with disappearing messages", "QR code sharing"]
+  "featureList": ["AES-256-GCM end-to-end encryption", "Post-quantum message protection (ML-KEM-768)", "Wallet-based identity", "Independent public relays", "No phone number required", "Encrypted group chat", "Shared checklists, polls, calendar, and expenses", "Encrypted photos and files up to 20 MB", "Voice messages", "Voice and video calls", "Optional alerts while closed", "Encrypted backup", "Secret chats with disappearing messages", "QR code sharing"]
 }
 </script>
 <script type="application/ld+json">
@@ -694,7 +720,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
     {"@type": "Question", "name": "What is a decentralized encrypted messaging app?", "acceptedAnswer": {"@type": "Answer", "text": "A decentralized encrypted messaging app like SendBloc routes messages through independent relays instead of one company's servers. Messages are end-to-end encrypted, and relays never see the wallet address of the sender or recipient. They can see IP addresses, connection times, and which mailboxes a connection uses, and could use those to work out which connections are talking. A VPN or Tor Browser hides your IP address, but not the times."}},
     {"@type": "Question", "name": "How does wallet-based chat work without a phone number?", "acceptedAnswer": {"@type": "Answer", "text": "Instead of verifying your identity with a phone number or email, SendBloc creates a new wallet address as your identity. You generate a key pair locally on your device — your public key is your address, your private key proves ownership. No signup form, no phone verification required."}},
     {"@type": "Question", "name": "Is SendBloc a private messaging app without phone number verification?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. SendBloc is built entirely on wallet-based identity, so you never need a phone number, email, or any personal information to start messaging. That doesn't make you fully anonymous: relays can still see when you connect, and your IP address unless you hide it with a VPN or Tor Browser."}},
-    {"@type": "Question", "name": "What can I send with SendBloc?", "acceptedAnswer": {"@type": "Answer", "text": "Text, photos, voice messages, videos, and files up to 20 MB, to one person or a group. Everything is encrypted on your device first, and photos have hidden details such as location removed. You can also make voice and video calls."}},
+    {"@type": "Question", "name": "What can I send with SendBloc?", "acceptedAnswer": {"@type": "Answer", "text": "Text, photos, voice messages, videos, and files up to 20 MB, to one person or a group. Everything is encrypted on your device first, and photos have hidden details such as location removed. You can also share checklists, polls, events, and expenses, and make voice and video calls."}},
     {"@type": "Question", "name": "Is SendBloc anonymous?", "acceptedAnswer": {"@type": "Answer", "text": "Not completely, and no app that runs over the internet can promise that by itself. SendBloc doesn't ask who you are, and relays can't read your messages or see anyone's wallet address. They can see IP addresses and when people connect, and could use that to work out which connections are talking. In a voice or video call, the other people in the call can see your IP address too. To hide it, use a VPN, or Tor Browser for messages."}},
     {"@type": "Question", "name": "How does SendBloc compare to Signal or Telegram?", "acceptedAnswer": {"@type": "Answer", "text": "While Signal and Telegram offer encryption, both require phone numbers, which link your conversations to your real identity. SendBloc is a decentralized messenger that uses wallet-based chat — no phone number, no central message server, and no wallet addresses visible to the relays."}},
     {"@type": "Question", "name": "What encryption does this Web3 messaging app use?", "acceptedAnswer": {"@type": "Answer", "text": "SendBloc encrypts messages with AES-256-GCM. The key for each message comes from two separate locks: your wallet's key pair (secp256k1) and ML-KEM-768, a post-quantum standard from NIST. Someone who records messages today would have to break both to read them later. Both people need an up-to-date SendBloc for the post-quantum lock. Calls get it too, with new keys for every call, when everyone in them has a recent browser. Secret chats go further: every message has its own key, deleted after use, so not even your 12 words can open old ones. SendBloc is beta software and has not had an independent security audit."}},

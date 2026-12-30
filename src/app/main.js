@@ -312,6 +312,7 @@ async function begin(phrase) {
 async function lock() { dropVoice(); closeMedia(); await calls.leave(); chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
 
 // Main screen
+let turning = false; // alerts are being turned on
 let drafts = {}, finding = '', focusOn = null; // the message being replied to or edited
 function render() {
   if (!chat) return;
@@ -345,7 +346,7 @@ function sidebar() {
       icon('My QR code', drawn(ICONS.qr), () => openSheet(share)), icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat())), icon('Settings', drawn(ICONS.gear), () => openSheet(settings))),
     isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'You’re a guest. Your chats exist only here and can be lost if this browser’s data is cleared.'), btn('Save account', saveAccount)),
     canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
-      btn('Turn on', async () => { const on = await turnOnAlerts(); localStorage.alertsAsked = 1; if (on && canPush) try { await alertsWhenClosed(true); } catch (e) { return toast(e.message); } localStorage.closedAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
+      turning ? h('span', { role: 'status' }, 'Turning on…') : btn('Turn on', async () => { turning = true; render(); let on; try { on = await turnOnAlerts(); localStorage.alertsAsked = 1; if (on && canPush) await alertsWhenClosed(true); } catch (e) { return toast(e.message); } finally { turning = false; render(); } localStorage.closedAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), !turning && btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     ids.length > 0 && h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { id: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations', autocomplete: 'off', value: finding, oninput: e => { finding = e.target.value; render(); } })),
     h('div', { class: 'convs' }, ids.length ? found.length ? found.map(row) : h('p', { class: 'first muted' }, 'Nothing found.') : h('div', { class: 'first' }, h('p', {}, 'No conversations yet. Share your contact code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat())))));
@@ -648,16 +649,19 @@ function conversation() {
 
 // Sheets
 function openSheet(build) {
-  sheet?.remove();
-  const own = sheet = h('dialog', { class: 'sheet', onclick: e => { if (e.target === own) own.close(); }, onclose: () => own.remove() }); // removed so the 12 words don't linger in the page
+  // Opening the sheet that's already showing updates it in place, so that it doesn't flash or lose its place.
+  const again = sheet?.open && sheet.build === build && sheet;
+  if (!again) sheet?.remove();
+  const own = sheet = again || h('dialog', { class: 'sheet', onclick: e => { if (e.target === own) own.close(); }, onclose: () => own.remove() }); // removed so the 12 words don't linger in the page
   const content = build();
   if (content.cards) { // each heading starts its own card
     const out = [h('section', { class: 'box' })];
     for (const el of [content.body].flat(9).filter(Boolean)) { if (el.tagName === 'H3') out.push(h('section', { class: 'box' })); out.at(-1).append(el); }
     content.body = out.filter(x => x.childNodes.length);
   }
-  sheet.append(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', {}, content.title), icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
-  document.body.append(sheet); sheet.showModal();
+  own.build = build; const top = own.scrollTop;
+  sheet.replaceChildren(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', {}, content.title), icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
+  if (again) own.scrollTop = top; else { document.body.append(sheet); sheet.showModal(); }
 }
 const closeSheet = () => sheet?.close();
 function newChat(preset = '') {
@@ -856,17 +860,22 @@ async function removeAccount() {
   await calls.leave(); if (chat.waker) await unsubscribe(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
   await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; location.reload();
 }
-const choice = (label, note, on, change) => h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: on, onchange: e => change(e.target) }), h('span', {}, label, h('small', { class: 'muted' }, note)));
+const choice = (label, note, on, change) => h('label', { class: 'opt' }, h('input', { type: 'checkbox', 'data-opt': label, checked: on, onchange: async e => {
+  const box = e.target, work = change(box); if (!work) return;
+  box.disabled = true; try { await work; } finally { box.disabled = false; (box.isConnected ? box : document.querySelector(`[data-opt="${label}"]`))?.focus({ preventScroll: true }); }
+} }), h('span', {}, label, h('small', { class: 'muted' }, note)));
 const notifications = () => [h('h3', {}, 'Notifications'),
   canAlert && choice('Alert me about new messages', isExtension ? 'Chrome also checks once a minute while SendBloc is closed, even with alerts off.' : 'Works while SendBloc is open in a tab or window, even in the background.', alertsOn(), async box => {
+    const own = sheet;
     if (!box.checked) { localStorage.alerts = 'off'; if (chat.waker) await alertsWhenClosed(false); }
     else if (!await turnOnAlerts()) { box.checked = false; toast('Notifications are blocked. Allow them for this site in your browser’s settings.'); return; }
-    await chat.save(); openSheet(settings);
+    await chat.save(); if (own.open) openSheet(settings);
   }),
   alertsOn() && choice('Show who it’s from', 'Names can then appear on your lock screen. Alerts never include the message.', localStorage.alertNames === 'on', box => { localStorage.alertNames = box.checked ? 'on' : 'off'; }),
   canPush && choice('Also when SendBloc is closed', 'The people you’ve accepted and the members of your groups can then send your device an alert. It says only “New message” or “Incoming call”. The company behind your browser or phone, such as Google or Apple, and our forwarder can see that an alert was sent and when, but not what it’s about.', !!chat.waker, async box => {
+    const own = sheet;
     try { await alertsWhenClosed(box.checked); } catch (e) { box.checked = false; return toast(e.message); }
-    openSheet(settings);
+    if (own.open) openSheet(settings);
   }),
   canPush && chat.waker && [btn('Send a test alert', testAlert), h('p', { class: 'muted', role: 'status' })],
   !isExtension && !canPush && h('p', { class: 'muted' }, isApple ? 'To get alerts on iPhone or iPad, add SendBloc to your Home Screen and open it from there.' : 'This browser can’t show alerts while SendBloc is closed.'),

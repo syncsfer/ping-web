@@ -79,7 +79,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <h1 class="page-title">Privacy Policy</h1>
     <p class="page-subtitle">How SendBloc protects your data and respects your privacy.<br>No phone number or email needed to send messages.</p>
     <div class="page-meta">
-      <span>Version 1.25</span>
+      <span>Version 1.26</span>
       <span>Updated: December 29, 2026</span>
       <span><span class="badge-active">Active</span></span>
     </div>
@@ -125,6 +125,8 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>Messages are delivered through independent public relays on the Nostr network, which SendBloc does not operate. Relays store the encrypted message, a one-time sender key, a mailbox label that changes weekly, and an approximate date. Each message asks relays to delete it after 30 days, but we cannot guarantee that every relay does.</p>
 
     <p>Checklists, polls, events, and expenses are sent between members' apps as end-to-end encrypted messages, and kept on members' devices. We cannot see them. Everyone in the conversation can see them, including who voted for what, and people who join a group later see what is already there. SendBloc does not process payments. Plans you make for just yourself are not sent to anyone else; they pass through the relays encrypted so that your own devices stay in step. If you add an event to another calendar app, that app holds its own copy. If you choose Google Calendar, the event's name, date, time, and place are sent to Google when you tap the button.</p>
+
+    <p>If you send a file with a link, the file, its name, and any message are encrypted on your device and stored on relays until the time you choose. The key is in the link, after the # sign, which browsers do not send to our website. Anyone who has the link, and the password if you set one, can open the file. When the time is up, or when you delete it, relays are asked to remove it, but we cannot guarantee that every relay does. People who open a link do not need an account. Their app tells yours that the file was downloaded, and when, but not who they are. The list of files you sent this way stays on your device.</p>
 
     <h3>3.3 Connection Information Seen by Relays</h3>
     <p>As with any internet service, relay operators can see the IP address of your device, when it connects or sends, and which mailbox labels it uses. They could combine this to work out which connections are talking to each other. A VPN or Tor Browser can hide your IP address from them, but not the times. While Chrome is running, the extension also connects to the relays about once a minute to check for messages, even when SendBloc is closed. Notes for invite codes and quick login use a label that stays the same, so relays can recognise them each time they are renewed. The relays used by default are relay.damus.io, nos.lol, relay.primal.net, offchain.pub, and nostr.mom. SendBloc does not receive this information from relays.</p>

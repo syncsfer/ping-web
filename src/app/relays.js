@@ -117,6 +117,13 @@ export class Pool {
     }
     return null;
   }
+  // Waits for the relays to connect, but not long for the slow ones.
+  async ready() { for (let i = 0; i < 60 && this.up < this.relays.length && !(this.up && i >= 15); i++) await new Promise(r => setTimeout(r, 200)); }
+  // Everything the relays have for a filter, or what has come after 6 seconds.
+  async gather(filter) {
+    const got = new Map(), sink = ev => { if (got.size < 1000 && !got.has(ev?.id) && isEvent(ev)) got.set(ev.id, ev); };
+    await Promise.race([Promise.all(this.relays.filter(r => r.up).map(r => r.ask(filter, sink, 6000))), new Promise(r => setTimeout(r, 6000))]); return [...got.values()];
+  }
   // Passes each different event to check() and resolves with its first non-null answer.
   async find(filter, check) {
     // Each relay has its own limit, and only real events count, so one bad relay can't crowd out the others.

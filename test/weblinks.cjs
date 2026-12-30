@@ -1,0 +1,15 @@
+// Web addresses in messages can be opened.
+const { chromium, devices } = require('playwright'); const { spawn } = require('node:child_process'), assert = require('node:assert');
+const PORT = 4495, SITE = 'http://localhost:' + PORT, step = s => console.log('ok  ' + s), btn = (p, n) => p.getByRole('button', { name: n, exact: true }), close = p => btn(p, 'Close').click();
+(async () => {
+  const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); const b = await chromium.launch(), errors = [];
+  const guest = async o => { const x = await b.newContext(o), p = await x.newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errors.push(e.message)); await p.goto(SITE + '/app/'); await btn(p, 'Try it as a guest').click(); await btn(p, 'Share my code').click(); p.code = await p.locator('.sheet .addr').textContent(); await close(p); return p; };
+  const say = async (p, t) => { await p.getByLabel('Message', { exact: true }).fill(t); await btn(p, 'Send').click(); };
+  try {
+    const [a, c] = await Promise.all([guest(devices['iPhone 14']), guest()]); await btn(a, 'New conversation').click(); await a.getByLabel('Contact code or invite link').fill(c.code); await btn(a, 'Start chat').click();
+    await say(a, 'Look at http://127.0.0.1:4495/blog.html, and (http://127.0.0.1:4495/terms.html) or www.example.com.\n<img src=x> javascript:alert(1)'); await c.locator('.conv').click(); const msg = c.locator('.msg p', { hasText: 'Look at' }); await msg.waitFor(); assert.equal(await msg.locator('a').count(), 0); await btn(c, 'Accept').click(); await msg.locator('a').first().waitFor(); assert.equal(await msg.locator('a').count(), 3); step('addresses can be tapped once the conversation is accepted');
+    for (const [p, i, want] of [[a, 0, 'http://127.0.0.1:4495/blog.html'], [c, 1, 'http://127.0.0.1:4495/terms.html']]) { const l = p.locator('.msg p', { hasText: 'Look at' }).locator('a').nth(i), [n] = await Promise.all([p.context().waitForEvent('page'), l.click()]); await n.waitForLoadState(); assert.equal(n.url(), want); assert.equal(await n.evaluate(() => window.opener), null); assert.equal(await n.evaluate(() => document.referrer), ''); await n.close(); } if (process.env.SHOTS) await a.screenshot({ path: process.env.SHOTS + '/w1.png' }); step('they open in a new tab that can’t see SendBloc, for the sender too');
+    await say(a, `${SITE}/app/#add=${a.code}`); const tabs = c.context().pages().length; await c.locator('.msg p a', { hasText: '#add=' }).click(); await c.locator('.sheet h2', { hasText: 'New conversation' }).waitFor(); assert.equal(await c.getByLabel('Contact code or invite link').inputValue(), a.code); assert.equal(c.context().pages().length, tabs); await close(c); assert.equal(await c.locator('.messages').count(), 1); step('SendBloc’s own links open inside the app');
+    assert.deepEqual(errors, []); console.log('WEB LINKS PASSED');
+  } catch (e) { console.error(e); console.error(errors); process.exitCode = 1; } finally { await b.close(); srv.kill(); }
+})();

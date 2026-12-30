@@ -6,6 +6,7 @@ import { Links, isKey, linkKey } from './links.js';
 import { validAvatar } from './images.js';
 import { namedBloc } from './blocs.js';
 import * as F from './files.js';
+import { Drops } from './drops.js';
 import { readToken, wake } from './push.js';
 import { Secrets, isSecret } from './secret.js';
 import { Boards, readKey } from './boards.js';
@@ -47,6 +48,7 @@ export class Chat {
     this.synced = {};   // relay -> last complete sync
     this.secrets = new Secrets(this);
     this.links = new Links(this); this.linkList = []; // named invite links and printed codes
+    this.drops = new Drops(this); // files sent with a link
     this.boards = new Boards(this); // shared checklists, polls, events and expenses
     this.later = {};    // reactions and edits that arrived before their message
     this.wakes = {};    // person -> device -> how to alert it while SendBloc is closed there
@@ -68,6 +70,7 @@ export class Chat {
     for (const k in this.rooms) if (!Object.values(this.rooms[k].who).some(p => p.t > Date.now() - DAY * 1000)) delete this.rooms[k];
     for (const k in this.wiped) if (this.wiped[k] < now() - KEEP - 3 * DAY) delete this.wiped[k];
     for (const [k, v] of all) if (k.startsWith('board:')) this.boards.load(k.slice(6), v);
+    for (const [k, v] of all) if (k.startsWith('drop:')) this.drops.load(v);
     for (const [k, v] of all) if (k.startsWith('sec:')) this.secrets.load(k.slice(4), v);
     for (const [k, v] of all) if (k.startsWith('kem:')) this.kems[k.slice(4)] = C.unb64(v);
     for (const [k, v] of all) if (k.startsWith('av:') && (!v.d || validAvatar(v.d))) this.avatars[k.slice(3)] = v;
@@ -93,7 +96,7 @@ export class Chat {
     });
     this.pool.open(allRelays());
     this.week = C.weekOf(now());
-    this.timer = setInterval(() => { this.boards.remind().catch(() => {}); this.links.check(); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); this.checkRooms(); }, 30000);
+    this.timer = setInterval(() => { this.boards.remind().catch(() => {}); this.links.check(); this.drops.tick(); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); this.checkRooms(); }, 30000);
   }
   checkRooms() { return this.queue = this.queue.then(() => this.endRooms()).catch(() => {}); }
   stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.saveTimer); clearTimeout(this.readTimer); this.pool?.close(); }

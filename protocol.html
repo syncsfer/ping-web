@@ -79,7 +79,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
   <div class="page-header">
     <h1 class="page-title">The SendBloc Protocol</h1>
     <p class="page-subtitle">How SendBloc delivers messages and calls without accounts, phone numbers, or a message server of its own.</p>
-    <div class="page-meta"><span>Version 1.8</span><span>Published December 30, 2026</span></div>
+    <div class="page-meta"><span>Version 1.9</span><span>Published December 30, 2026</span></div>
   </div>
   <div class="content-card">
     <h2>What it is</h2>
@@ -149,6 +149,11 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
       <li>Photos are redrawn before sending, which removes hidden details such as where they were taken. Files are sent exactly as they are.</li>
     </ul>
     <p>Relays can see that pieces were stored or fetched, when, how many, and from which IP address, so they can estimate a file's size. They cannot see what it is, its name, or who it is for. Pieces are marked to expire after 30 days. Deleting a file you sent for everyone also asks the relays to drop its pieces, though they do not have to.</p>
+
+    <h3>Files sent with a link</h3>
+    <p>The file is locked and cut up in the same way. Its random key, name, end time, and any message are in a <strong>card</strong> stored on the relays and locked with AES-256-GCM. The card's key comes from a 256-bit secret in the link, after the # sign, so it is not sent to our website. If the sender sets a password, the key also needs that password, stretched with PBKDF2 (600,000 rounds). The link also has a short fingerprint of the key that signed the card, so someone who has the link cannot swap the file for another one.</p>
+    <p>The pieces and the card are marked to expire at the end time. When a link ends or is turned off, the sender's app asks relays to delete them and leaves a signed note that SendBloc apps check before opening the link. After a download, the app leaves a note with the time, so the sender can see it. For links that work once, that note also stops the next person, and the app that downloaded the file asks the relays to delete it.</p>
+    <p>These limits depend on the relays and on people using an unchanged SendBloc. Someone who has the link and writes their own program could fetch a copy that a relay did not delete, and two people who open a one-download link at the same moment could both get the file.</p>
 
     <h2>9. Replies, reactions, and edits</h2>
     <p>A reply names the message it answers and carries no copy of it, so nobody can change what someone else said. Reactions and edits are messages of their own. Apps accept an edit only from the person who wrote the message, and only within a day of sending it.</p>

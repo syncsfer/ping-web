@@ -181,10 +181,10 @@ export async function seal(me, to, box, { id, ts, body }, kemPub) {
   const key = hybridKey(secp256k1.getSharedSecret(ePriv, to).slice(1), sharedSecret, epk, to, kemPub, cipherText);
   return envelope(ePriv, epk, box, concatBytes(cipherText, await encrypt(key, plain, aad)), 30, 3);
 }
-function envelope(ePriv, epk, box, ct, days = 30, version) {
+function envelope(ePriv, epk, box, ct, days = 30, version, until) { // until: ends then, in ms, instead of after so many days
   const now = Math.floor(Date.now() / 1000), blur = new DataView(randomBytes(4).buffer).getUint32(0) % 86400;
   // The public timestamp is moved back by up to a day. Relays that support it delete the event after 30 days.
-  const ev = { pubkey: epk, created_at: now - blur, kind: GIFT_WRAP, tags: [['p', box], ['expiration', String(now - blur + days * 86400)]], content: b64(concatBytes(new Uint8Array([version]), ct)) };
+  const ev = { pubkey: epk, created_at: now - blur, kind: GIFT_WRAP, tags: [['p', box], ['expiration', String(until ? Math.floor(until / 1000) : now - blur + days * 86400)]], content: b64(concatBytes(new Uint8Array([version]), ct)) };
   const h = eventHash(ev);
   return { id: bytesToHex(h), ...ev, sig: bytesToHex(schnorr.sign(h, ePriv)) };
 }
@@ -215,7 +215,7 @@ export async function open(me, ev) {
 }
 
 // The recovery phrase is kept on the device encrypted under the user's password.
-const passwordKey = (password, salt) => stretch(password.normalize('NFKC'), salt, 256);
+export const passwordKey = (password, salt) => stretch(password.normalize('NFKC'), salt, 256);
 async function stretch(text, salt, bits) {
   const k = await crypto.subtle.importKey('raw', utf8ToBytes(text), 'PBKDF2', false, ['deriveBits']);
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, k, bits));
@@ -261,7 +261,10 @@ export function eraseEvent(k, ids) {
   return { id: bytesToHex(h), ...ev, sig: bytesToHex(schnorr.sign(h, k)) };
 }
 // One piece of a file, already locked. All pieces of a file share a signing key, used for nothing else.
-export const wrapPiece = (k, box, ct) => envelope(hexToBytes(k), signerPub(k), box, ct, 30, 3);
+export const wrapPiece = (k, box, ct, until) => envelope(hexToBytes(k), signerPub(k), box, ct, 30, 3, until);
+// The card of a drop and the notes about it, padded and tied to the key that signs them.
+export const wrapDrop = async (k, box, lock, bytes, until) => wrapPiece(k, box, await encrypt(lock, pad(bytes), hexToBytes(signerPub(k))), until);
+export const unwrapDrop = async (lock, ev) => unpad(await decrypt(lock, pieceOf(ev), hexToBytes(ev.pubkey)));
 export const pieceOf = ev => unb64(ev.content).slice(1);
 export function sealQuick({ box, copy, k }) {
   const ePriv = k ? hexToBytes(k) : secp256k1.utils.randomPrivateKey();

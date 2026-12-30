@@ -51,7 +51,7 @@ export async function upload(pool, f, bytes, sent, moved, stopped) {
   await each(of, of > LARGE ? 8 : 4, async i => {
     if (stopped() || done.has(i)) return;
     const piece = new Uint8Array(PIECE); piece.set(bytes.subarray(i * PIECE, (i + 1) * PIECE));
-    const ev = C.wrapPiece(sent.k, boxOf(key, i), await C.encrypt(lock, piece, label(i, of)));
+    const ev = C.wrapPiece(sent.k, boxOf(key, i), await C.encrypt(lock, piece, label(i, of)), sent.until);
     sent.ids.push(ev.id);
     for (let tries = 0; ; tries++) {
       try { await pool.store(ev, of > LARGE ? 2 : 3, i); break; } catch (e) { if (tries >= (e.message === 'No connection.' ? 1 : 3) || stopped()) throw e; await wait(4000 * 2 ** tries); } // public relays limit how fast we may go
@@ -59,11 +59,11 @@ export async function upload(pool, f, bytes, sent, moved, stopped) {
     (sent.done ||= []).push(i); moved(++n / of);
   });
 }
-export async function download(pool, f, moved) {
+export async function download(pool, f, moved, ids) { // ids: collects the events they came in
   const key = C.unb64(f.k), lock = derive(key, 'key'), of = piecesOf(f.s), out = new Uint8Array(of * PIECE); let n = 0;
   await each(of, of > LARGE ? 8 : 4, async i => {
     const got = await pool.collect({ kinds: [1059], '#p': [boxOf(key, i)] }, i, async ev => {
-      const b = await C.decrypt(lock, C.pieceOf(ev), label(i, of)); if (b.length !== PIECE) throw new Error('Bad piece'); return b;
+      const b = await C.decrypt(lock, C.pieceOf(ev), label(i, of)); if (b.length !== PIECE) throw new Error('Bad piece'); ids?.push(ev.id); return b;
     });
     if (!got) throw new Error(pool.up ? 'It’s no longer available.' : 'No connection.');
     out.set(got, i * PIECE); moved(++n / of);

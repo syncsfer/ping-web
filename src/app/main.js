@@ -7,9 +7,12 @@ import { Identities, LASTS, MOST } from './identities.js';
 import { LINK_ENDS } from './links.js';
 import { design, drawingUrl, printMany, SIZES, TINTS, toPng } from './connect.js';
 import { makePlans } from './plans.js';
+import { makeDrops } from './dropviews.js';
+import { parseDrop } from './drops.js';
+import { findLinks } from './weblinks.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
-import { allRelays, customRelays } from './relays.js';
+import { allRelays, customRelays, Pool } from './relays.js';
 import { blocAvatar, COLORS, photoAvatar, photoToSend, presetAvatar, PRESETS, qrFromFile, safePhoto, scanCamera } from './images.js';
 import { BLOCS, blocUrl, HUES, namedBloc } from './blocs.js';
 import { Calls, callsOn, canCallHere, MAX_CALL, readySound, ringing } from './call.js';
@@ -121,7 +124,7 @@ function welcome() {
     needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create or open your wallet there.'),
     btn('Create a new wallet', createWallet, link ? '' : 'primary'), btn('I already have a wallet', restore), !link && guest);
 }
-const invited = () => location.hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
+const invited = () => invitedBy(location.hash);
 // A guest is an ordinary identity made without showing the 12 words, so replies and encryption work as usual.
 async function startGuest(link) { // link: a contact code, or a parsed group link
   const phrase = C.newPhrase();
@@ -327,6 +330,7 @@ function session(key, item, phrase) {
   const s = { key, item, drafts: {} }, away = () => document.hidden || !document.hasFocus(), named = () => localStorage.alertNames === 'on';
   const c = s.chat = new Chat(phrase, render, !!item); c.covered = !!item; c.onMoved = (m, n) => { if (me === s) showMoved(m, n); };
   c.onNew = conv => onNew(s, conv); c.onRoomEnd = (name, conv) => { if (me === s && view === conv) { dropVoice(); closeMedia(); closeSheet(); focusOn = null; } delete s.drafts[conv]; toast(`The room “${name}” has ended and was erased from this device`); };
+  c.drops.onChange = () => { if (me === s && sheet?.open && sheet.build.drops) openSheet(sheet.build); }; c.drops.onMoved = (d, n) => { if (me === s) drops.moved(d, n); }; c.drops.onGot = d => { if (!away()) toast(`“${d.n}” was downloaded`); };
   c.onRemind = (conv, n) => { once(n.id); if (!away()) toast(noticeText(n.notice)); else alertNow(key + '|' + conv, 'Event coming up' + (named() && conv !== c.me.pub ? ' in ' + as(s, () => convName(conv)) : '')); };
   s.calls = new Calls(c, { say: toast, room: () => render(), change: () => { if (me === s) renderCall(); else if (s.calls.cur) setTimeout(() => ringOn(s)); },
     missed: p => { if (away()) alertNow(key + '|' + p, 'Missed call' + as(s, () => alertName(p))); } });
@@ -338,7 +342,7 @@ async function startSide(item, phrase) { const s = session(item.id, item, phrase
 async function endSide(item) {
   const s = sessions.get(item.id); if (!s) return;
   if (me === s) { await s.calls.leave(); s.calls.clear(); show1(home); renderCall(); } else s.calls.clear();
-  sessions.delete(item.id); if (item.kind === 'temporary') toast(`“${item.name}” has ended and was erased from this device`);
+  await s.chat.drops.endAll().catch(() => {}); sessions.delete(item.id); if (item.kind === 'temporary') toast(`“${item.name}” has ended and was erased from this device`);
 }
 function show1(s) {
   dropVoice(); closeMedia(); closeSheet(); if (focusOn?.kind === 'edit') drafts[focusOn.m.conv] = '';
@@ -376,6 +380,13 @@ async function deleteIdentity(s) {
 // Main screen
 let tab = 'chats', shownTab = ''; // what the side shows: chats, calendar or plans
 const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), toast, personName, convName, form, field, saveAs, go, render, avatar });
+const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), toast, form, field, saveAs, copy, ends, SITE, until: () => me.item?.until });
+// Someone opened a link to a file. It has connections of its own, so nothing ties it to an account on this device.
+function openDrop(link, asSheet) {
+  const pool = new Pool({ filters: () => [], onStatus() {}, onSynced() {}, onEvent() {} }); pool.open(allRelays());
+  if (asSheet) { openSheet(() => ({ title: 'Someone sent you a file', body: [drops.receive(pool, link, closeSheet)] })); sheet.addEventListener('close', () => pool.close()); return; }
+  card(h('h1', {}, 'Someone sent you a file'), h('p', {}, 'It’s end-to-end encrypted and opens only with your link. You don’t need an account.'), drops.receive(pool, link, () => { history.replaceState(null, '', location.pathname); location.reload(); }));
+}
 let turning = false; // alerts are being turned on
 let drafts = {}, finding = '', focusOn = null; // the message being replied to or edited
 function render() {
@@ -681,6 +692,8 @@ function recordingBar() {
   };
   return h('div', { class: 'compose recording' }, icon('Delete recording', drawn(ICONS.bin), () => { dropVoice(); render(); }), h('span', { class: 'grow', role: 'status' }, r.ended ? `Stopped at ${MAX_VOICE / 60} minutes` : 'Recording'), h('time', {}, clock(Math.floor(r.seconds()))), h('button', { class: 'btn primary send', type: 'button', 'aria-label': 'Send voice message', title: 'Send voice message', onclick: send }, drawn(ICONS.send)));
 }
+// Web addresses in a message can be tapped, once you've accepted the conversation. SendBloc's own links open right here.
+const linked = text => findLinks(text).map(x => typeof x === 'string' ? x : h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', onclick: e => { const u = new URL(x.url); if (u.origin === new URL(SITE).origin && /^\/app\/?$/.test(u.pathname) && (parseDrop(u.hash) || C.parseJoin(u.hash) || /^#add=/.test(u.hash)) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); followLink(u.hash); } } }, x.text));
 function conversation() {
   const id = view, c = chat.convs[id], group = id.startsWith('g:');
   const send = async () => {
@@ -695,7 +708,7 @@ function conversation() {
     if (m.notice || m.deleted) return [day, h('p', { class: 'notice' }, m.notice ? noticeText(m.notice) : deletedText(m))];
     const mine = m.from === chat.me.pub, next = !fresh && prev.from === m.from && !prev.notice && !prev.deleted && m.ts - prev.ts < 5 * 60000; // follows on from the one above
     return [day, h('div', { class: 'msg' + (mine ? ' mine' : '') + (next ? ' next' : ''), 'data-id': m.from + m.id },
-    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : m.file ? fileBubble(m) : h('p', {}, m.text), reactions(m),
+    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : m.file ? fileBubble(m) : h('p', {}, c.state === 'request' ? m.text : linked(m.text)), reactions(m),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : [m.x && drawn(ICONS.timer, 13), m.ed && 'Edited · ', hour(m.ts), mine && ticks(receipt(m))], h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, drawn(ICONS.dots, 16))))]; };
   const forget = label => btn(label, async () => { await chat.secrets.remove(id); view = null; render(); }, c.state === 'request' ? 'danger' : '');
   const compose = secret && c.state === 'asking' ? h('div', { class: 'request' }, h('p', { role: 'status' }, `Waiting for ${convName(id)} to accept. They need the latest version of SendBloc. You can start writing once they do.`), forget('Cancel'))
@@ -748,8 +761,9 @@ function newChat(preset = '') {
   const own = chat, people = Object.keys(chat.convs).filter(i => C.isPub(i) && chat.convs[i].state === 'ok');
   return { title: 'New conversation', cards: 1, body: [
     me !== home && h('p', { class: 'muted' }, `You’re writing as “${labelOf(me)}”.`),
-    btn('Scan a QR code', scan, 'primary'), btn('Start a room', () => openSheet(newRoom)),
+    btn('Scan a QR code', scan, 'primary'), btn('Start a room', () => openSheet(newRoom)), btn('Send a file with a link', drops.list),
     form([field('Contact code or invite link', { name: 'a', required: true, placeholder: 'maya.7k3f9-q2xma', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: preset }), field('Name (only you see this)', { name: 'n', maxlength: 60, autocomplete: 'off' })], 'Start chat', async f => {
+      const file = parseDrop(f.get('a').trim()); if (file) return openDrop(file, true);
       const join = C.parseJoin(f.get('a')); if (join) { openSheet(() => joinSheet(join)); return; }
       const a = await own.resolve(f.get('a'));
       if (chat !== own) return; // that identity has ended meanwhile
@@ -953,7 +967,7 @@ function settings() {
   const reveal = h('div', {}), main = me === home;
   return { title: main ? 'Settings' : `Settings for “${labelOf(me)}”`, cards: 1, body: [
     h('div', { class: 'line' }, avatar(chat.me.pub), h('span', { class: 'grow' }, handle(chat.me.pub) || 'Your profile', h('small', {}, chat.username ? 'Username and picture' : 'Add a username and picture')), btn('Change', () => openSheet(picture))),
-    h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'), btn('Links and codes to print', () => openSheet(links)), btn('Your identities', () => openSheet(identities)),
+    h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'), btn('Links and codes to print', () => openSheet(links)), btn('Files sent with a link', drops.list), btn('Your identities', () => openSheet(identities)),
     !main && [h('h3', {}, me.item.kind === 'alias' ? 'This alias' : 'This temporary identity'), me.item.until && h('p', {}, `Ends ${ends(me.item.until)}.`), form([field('Name', { name: 'n', required: true, maxlength: 30, value: me.item.name, autocomplete: 'off' }, 'Only you see this.')], 'Save name', async f => { await ids.rename(me.item, f.get('n')); openSheet(settings); toast('Saved'); }), btn(me.item.kind === 'alias' ? 'Delete this alias' : 'End it now', () => deleteIdentity(me), 'danger'), h('p', { class: 'muted' }, 'For alerts, sign-in, relays and other settings of this device, switch to your main account.')],
     main && h('h3', {}, 'Opening SendBloc'), main && h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
     h('h3', {}, 'Appearance'), h('div', { class: 'pair chips', role: 'radiogroup', 'aria-label': 'Appearance' }, [['', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, name]) => h('label', {}, h('input', { type: 'radio', name: 'theme', checked: (localStorage.theme || '') === v, onchange: () => { if (v) localStorage.theme = v; else localStorage.removeItem('theme'); paintTheme(); } }), h('span', {}, name)))),
@@ -991,7 +1005,7 @@ function backups() {
 async function removeAccount() {
   if (!confirm(isGuest() ? 'Erase this guest identity, any others you made here, and all their chats? They can’t be recovered.' : `Erase your account and message history from this device${ids.live.length ? ', with your aliases and temporary identities' : ''}? You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`)) return;
   // Signing out comes first, so that nothing can leave the account behind on a shared computer.
-  for (const s of sessions.values()) await s.calls.leave(); if (chat.waker) await unsubscribe(); ids.stop(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
+  for (const s of sessions.values()) await s.calls.leave(); if (chat.waker) await unsubscribe(); await Promise.all([...sessions.values()].map(s => s.chat.drops.endAll().catch(() => {}))); ids.stop(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
   await ids.eraseAll(); await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; location.reload();
 }
 const choice = (label, note, on, change) => h('label', { class: 'opt' }, h('input', { type: 'checkbox', 'data-opt': label, checked: on, onchange: async e => {
@@ -1031,9 +1045,12 @@ onAlertClick(to => { const [key, conv] = (to || '').split('|'), s = sessions.get
 addEventListener('focus', clearAlerts);
 if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
 
-function followLink() {
-  if (chat && location.hash === '#scan') { history.replaceState(null, '', location.pathname); scan(); return; }
-  const join = C.parseJoin(location.hash), link = join || invited();
+const invitedBy = hash => hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
+function followLink(hash) {
+  if (typeof hash !== 'string') hash = location.hash; // also called by the browser when the address changes
+  if (chat && hash === '#scan') { history.replaceState(null, '', location.pathname); scan(); return; }
+  const file = parseDrop(hash); if (file) { if (!chat) return openDrop(file); history.replaceState(null, '', location.pathname); return openDrop(file, true); }
+  const join = C.parseJoin(hash), link = join || invitedBy(hash);
   if (!chat) { if (link && !hasVault() && document.querySelector('.gate')) welcome(); return; }
   if (!link) return;
   history.replaceState(null, '', location.pathname);
@@ -1045,6 +1062,7 @@ addEventListener('online', () => { for (const s of sessions.values()) s.chat.wak
 document.addEventListener('visibilitychange', () => { if (!document.hidden) for (const s of sessions.values()) s.chat.boards.remind().catch(() => {}); });
 
 (async () => {
+  const file = parseDrop(location.hash); if (file) return openDrop(file);
   passkeys = await canPasskey();
   const wantsGuest = location.hash === '#guest'; // the homepage button
   if (wantsGuest) history.replaceState(null, '', location.pathname);

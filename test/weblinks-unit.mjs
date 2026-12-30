@@ -1,0 +1,7 @@
+// Which parts of a message can be opened.
+import assert from 'node:assert'; import { findLinks } from '../src/app/weblinks.js';
+const urls = t => findLinks(t).filter(x => x.url).map(x => x.url), is = (t, ...want) => { assert.deepEqual(urls(t), want, t); assert.equal(findLinks(t).map(x => x.text ?? x).join(''), t); };
+is('see https://example.com/a?b=1#c now', 'https://example.com/a?b=1#c'); is('google.com', 'https://google.com/'); is('Go to www.sendbloc.com.', 'https://www.sendbloc.com/'); is('(https://en.wikipedia.org/wiki/Bond_(film))', 'https://en.wikipedia.org/wiki/Bond_(film)'); is('a.co/x, then http://b.org!', 'https://a.co/x', 'http://b.org/'); is('GOOGLE.COM/Maps?q=1', 'https://google.com/Maps?q=1'); is('https://localhost:3000/x', 'https://localhost:3000/x'); is('bbc.co.uk/news\nnytimes.com', 'https://bbc.co.uk/news', 'https://nytimes.com/');
+is('t.me/abc and youtu.be/x1', 'https://t.me/abc', 'https://youtu.be/x1'); is('www.bakery.it', 'https://www.bakery.it/');
+for (const t of ['said yes.no reply', 'great.fun', 'come.to me', '', 'hello', 'me@example.com', 'file.pdf', 'e.g. this', 'ok.then', 'v1.2.3', '3.50', 'javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'https://', 'https://bank.com@evil.com/', 'https://a:b@evil.com', 'Yes.No', 'example.community1', 'report.com.pdf']) is(t);
+const t = Date.now(); findLinks('a.'.repeat(5000)); findLinks('https://' + ')'.repeat(9000)); assert(Date.now() - t < 1500); console.log('WEB LINKS PASSED');

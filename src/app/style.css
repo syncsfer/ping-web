@@ -82,3 +82,4 @@ img.avatar{object-fit:cover;background:var(--line)}.shell header img.avatar{bord
 .notice{align-self:center;color:var(--muted);font-size:13px;text-align:center;overflow-wrap:anywhere}.members .btn{width:auto;flex:none;padding:8px 12px;min-height:40px;font-size:14px}
 .steps{margin:0;padding-left:1.4em;display:grid;gap:10px}
 .presets img{display:block;width:60px;height:60px;border-radius:50%}.blocs button{background:none}
+.more{border:0;background:none;color:inherit;font:inherit;font-size:16px;line-height:1;padding:6px 8px;margin:-6px 0;cursor:pointer;border-radius:8px}.quote{padding:10px 14px;border-radius:12px;background:var(--accent-soft);overflow-wrap:anywhere;white-space:pre-wrap}

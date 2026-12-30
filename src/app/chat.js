@@ -26,6 +26,7 @@ export class Chat {
     this.avatars = {};  // person -> profile { t: when it was set, d: picture, u: username, g: is a guest }
     this.reads = {};    // conversation -> person -> time of the newest message of ours they've read
     this.told = {};     // the same for what we've read of theirs
+    this.wiped = {};    // sender + message id -> when it was deleted, in case the message itself turns up later
     this.outbox = [];   // group changes still to be delivered
     this.early = [];    // requests to join a group this device hasn't heard about yet
     this.invite = {};   // our short code, and when relays were last given it
@@ -38,6 +39,7 @@ export class Chat {
     const all = await this.db.all(), meta = all.get('meta');
     if (meta) Object.assign(this, meta);
     for (const id in this.events) if (this.events[id] < now() - KEEP - 3 * DAY) delete this.events[id];
+    for (const k in this.wiped) if (this.wiped[k] < now() - KEEP - 3 * DAY) delete this.wiped[k];
     for (const [k, v] of all) if (k.startsWith('av:')) this.avatars[k.slice(3)] = v;
     for (const [k, m] of all) if (k.startsWith('m:')) {
       if (m.status === 'sending') m.status = 'failed'; // the app closed mid-send
@@ -63,7 +65,7 @@ export class Chat {
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped });
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
@@ -103,10 +105,11 @@ export class Chat {
     if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b) return;
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
     if (b.read) return this.takeRead(m, mine);
+    if (b.del) return this.takeDelete(m, mine);
     if (b.join || b.nojoin) return this.takeJoin(m, mine);
     const g = b.g && !b.g.members && C.readGroup(b.g);
     if (g) { if (!await this.takeGroup(g, m, mine)) return; }
-    if (typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id)) return;
+    if (typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id) || this.wiped[m.from + m.id]) return;
     if (!mine) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
     let conv;
     if (g) conv = 'g:' + g.id;
@@ -161,8 +164,7 @@ export class Chat {
       if (typeof r.c !== 'string' || r.c.length > 70 || !r.all) return;
       const told = this.told[r.c] ||= {};
       for (const [p, t] of Object.entries(r.all)) if (C.isPub(p) && Number.isFinite(t)) told[p] = Math.max(told[p] || 0, t);
-      const c = this.convs[r.c];
-      if (c?.unread) c.unread = Math.min(c.unread, (this.msgs[r.c] || []).filter(x => C.isPub(x.from) && x.from !== this.me.pub && !(told[x.from] >= (x.at || x.ts))).length);
+      this.recount(r.c);
     } else {
       const conv = group ? r.c : m.from;
       if (!Number.isFinite(r.t) || !this.people().includes(m.from) || conv.length > 70) return;
@@ -172,6 +174,40 @@ export class Chat {
       reads[m.from] = Math.max(reads[m.from] || 0, r.t);
     }
     this.onChange();
+  }
+  // Deleting. Only the person who sent a message can delete it for others: the sender comes from the signature,
+  // never from the request. Anyone can remove any message from their own devices.
+  canDeleteForAll(m) { const c = this.convs[m.conv]; return m.from === this.me.pub && !m.deleted && !m.notice && c?.state === 'ok'; }
+  async deleteForAll(m) {
+    if (!this.canDeleteForAll(m)) return;
+    const c = this.convs[m.conv], others = m.conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [m.conv];
+    this.post([...others, this.me.pub], { del: { id: m.id } });
+    await this.wipe(m.from, m.id, true);
+  }
+  async deleteForMe(m) {
+    this.post([this.me.pub], { del: { id: m.id, of: m.from } });
+    await this.wipe(m.from, m.id, false);
+  }
+  async takeDelete(m, mine) {
+    const { id, of } = m.body.del;
+    if (typeof id !== 'string' || id.length > 64 || Object.keys(this.wiped).length > 20000) return;
+    if (of === undefined) await this.wipe(m.from, id, true);
+    else if (mine && (C.isPub(of) || of === 'notice')) await this.wipe(of, id, false);
+  }
+  // mark: leave "message deleted" in its place instead of nothing
+  async wipe(from, id, mark) {
+    this.wiped[from + id] = now();
+    const key = 'm:' + from + id, list = Object.values(this.msgs).find(l => l.some(x => x.from === from && x.id === id)), m = list?.find(x => x.from === from && x.id === id);
+    if (m) {
+      m.text = ''; m.deleted = true; delete m.error; if (m.status === 'failed') m.status = 'sent';
+      if (mark) await this.db.put(key, m); else { list.splice(list.indexOf(m), 1); m.dropped = true; await this.db.del(key); }
+      this.recount(m.conv);
+    }
+    await this.save(); this.onChange();
+  }
+  recount(conv) {
+    const c = this.convs[conv], told = this.told[conv] || {};
+    if (c?.unread) c.unread = Math.min(c.unread, (this.msgs[conv] || []).filter(x => !x.deleted && C.isPub(x.from) && x.from !== this.me.pub && !(told[x.from] >= (x.at || x.ts))).length);
   }
   // How many people have read one of our messages, and how many could.
   readBy(m) {
@@ -404,6 +440,7 @@ export class Chat {
     try {
       // The last copy goes to our own mailbox so our other devices show the message too.
       for (const to of [...others, this.me.pub]) {
+        if (m.deleted) break; // deleted while it was still going out
         if (m.done.includes(to)) continue;
         const av = this.avatarFor(to);
         await this.pool.publish(await C.seal(this.me, to, this.boxFor(to), { id: m.id, ts: m.ts, body: av ? { ...body, av } : body }));
@@ -412,7 +449,8 @@ export class Chat {
       }
       m.status = 'sent'; delete m.done;
     } catch (e) { m.status = 'failed'; m.error = e.message; }
-    await this.db.put(key, m);
+    if (m.deleted) m.status = 'sent';
+    if (!m.dropped) await this.db.put(key, m);
     this.onChange();
   }
   async openConv(conv) {

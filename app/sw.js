@@ -1,4 +1,4 @@
-const CACHE = 'sendbloc-1e11aa51c6';
+const CACHE = 'sendbloc-e914d5a5b9';
 const SHELL = ['/app/', '/app/app.js', '/app/style.css', '/app/outfit.woff2', '/app/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

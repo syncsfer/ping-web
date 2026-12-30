@@ -323,7 +323,7 @@ function sidebar() {
   const ids = Object.keys(chat.convs).filter(i => chat.convs[i].state !== 'blocked' && !(chat.convs[i].state === 'left' && !chat.msgs[i]?.length)).sort((a, b) => (last(b)?.ts || 0) - (last(a)?.ts || 0));
   const row = id => { const c = chat.convs[id], m = last(id); return h('button', { type: 'button', class: 'conv' + (id === view ? ' on' : ''), onclick: () => go(id) }, avatar(id),
     h('span', { class: 'conv-main' }, h('span', { class: 'conv-top' }, h('b', {}, convName(id)), m && h('time', {}, time(m.ts))),
-      h('span', { class: 'conv-last' }, c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m ? (m.from === chat.me.pub ? 'You: ' : '') + m.text : 'No messages yet')),
+      h('span', { class: 'conv-last' }, c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m?.deleted ? deletedText(m) : m ? (m.from === chat.me.pub ? 'You: ' : '') + m.text : 'No messages yet')),
     c.unread > 0 && h('span', { class: 'count', 'aria-label': c.unread + ' unread' }, String(c.unread))); };
   return h('aside', { class: 'side' },
     h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
@@ -340,6 +340,15 @@ async function go(id) {
   if (chat.receipts && !localStorage.told && chat.convs[id]?.state === 'ok' && chat.msgs[id]?.some(m => C.isPub(m.from) && m.from !== chat.me.pub)) { localStorage.told = 1; toast('People can see when you’ve read their messages. You can turn this off in Settings.'); }
   if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
 const grow = b => { b.style.height = 'auto'; b.style.height = Math.min(b.scrollHeight + 2, 140) + 'px'; };
+const deletedText = m => m.from === chat.me.pub ? 'You deleted a message' : `${m.conv.startsWith('g:') ? personName(m.from) + ' deleted a message' : 'This message was deleted'}`;
+function messageMenu(m) {
+  const group = m.conv.startsWith('g:'), all = chat.canDeleteForAll(m);
+  const act = (f, done) => async () => { closeSheet(); await f.call(chat, m); toast(done); };
+  return { title: 'Message', body: [h('p', { class: 'quote' }, m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), btn('Copy text', () => copy(m.text, 'Message')),
+    all && btn(group ? 'Delete for everyone' : 'Delete for both of you', act(chat.deleteForAll, 'Deleted for ' + (group ? 'everyone' : 'both of you')), 'danger'),
+    btn('Delete for me', act(chat.deleteForMe, 'Deleted for you'), 'danger'),
+    h('p', { class: 'muted' }, all ? `It disappears from ${group ? 'the others’ apps' : 'their app'} the next time SendBloc connects there. They may already have read or copied it.` : m.from === chat.me.pub ? 'You can no longer delete this for others.' : 'Only the person who sent a message can delete it for others.')] };
+}
 function receipt(m) {
   const { n, of } = chat.receipts ? chat.readBy(m) : { n: 0 };
   return !n ? 'Sent' : of === 1 ? 'Read' : n === of ? 'Read by everyone' : `Read by ${n}`;
@@ -356,9 +365,9 @@ function conversation() {
     if (!text) return;
     try { const p = chat.send(id, text); drafts[id] = ''; box.value = ''; render(); await p; } catch (e) { drafts[id] = text; render(); toast(e.message); }
   };
-  const bubble = m => { if (m.notice) return h('p', { class: 'notice' }, noticeText(m.notice)); const mine = m.from === chat.me.pub; return h('div', { class: 'msg' + (mine ? ' mine' : '') },
+  const bubble = m => { if (m.notice) return h('p', { class: 'notice' }, noticeText(m.notice)); if (m.deleted) return h('p', { class: 'notice' }, deletedText(m)); const mine = m.from === chat.me.pub; return h('div', { class: 'msg' + (mine ? ' mine' : '') },
     group && !mine && h('span', { class: 'who' }, personName(m.from)), h('p', {}, m.text),
-    h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : time(m.ts) + (mine ? ' · ' + receipt(m) : ''))); };
+    h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : time(m.ts) + (mine ? ' · ' + receipt(m) : ''), h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, '⋯'))); };
   const compose = c.state === 'left' ? h('div', { class: 'request' }, h('p', {}, 'You’re no longer in this group.'), btn('Delete this chat', async () => { await chat.clear(id); view = null; render(); }))
     : c.state === 'joining' ? h('div', { class: 'request' }, h('p', { role: 'status' }, c.refused === 'full' ? `This group is full. Groups can have up to ${MAX_GROUP} people.` : c.refused ? 'This link no longer works. Ask for a new one.' : 'Asking to join. You’ll be let in automatically when the group’s admin has SendBloc open.'), btn('Cancel', async () => { await chat.leaveGroup(id); view = null; render(); }))
     : c.state === 'request'

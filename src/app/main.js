@@ -3,6 +3,7 @@ import * as C from './crypto.js';
 import { Chat, findOnce, MAX_GROUP, REACTIONS } from './chat.js';
 import { canPush, once, stillOn, subscribe, unsubscribe, wake } from './push.js';
 import { makeBackup, restoreBackup } from './backup.js';
+import { Identities, LASTS, MOST } from './identities.js';
 import { makePlans } from './plans.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
@@ -17,7 +18,12 @@ import { canRecord, ending, MAX_FILE, MAX_VOICE, record, size, VIDEO } from './f
 const paintTheme = () => { const t = localStorage.theme; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; };
 paintTheme();
 const root = document.getElementById('app');
-let chat, calls, view = null, sheet = null;
+let chat, calls, view = null, sheet = null; // chat and calls belong to the identity in use
+// Every identity runs at the same time, with its own chat, calls and unsent text. me is the one on screen, home the main one.
+let me = null, home = null, ids = null; const sessions = new Map();
+const labelOf = s => s === home ? 'Main' : s.item.name;
+// For reading names and pictures of an identity that isn't on screen. Only for work that finishes at once.
+function as(s, run) { const was = chat; chat = s.chat; try { return run(); } finally { chat = was; } }
 
 // Text is always set as text nodes, never parsed as HTML.
 function h(tag, props = {}, ...kids) {
@@ -40,7 +46,8 @@ const handle = a => chat.avatars[a]?.u ? '@' + chat.avatars[a].u : '';
 // Usernames aren't unique, so when two people here share one, part of the address tells them apart.
 const shared = a => { const u = chat.avatars[a]?.u; return u && Object.entries(chat.avatars).some(([p, v]) => p !== a && v.u === u); };
 const personName = a => a === chat.me.pub ? 'You' : chat.convs[a]?.name || (shared(a) ? `${handle(a)} (${short(a)})` : handle(a)) || (chat.avatars[a]?.g ? 'Guest ' : '') + short(a);
-const about = a => [chat.convs[a]?.name && handle(a), short(a)].filter(Boolean).join(' · ');
+const about = a => [chat.convs[a]?.name && handle(a), chat.avatars[a]?.x ? (chat.avatars[a].x > Date.now() ? 'Temporary · ends ' + ends(chat.avatars[a].x) : 'Temporary identity, ended') : short(a)].filter(Boolean).join(' · ');
+const endedFor = id => C.isPub(id) && chat.avatars[id]?.x <= Date.now();
 const convName = id => id.startsWith('g:') ? chat.convs[id].name : personName(isSecret(id) ? chat.convs[id].peer : id);
 const time = ts => { const d = new Date(ts), t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
 function avatar(id) {
@@ -126,7 +133,7 @@ async function startGuest(link) { // link: a contact code, or a parsed group lin
   try { const a = await chat.resolve(link); await chat.addContact(a, ''); await go(a); toastEl.hidden = true; }
   catch (e) { openSheet(() => newChat(link)); toast(e.message); }
 }
-const isGuest = () => !!localStorage.guest;
+const isGuest = () => !!localStorage.guest && me === home; // others are never marked as guests
 async function keepAccount() {
   localStorage.removeItem('guest'); navigator.storage?.persist?.();
   await chat.setProfile({ g: 0 }); closeSheet(); render(); toast('Account saved');
@@ -237,8 +244,8 @@ function restore() {
 }
 // New accounts start as Bloc, in a color that comes from their key so people are easier to tell apart.
 // Not used when restoring: that would replace the picture the account already has.
-async function firstPicture(more = {}) {
-  await chat.setProfile({ ...more, b: 'Bloc/' + parseInt(chat.me.pub.slice(-6), 16) % HUES.length });
+async function firstPicture(more = {}, c = chat) {
+  await c.setProfile({ ...more, b: 'Bloc/' + parseInt(c.me.pub.slice(-6), 16) % HUES.length });
 }
 const quickNote = 'This makes a passkey, which Apple, Google or your password manager can sync between your devices. Your 12 words are stored on the relays, encrypted so that only your passkey can open them. Anyone who can use your passkeys can log in as you.';
 function quickSheet() {
@@ -296,21 +303,73 @@ function changeOpening(phrase) {
 // Two windows writing the same history would conflict, so one window is active at a time.
 function claimWindow() {
   return new Promise(ok => navigator.locks.request('sendbloc', { steal: true }, () => { ok(); return new Promise(() => {}); }).catch(() => {
-    dropVoice(); closeMedia(); calls?.clear(); chat?.stop(); chat = null;
+    dropVoice(); closeMedia(); for (const s of sessions.values()) { s.calls.clear(); s.chat.stop(); } ids?.stop(); chat = me = null;
     card(h('h1', {}, 'SendBloc is open in another window'), btn('Use it here', () => location.reload(), 'primary'));
   }));
 }
 async function begin(phrase) {
   await claimWindow();
   if (vaultMode() !== 'device') await unlocked.set(phrase);
-  chat = new Chat(phrase, render); chat.onNew = onNew; chat.onRemind = (conv, n) => { once(n.id); if (!document.hidden && document.hasFocus()) toast(noticeText(n.notice)); else alertNow(conv, 'Event coming up' + (localStorage.alertNames === 'on' ? ' in ' + convName(conv) : '')); }; chat.onMoved = showMoved; chat.onWakeLeak = () => alertsWhenClosed(true).catch(() => {});
-  calls = new Calls(chat, { change: renderCall, room: () => render(), say: toast, missed: p => { if (document.hidden || !document.hasFocus()) alertNow(p, 'Missed call' + alertName(p)); } });
+  home = me = session('main', null, phrase); chat = home.chat; calls = home.calls; drafts = home.drafts;
+  chat.onWakeLeak = () => alertsWhenClosed(true).catch(() => {});
+  ids = new Identities(chat, phrase, { run: startSide, ended: endSide, change: () => { if (sheet?.open && sheet.build === identities) openSheet(identities); render(); } });
   readySound();
   await chat.start();
-  render(); followLink(); checkWake().catch(() => {});
+  render(); followLink(); checkWake().catch(() => {}); ids.start().catch(() => toast('Your other identities couldn’t be opened. Reopen SendBloc to try again.'));
   if (localStorage.offered) offerQuick();
 }
-async function lock() { dropVoice(); closeMedia(); await calls.leave(); chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
+async function lock() { dropVoice(); closeMedia(); for (const s of sessions.values()) await s.calls.leave(); ids.stop(); home.chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
+
+// Identities
+function session(key, item, phrase) {
+  const s = { key, item, drafts: {} }, away = () => document.hidden || !document.hasFocus(), named = () => localStorage.alertNames === 'on';
+  const c = s.chat = new Chat(phrase, render, !!item); c.covered = !!item; c.onMoved = (m, n) => { if (me === s) showMoved(m, n); };
+  c.onNew = conv => onNew(s, conv);
+  c.onRemind = (conv, n) => { once(n.id); if (!away()) toast(noticeText(n.notice)); else alertNow(key + '|' + conv, 'Event coming up' + (named() ? ' in ' + as(s, () => convName(conv)) : '')); };
+  s.calls = new Calls(c, { say: toast, room: () => render(), change: () => { if (me === s) renderCall(); else if (s.calls.cur) setTimeout(() => ringOn(s)); },
+    missed: p => { if (away()) alertNow(key + '|' + p, 'Missed call' + as(s, () => alertName(p))); } });
+  sessions.set(key, s); return s;
+}
+// A call for another identity brings that one to the screen, unless we're already in a call.
+function ringOn(s) { if (me === s || !s.calls.cur) return; if (calls.cur) s.calls.hangUp(); else { show1(s); renderCall(); } }
+async function startSide(item, phrase) { const s = session(item.id, item, phrase); await s.chat.start(); return s.chat; }
+async function endSide(item) {
+  const s = sessions.get(item.id); if (!s) return;
+  if (me === s) { await s.calls.leave(); s.calls.clear(); show1(home); renderCall(); } else s.calls.clear();
+  sessions.delete(item.id); if (item.kind === 'temporary') toast(`“${item.name}” has ended and was erased from this device`);
+}
+function show1(s) {
+  dropVoice(); closeMedia(); closeSheet(); if (focusOn?.kind === 'edit') drafts[focusOn.m.conv] = '';
+  me.chat.openConv(null); me.chat.covered = true;
+  me = s; chat = s.chat; calls = s.calls; drafts = s.drafts; chat.covered = false; view = null; finding = ''; focusOn = null; tab = 'chats'; render();
+}
+function useIdentity(s) { if (me !== s && calls.cur) return toast('End the call first.'); if (me !== s) show1(s); else closeSheet(); }
+const unreadOf = c => Object.values(c.convs).reduce((n, x) => n + (x.state === 'blocked' ? 0 : x.unread), 0);
+const ends = t => { const d = new Date(t), soon = t - Date.now() < 7 * 86400000; return d.toLocaleString([], { ...(new Date().toDateString() !== d.toDateString() && (soon ? { weekday: 'short' } : { month: 'short', day: 'numeric' })), hour: 'numeric', minute: '2-digit' }); };
+const kindOf = s => s === home ? 'Your main account' : s.item.kind === 'alias' ? 'Alias' : 'Temporary · ends ' + ends(s.item.until);
+function identities() {
+  const row = s => h('button', { type: 'button', class: 'conv who-row' + (s === me ? ' on' : ''), 'aria-current': s === me ? 'true' : null, onclick: () => useIdentity(s) }, as(s, () => avatar(chat.me.pub)),
+    h('span', { class: 'conv-main' }, h('b', {}, labelOf(s)), h('span', { class: 'conv-last' }, [as(s, () => handle(chat.me.pub)), kindOf(s)].filter(Boolean).join(' · '))), s !== me && unreadOf(s.chat) > 0 && h('span', { class: 'count', 'aria-label': unreadOf(s.chat) + ' unread' }, String(unreadOf(s.chat))), s === me && drawn(ICONS.tick, 22));
+  const full = ids.live.length >= MOST;
+  return { title: 'Your identities', body: [h('div', { class: 'who-list' }, [...sessions.values()].map(row)),
+    full ? h('p', { class: 'muted' }, `You have ${MOST}, which is the most you can have besides your main one.`) : [btn('New alias', () => openSheet(() => newIdentity(false)), 'primary'), btn('New temporary identity', () => openSheet(() => newIdentity(true)))],
+    h('p', { class: 'muted' }, 'Each one has its own address, code, contacts and chats, and all of them receive messages while SendBloc is open. People you talk to as one aren’t told about the others.')] };
+}
+function newIdentity(short) {
+  return { title: short ? 'New temporary identity' : 'New alias', body: [h('p', {}, short ? 'For a sale, a trip or someone you’ve just met. When its time is up, its keys and chats are erased from this device and nobody can bring them back, not even you.' : 'For work, dating, shopping or anything you’d like to keep apart. It’s protected by the 12 words you already have.'),
+    form([field('Name', { name: 'n', required: true, maxlength: 30, autocomplete: 'off', placeholder: short ? 'Selling my bike' : 'Work' }, 'Only you see this.'),
+      short && h('fieldset', { class: 'plain' }, h('legend', {}, 'Ends after'), h('div', { class: 'pair chips lasts' }, LASTS.map(([name, ms], i) => h('label', {}, h('input', { type: 'radio', name: 'l', value: ms, checked: i === 1 }), h('span', {}, name))))),
+    ], short ? 'Create temporary identity' : 'Create alias', async f => {
+      const i = await ids.add(f.get('n'), short ? +f.get('l') : 0), s = sessions.get(i.id);
+      await firstPicture(short ? { x: i.until } : {}, s.chat); useIdentity(s);
+    }),
+    h('p', { class: 'muted' }, short ? 'People you write to see that it’s temporary and when it ends. They keep their copies of your messages. If SendBloc is closed at that moment, it’s erased the next time you open it.' : 'Your other devices get it automatically. If you lose this one, log in with your 12 words within three weeks and your aliases come back too. After that you’d need a backup of your main account.'),
+    h('p', { class: 'muted' }, 'It hides who you are from the people you write to, not your connection: relays could notice that your identities share an IP address, and people you call can see it. Alerts for a closed app cover only your main account.')] };
+}
+async function deleteIdentity(s) {
+  if (!confirm(s.item.kind === 'alias' ? `Delete “${s.item.name}” and its chats from all your devices? This can’t be undone.` : `End “${s.item.name}” now and erase its chats? This can’t be undone.`)) return;
+  try { await ids.remove(s.item); toast(s.item.kind === 'alias' ? 'Alias deleted' : 'Ended and erased'); } catch (e) { toast(e.message); }
+}
 
 // Main screen
 let tab = 'chats', shownTab = ''; // what the side shows: chats, calendar or plans
@@ -334,7 +393,7 @@ function render() {
   if (msgs) { jumpable(); nearby(); }
   if (held) document.querySelector(`[data-focus="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
   if (sheet?.open && sheet.build.live && sheet.rev !== chat.boards.rev) openSheet(sheet.build);
-  const unread = Object.values(chat.convs).reduce((n, c) => n + (c.state === 'blocked' ? 0 : c.unread), 0);
+  const unread = [...sessions.values()].reduce((n, s) => n + unreadOf(s.chat), 0);
   document.title = (unread ? `(${unread}) ` : '') + 'SendBloc';
   if (navigator.setAppBadge) (unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
 }
@@ -347,11 +406,12 @@ function sidebar() {
       h('span', { class: 'conv-last' }, isSecret(id) && c.state === 'request' ? 'Wants to start a secret chat' : isSecret(id) && !m ? { asking: 'Waiting for them to accept', ended: 'Secret chat ended' }[c.state] || 'Secret chat' : c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m?.deleted ? deletedText(m) : m ? (m.from === chat.me.pub ? 'You: ' : '') + textOf(m) : 'No messages yet')),
     c.unread > 0 && h('span', { class: 'count', 'aria-label': c.unread + ' unread' }, String(c.unread))); };
   return h('aside', { class: 'side' },
-    h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
+    h('header', {}, me === home ? [h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc')] : [avatar(chat.me.pub), h('div', { class: 'grow' }, h('strong', {}, labelOf(me)), h('small', {}, kindOf(me)))],
+      h('span', { class: 'swap' }, icon('Switch identity', drawn(ICONS.people), () => openSheet(identities)), [...sessions.values()].some(s => s !== me && unreadOf(s.chat)) && h('i', { role: 'img', 'aria-label': 'New messages for another identity' })),
       icon('My QR code', drawn(ICONS.qr), () => openSheet(share)), icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat()))),
     tab !== 'chats' && h('div', { class: 'convs' }, tab === 'calendar' ? plans.calendarTab() : plans.plansTab()),
     ...(tab !== 'chats' ? [] : [isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'You’re a guest. Your chats exist only here and can be lost if this browser’s data is cleared.'), btn('Save account', saveAccount)),
-    canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
+    me === home && canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
       turning ? h('span', { role: 'status' }, 'Turning on…') : btn('Turn on', async () => { turning = true; render(); let on; try { on = await turnOnAlerts(); localStorage.alertsAsked = 1; if (on && canPush) await alertsWhenClosed(true); } catch (e) { return toast(e.message); } finally { turning = false; render(); } localStorage.closedAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), !turning && btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     ids.length > 0 && h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { id: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations', autocomplete: 'off', value: finding, oninput: e => { finding = e.target.value; render(); } })),
@@ -359,7 +419,7 @@ function sidebar() {
     tabs());
 }
 function tabs() {
-  const unread = Object.values(chat.convs).reduce((n, c) => n + (c.state === 'blocked' ? 0 : c.unread), 0);
+  const unread = unreadOf(chat);
   const one = (id, name, path, act) => h('button', { type: 'button', 'aria-label': name, 'aria-current': tab === id ? 'page' : null, onclick: act || (() => { tab = id; render(); }) }, drawn(path, 24), h('span', {}, name), id === 'chats' && tab !== id && unread > 0 && h('i', { class: 'count' }, String(unread)));
   return h('nav', { class: 'tabs', 'aria-label': 'Main' }, one('chats', 'Chats', ICONS.chats), one('calendar', 'Calendar', ICONS.calendar), one('plans', 'Plans', ICONS.list), one('settings', 'Settings', ICONS.gear, () => openSheet(settings)));
 }
@@ -396,7 +456,7 @@ function noticeText({ kind, who, name, r, sec, v, d, h: at }) {
 const clock = s => (s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
 const PHONE = 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z', CAMERA = 'M4 6h10a2 2 0 0 1 2 2v2.2l4.4-2.9a.7.7 0 0 1 1.1.6v8.2a.7.7 0 0 1-1.1.6L16 13.800V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z';
 // Drawn by hand on a 24 by 24 grid
-const ICONS = { plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', back: 'M15.4 5.4 14 4l-8 8 8 8 1.400-1.400L8.800 12z', close: 'M6.400 5 5 6.400 10.600 12 5 17.600 6.400 19 12 13.400 17.600 19 19 17.600 13.400 12 19 6.400 17.600 5 12 10.600z', dots: 'M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+const ICONS = { people: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0-6a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm0 8c-3.300 0-7 1.600-7 4.500V20h14v-2.500C16 14.600 12.300 13 9 13zm-5 5v-.5C4 16.300 6.500 15 9 15s5 1.300 5 2.500v.5zM16 11a4 4 0 0 0 0-8l-1 .1a6 6 0 0 1 0 7.800zm1.600 2.300A5.800 5.800 0 0 1 18 17.500V20h4v-2.500c0-2.100-2-3.500-4.400-4.200z', plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', back: 'M15.4 5.4 14 4l-8 8 8 8 1.400-1.400L8.800 12z', close: 'M6.400 5 5 6.400 10.600 12 5 17.600 6.400 19 12 13.400 17.600 19 19 17.600 13.400 12 19 6.400 17.600 5 12 10.600z', dots: 'M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
   down: 'M12 16.500 5 9.500l1.400-1.400 5.600 5.600 5.600-5.600L19 9.500z', send: 'M3.400 20.400 21.500 12 3.400 3.600 3.400 10.200 15 12 3.400 13.800z', search: 'M10 4a6 6 0 1 0 3.700 10.700l4.800 4.800 1.400-1.400-4.800-4.800A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z',
   lock: 'M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3z', timer: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm-1 2v5.400l3.800 2.300 1-1.600-2.800-1.700V7z',
   qr: 'M4 4h7v7H4zm2 2v3h3V6zm7-2h7v7h-7zm2 2v3h3V6zM4 13h7v7H4zm2 2v3h3v-3zm7-2h3v3h-3zm4 0h3v3h-3zm-4 4h3v3h-3zm4 0h3v3h-3z',
@@ -470,7 +530,7 @@ function renderCall() {
   if (chat && partyIn !== (c?.conv || '')) { partyIn = c?.conv || ''; render(); }
   if (!c) { callBar.replaceChildren(); if (calls.rang) { calls.rang = null; clearAlerts(); } return; }
   const kind = (group ? 'group ' : '') + (c.video ? 'video call' : 'call'), ring = c.state === 'ringing', end = () => calls.hangUp(), tried = p => p.catch(e => toast(e.message));
-  const now = () => c.weak ? 'Reconnecting…' : c.state === 'on' ? (group ? [...c.peers.values()].filter(q => q.state !== 'lost').map(q => personName(q.pub)).join(', ') + ' · ' : '') + clock(Math.floor((Date.now() - c.since) / 1000)) : { ringing: 'Incoming ' + kind + (c.caller ? ` · ${personName(c.caller)} is calling` : ''), calling: 'Calling…', asking: `Waiting for your ${c.video ? 'camera and microphone' : 'microphone'}…`, connecting: 'Connecting…' }[c.state];
+  const now = () => c.weak ? 'Reconnecting…' : c.state === 'on' ? (group ? [...c.peers.values()].filter(q => q.state !== 'lost').map(q => personName(q.pub)).join(', ') + ' · ' : '') + clock(Math.floor((Date.now() - c.since) / 1000)) : { ringing: 'Incoming ' + kind + (me === home ? '' : ` for “${labelOf(me)}”`) + (c.caller ? ` · ${personName(c.caller)} is calling` : ''), calling: 'Calling…', asking: `Waiting for your ${c.video ? 'camera and microphone' : 'microphone'}…`, connecting: 'Connecting…' }[c.state];
   const status = h('small', { role: c.state === 'on' ? null : 'status' }, now());
   if (c.state === 'on') callTick = setInterval(() => { status.textContent = now(); }, 500);
   caption.textContent = !group && pictures && !far && c.state === 'on' ? `${convName(c.peer)}’s camera is off` : '';
@@ -485,7 +545,7 @@ function renderCall() {
         pictures && btn(big ? 'Chat' : 'Full screen', () => { c.small = big; if (big && view !== c.peer) go(c.peer); renderCall(); }),
         btn(group && c.state !== 'calling' ? 'Leave call' : 'End call', end, 'stop')]).filter(Boolean)));
   if (c.eye && !cameras) countCameras();
-  if (ring && calls.rang !== c.id) { calls.rang = c.id; closeSheet(); if (document.hidden || !document.hasFocus()) alertNow(c.peer, 'Incoming ' + kind + alertName(c.peer)); }
+  if (ring && calls.rang !== c.id) { calls.rang = c.id; closeSheet(); if (document.hidden || !document.hasFocus()) alertNow(me.key + '|' + c.peer, 'Incoming ' + kind + alertName(c.peer)); }
 }
 async function countCameras() { if (cameras || !calls.cur?.eye) return; cameras = 1; try { cameras = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').length; } catch {} if (cameras > 1) renderCall(); }
 addEventListener('beforeunload', e => { if (calls?.cur?.since) e.preventDefault(); });
@@ -503,23 +563,23 @@ function reactions(m) {
 }
 // Alerts while SendBloc is closed
 async function alertsWhenClosed(on) {
-  if (!on) { await unsubscribe(); return chat.setWake(null); }
+  if (!on) { await unsubscribe(); return home.chat.setWake(null); }
   const token = await subscribe(C.newId()); if (!token) throw new Error('Alerts are blocked. Allow notifications for SendBloc in your browser or device settings.');
-  localStorage.alerts = 'on'; await chat.setWake(token);
+  localStorage.alerts = 'on'; await home.chat.setWake(token);
 }
 async function testAlert(e) {
   const b = e.currentTarget, say = b.nextElementSibling; b.disabled = true; say.textContent = 'Sending…';
   try {
-    if (!await stillOn(chat.waker)) await alertsWhenClosed(true);
-    let r = await wake(chat.waker, 't'); if (r === 'gone') { await alertsWhenClosed(true); r = await wake(chat.waker, 't'); }
+    if (!await stillOn(home.chat.waker)) await alertsWhenClosed(true);
+    let r = await wake(home.chat.waker, 't'); if (r === 'gone') { await alertsWhenClosed(true); r = await wake(home.chat.waker, 't'); }
     say.textContent = r === 'ok' ? 'Sent. An alert should pop up within a few seconds. If it doesn’t, your device is hiding it: allow notifications for SendBloc or your browser in the device’s settings, and turn off Do Not Disturb or Focus.' : 'The alert service didn’t accept it. Turn “Also when SendBloc is closed” off and on, then try again.';
   } catch (x) { say.textContent = x instanceof TypeError ? 'Couldn’t reach the alert service. Check your connection and try again.' : x.message; }
   b.disabled = false;
 }
 // Browsers sometimes replace or drop the address alerts go to.
 async function checkWake() {
-  if (!canPush || !chat.waker || await stillOn(chat.waker)) return;
-  if (Notification.permission === 'granted') await alertsWhenClosed(true); else await chat.setWake(null);
+  if (!canPush || !home.chat.waker || await stillOn(home.chat.waker)) return;
+  if (Notification.permission === 'granted') await alertsWhenClosed(true); else await home.chat.setWake(null);
 }
 // Photos, voice messages, videos and files
 const textOf = m => !m.file ? m.text || '' : m.file.kind === 'photo' ? 'Photo' : m.file.kind === 'video' ? 'Video' : m.file.kind === 'voice' ? 'Voice message' : m.file.n;
@@ -585,12 +645,12 @@ async function playVideo(m) {
 function viewPhoto(m, x) { openSheet(() => ({ title: 'Photo', body: [h('img', { class: 'full', src: x.url, alt: '' }), btn('Save to this device', () => saveFile(m), 'primary')] })); sheet.classList.add('wide'); }
 // Shows what is about to be sent, so nothing goes out by mistake.
 async function offerFile(conv, file) {
-  let photo = null, url = null;
+  let photo = null, url = null; const c = chat;
   if (/^image\/(?!gif|svg)/.test(file.type)) try { photo = await photoToSend(file); } catch {}
-  if (view !== conv) return;
+  if (view !== conv || chat !== c) return;
   if (!photo && file.size > MAX_FILE) return toast(`Files can be up to 20 MB. This one is ${size(file.size)}.`);
   const on = focusOn?.kind === 'reply' && focusOn.m.conv === conv ? { id: focusOn.m.id, of: focusOn.m.from } : null, film = VIDEO.includes(file.type);
-  const send = async (kind, bytes, more) => { closeSheet(); if (on) focusOn = null; try { await chat.sendFile(conv, kind, bytes, more, on); } catch (e) { toast(e.message); } };
+  const send = async (kind, bytes, more) => { closeSheet(); if (on) focusOn = null; try { await c.sendFile(conv, kind, bytes, more, on); } catch (e) { toast(e.message); } };
   const whole = async () => send(film ? 'video' : 'file', new Uint8Array(await file.arrayBuffer()), { n: file.name, ...(film && { t: file.type }) });
   if (photo) url = URL.createObjectURL(new Blob([photo.bytes], { type: 'image/jpeg' }));
   openSheet(() => photo ? { title: 'Send photo', body: [h('img', { class: 'full', src: url, alt: 'The photo you chose' }), h('p', { class: 'muted' }, `Made smaller, ${size(photo.bytes.length)}. Hidden details, such as where it was taken, are removed.`), btn('Send photo', () => send('photo', photo.bytes, { x: photo.x, y: photo.y }), 'primary'),
@@ -623,8 +683,8 @@ function conversation() {
   const send = async () => {
     const box = document.getElementById('text'), text = box.value.trim();
     if (!text) return;
-    const on = focusOn; focusOn = null;
-    try { const p = on?.kind === 'edit' ? chat.edit(on.m, text) : chat.send(id, text, on && { re: { id: on.m.id, of: on.m.from } }); drafts[id] = ''; box.value = ''; render(); await p; } catch (e) { drafts[id] = text; render(); toast(e.message); }
+    const on = focusOn, own = drafts; focusOn = null;
+    try { const p = on?.kind === 'edit' ? chat.edit(on.m, text) : chat.send(id, text, on && { re: { id: on.m.id, of: on.m.from } }); own[id] = ''; box.value = ''; render(); await p; } catch (e) { own[id] = text; render(); toast(e.message); }
   };
   const secret = isSecret(id), pick = h('input', { type: 'file', hidden: true, 'aria-label': 'Choose a photo or file', onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) offerFile(id, f); } });
   const bubble = (m, i, all) => {
@@ -643,10 +703,11 @@ function conversation() {
     : c.state === 'request'
     ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), (chat.avatars[id]?.g ? 'Guest ' : '') + short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. ${chat.avatars[id]?.g ? 'They’re writing without an account. ' : ''}They won’t know you’ve seen this.`),
       btn('Accept', () => chat.update(id, { state: 'ok' }), 'primary'), btn('Block', async () => { await chat.block(id); view = null; render(); }, 'danger'))
+    : endedFor(id) ? h('div', { class: 'request' }, h('p', { role: 'status' }, `${convName(id)} used a temporary identity, and it has ended. New messages can’t reach them here.`))
     : rec?.conv === id ? recordingBar()
     : h('form', { class: 'compose' + (drafts[id]?.trim() ? ' typed' : ''), onsubmit: e => { e.preventDefault(); send(); } },
       secret ? icon('Attach a photo or file', drawn(ICONS.clip), () => pick.click(), 'clip') : icon('Add to this chat', drawn(ICONS.plus), () => plans.add(id, () => document.querySelector('.compose input[type=file]')?.click()), 'clip'), pick,
-      h('textarea', { id: 'text', rows: 1, maxlength: 8000, placeholder: secret ? 'Secret message' : 'Encrypted message', 'aria-label': 'Message', value: drafts[id] || '',
+      h('textarea', { id: 'text', rows: 1, maxlength: 8000, placeholder: (secret ? 'Secret message' : 'Encrypted message') + (me === home ? '' : ` as ${labelOf(me)}`), 'aria-label': 'Message', value: drafts[id] || '',
         oninput: e => { drafts[id] = e.target.value; e.target.form.classList.toggle('typed', !!e.target.value.trim()); grow(e.target); },
         onpaste: e => { const f = e.clipboardData?.files[0]; if (f) { e.preventDefault(); offerFile(id, f); } },
         onkeydown: e => { if (e.key === 'Escape' && focusOn) return document.querySelector('.replying button')?.click(); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
@@ -656,7 +717,7 @@ function conversation() {
   const about1 = focusOn && c.state === 'ok' && h('div', { class: 'replying' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { if (focusOn.kind === 'edit') drafts[id] = ''; focusOn = null; render(); document.getElementById('text')?.focus(); }));
   const canSend = compose.classList.contains('compose');
   return h('main', { class: 'chat' + (secret ? ' secret' : ''), ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
-    h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
+    h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && !endedFor(id) && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
     ongoing(id), plans.strip(id),
     h('div', { class: 'log' }, h('div', { class: 'messages', 'data-conv': id, role: 'log', onscroll: () => { jumpable(); nearby(); } }, h('p', { class: 'sealed' }, drawn(ICONS.lock, 14), secret ? 'Every message has its own key, deleted once it’s read. Nobody can open old messages with your 12 words.' : 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)),
       icon('Newest messages', drawn(ICONS.down), () => { const l = document.querySelector('.messages'); l.scrollTo({ top: l.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }, 'jump')), about1, compose);
@@ -680,12 +741,14 @@ function openSheet(build) {
 }
 const closeSheet = () => sheet?.close();
 function newChat(preset = '') {
-  const people = Object.keys(chat.convs).filter(i => C.isPub(i) && chat.convs[i].state === 'ok');
+  const own = chat, people = Object.keys(chat.convs).filter(i => C.isPub(i) && chat.convs[i].state === 'ok');
   return { title: 'New conversation', cards: 1, body: [
+    me !== home && h('p', { class: 'muted' }, `You’re writing as “${labelOf(me)}”.`),
     btn('Scan a QR code', scan, 'primary'),
     form([field('Contact code or invite link', { name: 'a', required: true, placeholder: 'maya.7k3f9-q2xma', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: preset }), field('Name (only you see this)', { name: 'n', maxlength: 60, autocomplete: 'off' })], 'Start chat', async f => {
       const join = C.parseJoin(f.get('a')); if (join) { openSheet(() => joinSheet(join)); return; }
-      const a = await chat.resolve(f.get('a'));
+      const a = await own.resolve(f.get('a'));
+      if (chat !== own) return; // that identity has ended meanwhile
       await chat.addContact(a, f.get('n').trim()); await go(a); closeSheet();
     }), h('hr'), h('h3', {}, 'New group'),
     form([field('Group name', { name: 'n', required: true, maxlength: 60, autocomplete: 'off' }),
@@ -697,15 +760,15 @@ function newChat(preset = '') {
     })] };
 }
 function share() {
-  const long = C.toCode(chat.me.pub), u = chat.username, ready = u && chat.invite.u === u, short1 = ready && C.showInvite(chat.invite);
+  const until = me.item?.until, x = until ? '&x=' + until : '', long = C.toCode(chat.me.pub), u = chat.username, ready = u && chat.invite.u === u, short1 = ready && C.showInvite(chat.invite);
   // The QR holds the permanent code, so it works even if relays have dropped the short one.
   const cv = h('canvas', { class: 'qr', role: 'img', 'aria-label': 'QR code with your invite link' });
-  QR.toCanvas(cv, `${SITE}/app/#add=${long}${u ? '&u=' + u : ''}`, { width: 240, margin: 2 });
+  QR.toCanvas(cv, `${SITE}/app/#add=${long}${u ? '&u=' + u : ''}${x}`, { width: 240, margin: 2 });
   if (u && !(ready && chat.invite.at)) { const own = () => { if (sheet?.open && sheet.contains(cv)) chat.username === chat.invite.u && chat.invite.at ? openSheet(share) : setTimeout(own, 300); }; setTimeout(own, 300); }
-  const code = short1 || long, link = `${SITE}/app/#add=${code}`;
+  const code = short1 || long, link = `${SITE}/app/#add=${code}${x}`;
   const invite = async () => { try { await navigator.share({ title: 'SendBloc', text: 'Message me on SendBloc', url: link }); } catch (e) { if (e.name !== 'AbortError') copy(link, 'Link'); } };
   const permanent = [h('p', { class: 'addr' }, long)];
-  return { title: 'Your invite code', body: [cv,
+  return { title: me === home ? 'Your invite code' : `Invite code for “${labelOf(me)}”`, body: [cv, until && h('p', { class: 'muted' }, `Works until ${ends(until)}.`),
     u ? h('p', { class: 'code', role: 'status' }, short1 || 'Making your code…') : permanent,
     u && ready && !chat.invite.at && h('p', { class: 'muted' }, 'Sending your code to the relays. It works once that’s done.'),
     !u && btn('Get a shorter code', () => openSheet(picture), 'primary'),
@@ -743,7 +806,7 @@ async function scan() {
 let hue = -1;  // color of the Blocs; -1 means a different one each
 let tint = ''; // background for ready-made pictures; empty means a different one each
 function picture() {
-  const set = async make => { try { await chat.setProfile({ d: await make(), b: '' }); openSheet(picture); } catch (e) { toast(e.message); } };
+  const c = chat, set = async make => { try { await c.setProfile({ d: await make(), b: '' }); if (chat === c) openSheet(picture); } catch (e) { toast(e.message); } };
   const mine = avatar(chat.me.pub); mine.classList.add('big');
   const blocs = Object.keys(BLOCS).map((name, i) => { const img = h('img', { alt: '' }), own = () => hue < 0 ? i % HUES.length : hue; return { show: () => { img.src = blocUrl(name, own()); }, el: h('button', { type: 'button', 'aria-label': 'SendBloc ' + name, title: name, onclick: () => set(() => blocAvatar(name, own())) }, img) }; });
   const showBlocs = () => blocs.forEach(b => b.show());
@@ -766,7 +829,7 @@ function picture() {
     h('p', { class: 'muted' }, 'Your username and picture are encrypted. People and groups you write to get them with your next message. Someone new sees your picture after they accept you.')] };
 }
 function joinSheet(join) {
-  return { title: 'Join a group', body: [h('p', {}, `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}.`), h('p', { class: 'muted' }, 'Members can see your wallet address, and your username and picture if you have them. The group’s name was chosen by whoever made it.'),
+  return { title: 'Join a group', body: [me !== home && h('p', { class: 'muted' }, `You’d join as “${labelOf(me)}”.`), h('p', {}, `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}.`), h('p', { class: 'muted' }, 'Members can see your wallet address, and your username and picture if you have them. The group’s name was chosen by whoever made it.'),
     btn('Join group', async () => { await go(await chat.joinGroup(join)); closeSheet(); }, 'primary'), btn('Not now', closeSheet)] };
 }
 function groupLink(id) {
@@ -832,19 +895,20 @@ function details(id) {
 }
 function settings() {
   const blocked = Object.keys(chat.convs).filter(i => chat.convs[i].state === 'blocked');
-  const reveal = h('div', {});
-  return { title: 'Settings', cards: 1, body: [
+  const reveal = h('div', {}), main = me === home;
+  return { title: main ? 'Settings' : `Settings for “${labelOf(me)}”`, cards: 1, body: [
     h('div', { class: 'line' }, avatar(chat.me.pub), h('span', { class: 'grow' }, handle(chat.me.pub) || 'Your profile', h('small', {}, chat.username ? 'Username and picture' : 'Add a username and picture')), btn('Change', () => openSheet(picture))),
-    h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'),
-    h('h3', {}, 'Opening SendBloc'), h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
+    h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'), btn('Your identities', () => openSheet(identities)),
+    !main && [h('h3', {}, me.item.kind === 'alias' ? 'This alias' : 'This temporary identity'), me.item.until && h('p', {}, `Ends ${ends(me.item.until)}.`), form([field('Name', { name: 'n', required: true, maxlength: 30, value: me.item.name, autocomplete: 'off' }, 'Only you see this.')], 'Save name', async f => { await ids.rename(me.item, f.get('n')); openSheet(settings); toast('Saved'); }), btn(me.item.kind === 'alias' ? 'Delete this alias' : 'End it now', () => deleteIdentity(me), 'danger'), h('p', { class: 'muted' }, 'For alerts, sign-in, relays and other settings of this device, switch to your main account.')],
+    main && h('h3', {}, 'Opening SendBloc'), main && h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
     h('h3', {}, 'Appearance'), h('div', { class: 'pair chips', role: 'radiogroup', 'aria-label': 'Appearance' }, [['', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, name]) => h('label', {}, h('input', { type: 'radio', name: 'theme', checked: (localStorage.theme || '') === v, onchange: () => { if (v) localStorage.theme = v; else localStorage.removeItem('theme'); paintTheme(); } }), h('span', {}, name)))),
-    quickSettings(), notifications(), backups(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “I already have a wallet”, and use quick login or your 12 words. Messages from the last 30 days sync across. Names you gave people, blocks and secret chats don’t. A backup brings back everything except secret chats.'),
+    main && [quickSettings(), notifications()], me.item?.kind !== 'temporary' && backups(), main && [h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “I already have a wallet”, and use quick login or your 12 words. Messages from the last 30 days sync across. Your aliases come along too, but temporary identities don’t. Names you gave people, blocks and secret chats don’t. A backup brings back everything except secret chats.'),
     form([vaultMode() === 'password' && field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })], 'Show my 12 words', async f => {
       const p = await openVault(f.get('pw')); reveal.replaceChildren(...phraseList(p));
-    }), reveal,
-    !isExtension && !isApple && [h('h3', {}, 'Chrome extension'), h('a', { class: 'btn', href: '/downloads/sendbloc-chrome.zip', download: true }, 'Download the extension')],
+    }), reveal],
+    main && !isExtension && !isApple && [h('h3', {}, 'Chrome extension'), h('a', { class: 'btn', href: '/downloads/sendbloc-chrome.zip', download: true }, 'Download the extension')],
     blocked.length > 0 && [h('h3', {}, 'Blocked'), blocked.map(b => h('div', { class: 'line' }, h('span', { class: 'grow' }, convName(b)), btn('Unblock', async () => { await chat.update(b, { state: 'ok' }); openSheet(settings); })))],
-    h('h3', {}, 'Relays'), h('p', { class: 'muted' }, 'Independent servers that hold your encrypted messages until they’re collected. Any one is enough. You and your contacts need at least one in common.'),
+    main && [h('h3', {}, 'Relays'), h('p', { class: 'muted' }, 'Independent servers that hold your encrypted messages until they’re collected. Any one is enough. You and your contacts need at least one in common.'),
     h('ul', { class: 'members' }, chat.pool.relays.map(r => h('li', {}, h('span', { class: 'dot' + (r.up ? ' up' : '') }), h('span', { class: 'grow' }, r.url.replace(/^wss?:\/\//, ''), h('small', {}, r.up ? 'Connected' : 'Not connected')),
       customRelays().includes(r.url) && btn('Remove', () => { localStorage.relays = JSON.stringify(customRelays().filter(x => x !== r.url)); location.reload(); })))),
     form([field('Add a relay', { name: 'r', placeholder: 'wss://', required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' })], 'Add relay', async f => {
@@ -852,28 +916,28 @@ function settings() {
       if (u?.protocol !== 'wss:') throw new Error('Enter an address that starts with wss://');
       if (allRelays().some(x => new URL(x).href === u.href)) throw new Error('That relay is already in the list.');
       localStorage.relays = JSON.stringify([...customRelays(), u.href]); location.reload();
-    }),
+    })],
     h('h3', {}, 'What stays private'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. A second lock, ML-KEM-768, protects them from future quantum computers when both people have an up-to-date SendBloc. Calls have it too when everyone’s browser supports it, with new keys for every call; the call screen tells you. Each message is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name or what you wrote.'),
     h('p', { class: 'muted' }, 'Relays can see your IP address, when you connect or send, and which mailboxes you use, and could work out from that which connections are talking. A VPN or Tor Browser hides your IP address, but not the times. Anyone with your contact code can see how many messages arrive from people who haven’t heard from you in the last two weeks, but not who sent them.'),
     h('p', { class: 'muted' }, 'If someone gets your 12 words, they can read messages still stored on relays, except in secret chats. Relays are asked to delete after 30 days but may not. This is beta software and has not had an independent security audit.'),
-    h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn(isGuest() ? 'End guest session and erase chats' : 'Remove account from this device', removeAccount, 'danger')] };
+    main && [h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn(isGuest() ? 'End guest session and erase chats' : 'Remove account from this device', removeAccount, 'danger')]] };
 }
 function backups() {
-  const state = h('p', { class: 'muted', role: 'status' }, localStorage.backupAt ? 'Last backup: ' + new Date(+localStorage.backupAt).toLocaleDateString() : 'No backup from this device yet.'), files = h('input', { type: 'checkbox' });
-  const pick = h('input', { type: 'file', hidden: true, 'aria-label': 'Choose a backup', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; state.textContent = 'Restoring…'; try { const n = await restoreBackup(chat, f); state.textContent = n ? `Restored ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Everything in this backup is already here.'; } catch (x) { state.textContent = x.message; } } });
+  const c = chat, main = me === home, state = h('p', { class: 'muted', role: 'status' }, !main ? '' : localStorage.backupAt ? 'Last backup: ' + new Date(+localStorage.backupAt).toLocaleDateString() : 'No backup from this device yet.'), files = h('input', { type: 'checkbox' });
+  const pick = h('input', { type: 'file', hidden: true, 'aria-label': 'Choose a backup', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; state.textContent = 'Restoring…'; try { const n = await restoreBackup(c, f); state.textContent = n ? `Restored ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Everything in this backup is already here.'; } catch (x) { state.textContent = x.message; } } });
   const save = async e => {
     const b = e.currentTarget; b.disabled = true; state.textContent = 'Making your backup…';
-    try { const blob = await makeBackup(chat, files.checked, n => { state.textContent = `Making your backup… ${Math.round(n * 100)}%`; }); await saveAs(blob, `sendbloc-${new Date().toISOString().slice(0, 10)}.backup`, 'application/octet-stream'); localStorage.backupAt = Date.now(); state.textContent = `Backup made, ${size(blob.size)}. Keep it somewhere safe.`; }
+    try { const blob = await makeBackup(c, files.checked, n => { state.textContent = `Making your backup… ${Math.round(n * 100)}%`; }); await saveAs(blob, `sendbloc-${main ? '' : labelOf(me).replace(/[^\p{L}\p{N}]+/gu, '-') + '-'}${new Date().toISOString().slice(0, 10)}.backup`, 'application/octet-stream'); if (main) localStorage.backupAt = Date.now(); state.textContent = `Backup made, ${size(blob.size)}. Keep it somewhere safe.`; }
     catch (x) { state.textContent = x.message; } b.disabled = false;
   };
-  return [h('h3', {}, 'Backup'), h('p', { class: 'muted' }, 'Relays keep messages for about 30 days. A backup file brings back older chats, names and blocks on a new device. Only your 12 words can open it. Secret chats are never included.'),
-    isGuest() ? h('p', {}, 'Save your account first. A backup needs its 12 words.') : [h('label', { class: 'opt' }, files, h('span', {}, 'Include photos and files', h('small', {}, 'Makes the backup larger.'))), btn('Save a backup', save), btn('Restore from a backup', () => pick.click()), pick, state]];
+  return [h('h3', {}, 'Backup'), h('p', { class: 'muted' }, 'Relays keep messages for about 30 days. A backup file brings back older chats, names and blocks on a new device. Only your 12 words can open it. Secret chats are never included. ' + (main ? 'Aliases are listed in it, but each alias’s chats need their own backup.' : 'This one holds only this alias. To restore it, switch to this alias first.')),
+    localStorage.guest ? h('p', {}, 'Save your account first. A backup needs its 12 words.') : [h('label', { class: 'opt' }, files, h('span', {}, 'Include photos and files', h('small', {}, 'Makes the backup larger.'))), btn('Save a backup', save), btn('Restore from a backup', () => pick.click()), pick, state]];
 }
 async function removeAccount() {
-  if (!confirm(isGuest() ? 'Erase this guest identity and its chats? They can’t be recovered.' : `Erase your account and message history from this device? You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`)) return;
+  if (!confirm(isGuest() ? 'Erase this guest identity, any others you made here, and all their chats? They can’t be recovered.' : `Erase your account and message history from this device${ids.live.length ? ', with your aliases and temporary identities' : ''}? You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`)) return;
   // Signing out comes first, so that nothing can leave the account behind on a shared computer.
-  await calls.leave(); if (chat.waker) await unsubscribe(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
-  await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; location.reload();
+  for (const s of sessions.values()) await s.calls.leave(); if (chat.waker) await unsubscribe(); ids.stop(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
+  await ids.eraseAll(); await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; location.reload();
 }
 const choice = (label, note, on, change) => h('label', { class: 'opt' }, h('input', { type: 'checkbox', 'data-opt': label, checked: on, onchange: async e => {
   const box = e.target, work = change(box); if (!work) return;
@@ -897,17 +961,18 @@ const notifications = () => [h('h3', {}, 'Notifications'),
   !isExtension && choice('Alert others when I message or call', 'For people who’ve asked for alerts. Our forwarder sees your IP address and which device to alert, and keeps no record.', localStorage.wakeOthers !== 'off', box => { localStorage.wakeOthers = box.checked ? 'on' : 'off'; }),
   canCallHere && [h('h3', {}, 'Calls'), choice('Allow voice and video calls', 'Only people and groups you’ve accepted can call you. Your device rings while SendBloc is open, or shows an alert if you’ve turned that on. Everyone in a call can see your IP address.', callsOn(), box => { localStorage.calls = box.checked ? 'on' : 'off'; render(); })],
   h('h3', {}, 'Read receipts'), choice('Send read receipts', 'People see when you’ve read their messages, and you see when they’ve read yours. If you turn this off, you won’t see theirs either.', chat.receipts, box => { localStorage.receipts = box.checked ? 'on' : 'off'; render(); })];
-function onNew(conv) {
-  if (!document.hidden && (document.hasFocus() || view === conv)) return;
-  alertAbout(conv, (n, convs) => {
-    const c = chat.convs[convs[0]];
-    if (convs.length === 1 && c.state === 'request') return 'New message request';
-    const what = n === 1 ? 'New message' : n + ' new messages';
-    return localStorage.alertNames === 'on' && convs.length === 1 ? `${what} ${convs[0].startsWith('g:') ? 'in' : 'from'} ${convName(convs[0])}` : what;
+function onNew(s, conv) {
+  if (!document.hidden && document.hasFocus()) return s !== me && toast(`New message for “${labelOf(s)}”`);
+  if (!document.hidden && s === me && view === conv) return;
+  alertAbout(s.key + '|' + conv, (n, convs) => {
+    const [key, id] = convs[0].split('|'), own = sessions.get(key), c = own?.chat.convs[id], what = n === 1 ? 'New message' : n + ' new messages';
+    if (!c || convs.length > 1) return what;
+    if (c.state === 'request') return 'New message request';
+    return localStorage.alertNames === 'on' ? `${what} ${id.startsWith('g:') ? 'in' : 'from'} ${as(own, () => convName(id))}` : what;
   });
 }
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'in-use?') e.ports[0]?.postMessage(!chat ? 'locked' : !document.hidden && document.hasFocus() ? 'yes' : 'no'); });
-onAlertClick(conv => { if (chat && conv && chat.convs[conv]) { closeSheet(); go(conv); } });
+onAlertClick(to => { const [key, conv] = (to || '').split('|'), s = sessions.get(key); if (!chat || !s?.chat.convs[conv] || s !== me && calls.cur) return; if (s !== me) show1(s); closeSheet(); go(conv); });
 addEventListener('focus', clearAlerts);
 if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
 
@@ -920,9 +985,9 @@ function followLink() {
   openSheet(() => join ? joinSheet(join) : newChat(link));
 }
 addEventListener('hashchange', followLink);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { clearAlerts(); if (view) chat.openConv(view).then(render); chat.wake(); } });
-addEventListener('online', () => chat?.wake());
-document.addEventListener('visibilitychange', () => { if (!document.hidden) chat?.boards.remind().catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { clearAlerts(); if (view) chat.openConv(view).then(render); for (const s of sessions.values()) s.chat.wake(); ids?.tick(); } });
+addEventListener('online', () => { for (const s of sessions.values()) s.chat.wake(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) for (const s of sessions.values()) s.chat.boards.remind().catch(() => {}); });
 
 (async () => {
   passkeys = await canPasskey();

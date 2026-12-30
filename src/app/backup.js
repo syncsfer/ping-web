@@ -15,7 +15,7 @@ export async function makeBackup(chat, files, moved = () => {}) {
   const add = async (type, bytes) => { const box = await C.encrypt(key, concatBytes(new Uint8Array([type]), bytes), concatBytes(id, u32(n++))); out.push(new Blob([u32(box.length), box])); };
   const plain = o => Object.fromEntries(Object.entries(o).filter(([k]) => !isSecret(k)));
   const msgs = Object.entries(chat.msgs).filter(([c]) => !isSecret(c)).flatMap(x => x[1]);
-  await add(0, json({ meta: { convs: plain(chat.convs), reads: plain(chat.reads), told: plain(chat.told), wiped: chat.wiped, boards: chat.boards.all }, avatars: chat.avatars, at: Date.now() }));
+  await add(0, json({ meta: { convs: plain(chat.convs), reads: plain(chat.reads), told: plain(chat.told), wiped: chat.wiped, boards: chat.boards.all, ids: chat.aliases?.() }, avatars: chat.avatars, at: Date.now() }));
   for (let i = 0; i < msgs.length; i += 200) await add(0, json({ msgs: msgs.slice(i, i + 200).map(({ sent, box, ...m }) => m) }));
   const held = files ? msgs.filter(m => m.file?.have) : [];
   for (const [i, m] of held.entries()) { const name = m.from + m.id, bytes = await chat.db.getFile(name).catch(() => null); if (bytes) { const k = utf8ToBytes(name); await add(1, concatBytes(new Uint8Array([k.length]), k, bytes)); } moved((i + 1) / held.length); }
@@ -40,7 +40,7 @@ export async function restoreBackup(chat, blob) {
   let first; const msgs = [], files = new Set();
   for await (const [type, b] of parts(chat.me, blob)) if (type === 0) { const v = parse(b); if (v.meta) first = v; else msgs.push(...v.msgs); } else if (type === 1) files.add(new TextDecoder().decode(b.slice(1, 1 + b[0])));
   if (!first) throw new Error('This backup is damaged.');
-  const { convs, reads, told, wiped, boards } = first.meta;
+  const { convs, reads, told, wiped, boards, ids } = first.meta;
   for (const [id, c] of Object.entries(convs)) {
     const here = chat.convs[id];
     if (!here) { chat.convs[id] = { ...c, unread: 0 }; continue; }
@@ -49,7 +49,7 @@ export async function restoreBackup(chat, blob) {
   chat.wiped = { ...wiped, ...chat.wiped };
   for (const [mine, theirs] of [[chat.reads, reads], [chat.told, told]]) for (const [conv, who] of Object.entries(theirs || {})) for (const [p, t] of Object.entries(who)) { const x = mine[conv] ||= {}; if (!(x[p] >= t)) x[p] = t; }
   for (const [p, v] of Object.entries(first.avatars || {})) if (!chat.avatars[p]) { chat.avatars[p] = v; await chat.db.put('av:' + p, v); }
-  await chat.save(); await chat.boards.restore(boards);
+  await chat.save(); await chat.boards.restore(boards); await chat.onIds?.(ids);
   let added = 0; const want = new Set();
   for (const m of msgs) {
     const key = m.from + m.id; if (chat.seen.has(key) || chat.wiped[key] && !m.deleted || !chat.convs[m.conv]) continue;

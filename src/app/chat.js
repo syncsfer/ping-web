@@ -23,8 +23,8 @@ export async function findOnce(box, check) {
   try { return { found: await pool.find({ kinds: [1059], '#p': [box] }, check), online: pool.up > 0 }; } finally { pool.close(); }
 }
 export class Chat {
-  constructor(phrase, onChange) {
-    this.me = C.identity(phrase); this.onChange = onChange;
+  constructor(phrase, onChange, side) { // side: an alias or temporary identity
+    this.me = C.identity(phrase); this.onChange = onChange; this.side = !!side;
     this.convs = {}; this.msgs = {}; this.seen = new Set();
     this.events = {};   // relay event ids already handled -> time
     this.heard = {};    // person -> when we last received from them
@@ -56,7 +56,7 @@ export class Chat {
     this.queue = Promise.resolve(); this.lastActivity = this.opened = Date.now();
   }
   async start() {
-    this.db = await openDb(this.me);
+    this.db = await openDb(this.me, this.side);
     const all = await this.db.all(), meta = all.get('meta');
     if (meta) Object.assign(this, meta);
     // Entries that could never work, from before keys were checked properly
@@ -98,6 +98,7 @@ export class Chat {
   wake() { this.pool?.wake(); }
   async save() {
     await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent });
+    if (this.side) return;
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
@@ -146,6 +147,7 @@ export class Chat {
     if (b.del) return this.takeDelete(m, mine);
     if (b.react || b.edit) return this.takeChange(m.from, m.ts, b);
     if (b.wake) return this.takeWake(m, mine);
+    if (b.ids) return mine && !this.side ? this.onIds?.(b.ids) : undefined;
     if (b.board) return this.boards.take(m, mine);
     if (b.call) return this.onCall?.(m, mine);
     if (b.party) return this.onParty?.(m, mine);
@@ -401,7 +403,7 @@ export class Chat {
     if (!av || !Number.isFinite(av.t) || !validAvatar(av.d) || (av.u && !C.validName(av.u)) || this.avatars[from]?.t >= av.t) return;
     if (!this.avatars[from] && this.convs[from]?.state !== 'ok' && Object.keys(this.avatars).length > 1000) return; // strangers can't fill the disk
     const was = this.avatars[from]?.u;
-    this.avatars[from] = { t: av.t, d: av.d, u: av.u || '', g: !!av.g, b: namedBloc(av.b) ? av.b : '' };
+    this.avatars[from] = { t: av.t, d: av.d, u: av.u || '', g: !!av.g, b: namedBloc(av.b) ? av.b : '', ...(Number.isSafeInteger(av.x) && av.x > 0 && { x: av.x }) }; // x: when a temporary identity ends
     await this.db.put('av:' + from, this.avatars[from]);
     if (was && av.u !== was && this.convs[from]?.state === 'ok') await this.notice(from, 'handle', [from], was);
     this.onChange();
@@ -459,7 +461,7 @@ export class Chat {
   async seal(to, box, m) { return C.seal(this.me, to, box, m, await this.kemFor(to)); }
   // Stores the quick login copy again every 5 days, since relays may drop it. True once a relay has it.
   async keepQuick() {
-    const q = JSON.parse(localStorage.quick || 'null');
+    const q = this.side ? null : JSON.parse(localStorage.quick || 'null');
     if (!q || !this.online) return false;
     if (q.at > now() - 5 * DAY) return true;
     try { await this.pool.publish(C.sealQuick(q)); } catch { return false; }
@@ -468,6 +470,7 @@ export class Chat {
   }
   // Turns whatever someone pasted into a public key.
   async resolve(text) {
+    if (+text.match(/&x=(\d{1,15})/)?.[1] <= Date.now()) throw new Error('This code was for a temporary identity that has ended. Ask them for a new one.');
     const direct = C.fromCode(text);
     if (direct) { const u = text.match(/&u=([a-z0-9_]+)/)?.[1]; if (u) await this.learnName(direct, u); return direct; }
     const invite = C.parseInvite(text);

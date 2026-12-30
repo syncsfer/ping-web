@@ -16,20 +16,20 @@ async function read(db) {
   const [keys, vals] = await Promise.all([wrap(s.getAllKeys()), wrap(s.getAll())]);
   return keys.map((k, i) => [k, vals[i]]);
 }
-export async function openDb(me) {
+export async function openDb(me, side) { // side: an alias or temporary identity, which never had older history to move
   const name = 'sendbloc3-' + recordName(me, 'database').slice(0, 24), db = await openRaw(name);
   const lock = async (key, value) => { const id = recordName(me, key); return [id, await encrypt(me.localKey, text([key, value]), text(id))]; };
   const write = async records => { const tx = db.transaction('rec', 'readwrite'); for (const [id, box] of records) tx.objectStore('rec').put(box, id); await done(tx); };
   // History from before names were scrambled. The old copy is deleted only once the new one is safely stored.
   const old = 'sendbloc2-' + address(me.pub);
-  if (!localStorage.db3) {
+  if (!side && !localStorage.db3) {
     const from = await openRaw(old), moved = [];
     for (const [k, v] of await read(from)) try { moved.push(await lock(k, parse(await decrypt(me.localKey, v)))); } catch {}
     await write(moved);
     from.close(); localStorage.db3 = 'moved';
   }
   // Not waited for: a window still running an earlier version can hold this up. If so, it's tried again next time.
-  if (localStorage.db3 === 'moved') wrap(indexedDB.deleteDatabase(old)).then(() => { if (localStorage.db3) localStorage.db3 = 'done'; }).catch(() => {});
+  if (!side && localStorage.db3 === 'moved') wrap(indexedDB.deleteDatabase(old)).then(() => { if (localStorage.db3) localStorage.db3 = 'done'; }).catch(() => {});
   // Files are kept apart, so that opening the app doesn't load them all.
   const files = await openRaw(name + '-files'), store = mode => files.transaction('rec', mode).objectStore('rec');
   return {
@@ -37,6 +37,7 @@ export async function openDb(me) {
     async getFile(key) { const id = recordName(me, 'file:' + key), box = await wrap(store('readonly').get(id)); return box ? decrypt(me.localKey, box, text(id)) : null; },
     delFile: key => wrap(store('readwrite').delete(recordName(me, 'file:' + key))),
     async put(key, value) { await write([await lock(key, value)]); },
+    async get(key) { const id = recordName(me, key), box = await wrap(db.transaction('rec', 'readonly').objectStore('rec').get(id)); return box ? parse(await decrypt(me.localKey, box, text(id)))[1] : null; },
     del: key => wrap(db.transaction('rec', 'readwrite').objectStore('rec').delete(recordName(me, key))),
     async all() {
       const out = new Map();

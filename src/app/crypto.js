@@ -5,7 +5,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { hkdf } from '@noble/hashes/hkdf';
 import { hmac } from '@noble/hashes/hmac';
 import { bytesToHex, hexToBytes, utf8ToBytes, concatBytes, randomBytes } from '@noble/hashes/utils';
-import { generateMnemonic, validateMnemonic, mnemonicToSeedSync } from '@scure/bip39';
+import { entropyToMnemonic, generateMnemonic, validateMnemonic, mnemonicToSeedSync } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english';
 import { HDKey } from '@scure/bip32';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
@@ -74,6 +74,9 @@ export function identity(phrase) {
     pairSecret: peer => pairs[peer] ||= hkdf(sha256, secp256k1.getSharedSecret(priv, peer).slice(1), undefined, 'sendbloc/pair/v2', 32),
   };
 }
+
+// An alias's own 12 words, worked out from the main ones. Its keys say nothing about the main account or other aliases.
+export const aliasPhrase = (phrase, tag) => entropyToMnemonic(hkdf(sha256, mnemonicToSeedSync(cleanPhrase(phrase)), undefined, 'sendbloc/alias/v1/' + tag, 16), wordlist);
 
 export const recordName = (me, key) => bytesToHex(hmac(sha256, me.localKey, utf8ToBytes('sendbloc/record/v1/' + key))).slice(0, 40);
 

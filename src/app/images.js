@@ -16,8 +16,15 @@ export async function photoAvatar(file) {
   x.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, 128);
   return toAvatar(c);
 }
-export const PRESETS = [['Fox', '🦊', '#ffd9b8'], ['Panda', '🐼', '#cfe8d5'], ['Owl', '🦉', '#e6d8c3'], ['Frog', '🐸', '#d3f0b5'], ['Octopus', '🐙', '#ffd0dc'], ['Unicorn', '🦄', '#e3d6ff'], ['Rocket', '🚀', '#c9dcff'], ['Ghost', '👻', '#d9dbe8']];
-export function presetAvatar([, char, color]) {
+export const COLORS = [['Peach', '#ffd9b8'], ['Mint', '#cfe8d5'], ['Sky', '#c9dcff'], ['Rose', '#ffd0dc'], ['Lilac', '#e3d6ff'], ['Lemon', '#fff0b3'], ['Aqua', '#bfeeee'], ['Stone', '#d9dbe8'], ['Night', '#2b3050']];
+// Only emoji from 2018 or earlier, so older phones can draw them too.
+export const PRESETS = {
+  Animals: [['Fox', '🦊'], ['Panda', '🐼'], ['Owl', '🦉'], ['Frog', '🐸'], ['Octopus', '🐙'], ['Unicorn', '🦄'], ['Cat', '🐱'], ['Dog', '🐶'], ['Lion', '🦁'], ['Tiger', '🐯'], ['Bear', '🐻'], ['Koala', '🐨'], ['Rabbit', '🐰'], ['Monkey', '🐵'], ['Penguin', '🐧'], ['Turtle', '🐢'], ['Dolphin', '🐬'], ['Butterfly', '🦋'], ['Bee', '🐝'], ['Dragon', '🐲']],
+  Characters: [['Ghost', '👻'], ['Robot', '🤖'], ['Alien', '👽'], ['Space invader', '👾'], ['Cool face', '😎'], ['Cowboy', '🤠'], ['Pumpkin', '🎃'], ['Snowman', '⛄']],
+  'Food and nature': [['Avocado', '🥑'], ['Pizza', '🍕'], ['Doughnut', '🍩'], ['Watermelon', '🍉'], ['Cactus', '🌵'], ['Sunflower', '🌻'], ['Mushroom', '🍄'], ['Moon', '🌙'], ['Rainbow', '🌈'], ['Wave', '🌊']],
+  Things: [['Rocket', '🚀'], ['Gem', '💎'], ['Lightning', '⚡'], ['Fire', '🔥'], ['Game controller', '🎮'], ['Headphones', '🎧'], ['Guitar', '🎸'], ['Football', '⚽'], ['Basketball', '🏀'], ['Crown', '👑']],
+};
+export function presetAvatar(char, color) {
   const [c, x] = canvas(128, 128);
   x.fillStyle = color; x.fillRect(0, 0, 128, 128); x.fillStyle = '#222';
   x.font = '76px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';

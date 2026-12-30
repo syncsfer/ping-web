@@ -4,7 +4,7 @@ import { Chat, MAX_GROUP } from './chat.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
-import { photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
+import { COLORS, photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
 import { alertAbout, alertsOn, canAlert, clearAlerts, onAlertClick, turnOnAlerts } from './notify.js';
 
 const root = document.getElementById('app');
@@ -371,16 +371,22 @@ async function scan() {
   openSheet(() => ({ title: 'Scan a QR code', body: [video, note, btn('Choose a picture instead', () => pickImage(async f => { try { use(await qrFromFile(f)); } catch (e) { note.textContent = e.message; } })), btn('Type the code', () => openSheet(newChat))] }));
   try { await scanCamera(video, use); } catch (e) { video.hidden = true; note.textContent = e.message; }
 }
+let tint = ''; // background for ready-made pictures; empty means a different one each
 function picture() {
   const set = async make => { try { await chat.setProfile({ d: await make() }); openSheet(picture); } catch (e) { toast(e.message); } };
   const mine = avatar(chat.me.pub); mine.classList.add('big');
+  let n = 0;
+  const faces = Object.entries(PRESETS).map(([group, list]) => [group, list.map(([name, char]) => { const f = { own: COLORS[n++ % (COLORS.length - 1)][1] }; f.el = h('button', { type: 'button', 'aria-label': name, title: name, onclick: () => set(() => presetAvatar(char, tint || f.own)) }, char); return f; })]);
+  const paint = () => faces.forEach(([, list]) => list.forEach(f => { f.el.style.background = tint || f.own; }));
+  paint();
   return { title: 'Your profile', body: [mine,
     form([field('Username', { name: 'u', value: chat.username, placeholder: 'maya', minlength: 3, maxlength: 20, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }, 'Letters, numbers and _. Others may pick the same one, so your invite code adds a part that is only yours.')], 'Save username', async f => {
       const u = f.get('u').trim().replace(/^@/, '').toLowerCase();
       if (u && !C.validName(u)) throw new Error('Use 3 to 20 letters, numbers or _, starting with a letter.');
       await chat.setProfile({ u }); if (u) openSheet(share); else { openSheet(picture); toast('Username removed'); }
     }), h('h3', {}, 'Picture'), btn('Choose a photo', () => pickImage(f => set(() => photoAvatar(f))), 'primary'),
-    h('div', { class: 'presets' }, PRESETS.map(p => { const d = presetAvatar(p); return h('button', { type: 'button', 'aria-label': p[0], title: p[0], onclick: () => set(() => d) }, h('img', { src: d, alt: '' })); })),
+    h('fieldset', { class: 'plain colors' }, h('legend', {}, 'Or pick one. Background:'), [['Mixed colors', ''], ...COLORS].map(([n, c]) => h('label', { title: n, style: c ? `--c:${c}` : '' }, h('input', { type: 'radio', name: 'tint', 'aria-label': n, checked: c === tint, onchange: () => { tint = c; paint(); } })))),
+    faces.map(([group, list]) => [h('h4', {}, group), h('div', { class: 'presets' }, list.map(f => f.el))]),
     chat.avatars[chat.me.pub]?.d && btn('Remove picture', () => set(() => '')),
     h('p', { class: 'muted' }, 'Your username and picture are encrypted. People and groups you write to get them with your next message. Someone new sees your picture after they accept you.')] };
 }

@@ -73,7 +73,7 @@ hr{border:0;border-top:1px solid var(--line);width:100%}
 }
 .dot{width:10px;height:10px;flex:none;border-radius:50%;background:var(--bad)}.dot.up{background:var(--safe)}
 img.avatar{object-fit:cover;background:var(--line)}.shell header img.avatar{border-radius:50%}.avatar.big{width:112px;height:112px;font-size:36px;align-self:center}
-.presets{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;justify-items:center}.presets button{padding:0;border:0;background:none;border-radius:50%}.presets img{display:block;width:60px;height:60px;border-radius:50%}
+.presets{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;justify-items:center}.presets button{width:60px;height:60px;padding:0;border:0;border-radius:50%;cursor:pointer;color:#222;font:34px/60px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}h4{font-size:14px;font-weight:600;color:var(--muted);margin:6px 0 0}.plain.colors{display:flex;flex-wrap:wrap;gap:6px}.colors label{padding:4px;cursor:pointer}.colors input{appearance:none;display:block;width:32px;height:32px;margin:0;border-radius:50%;border:1px solid var(--line);background:var(--c,conic-gradient(#ffd0dc,#fff0b3,#cfe8d5,#c9dcff,#e3d6ff,#ffd0dc));cursor:pointer}.colors input:checked{outline:3px solid var(--accent);outline-offset:2px}
 .scan{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;background:#000}
 .code{align-self:center;text-align:center;font-size:23px;font-weight:600;overflow-wrap:anywhere;user-select:all}details{display:grid;gap:10px}summary{cursor:pointer;padding:8px 0;font-weight:600}details[open]>*+*{margin-top:10px}
 .line small{display:block}

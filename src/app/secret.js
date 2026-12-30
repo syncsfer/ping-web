@@ -12,6 +12,7 @@ import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import * as C from './crypto.js';
+import { readFile, wire } from './files.js';
 
 const ASK = 33 + 1184, YES = 33 + 1088, PART = 1300, MAX_SKIP = 2000, KEEP = 33 * 86400000, MAX_TEXT = 8000;
 export const TIMERS = [[0, 'Off'], [3600, '1 hour'], [86400, '1 day'], [604800, '1 week']];
@@ -109,7 +110,7 @@ export class Secrets {
   async box(m) {
     if (m.box) return m.box; // trying again sends the same thing
     const id = m.conv.slice(2), keys = this.all[id]; if (!keys?.out) throw new Error('This secret chat has ended.');
-    m.box = await lock(keys, id, { text: m.text, ...(m.x && { x: m.x }) });
+    m.box = await lock(keys, id, { text: m.text, ...(m.x && { x: m.x }), ...(m.file && { file: wire(m.file) }) });
     await this.save(id); return m.box;
   }
   join(s, k, { i, of, d }) {
@@ -165,6 +166,7 @@ export class Secrets {
     const b = await unlock(keys, id, e);
     if (typeof b.text === 'string' && b.text.length <= MAX_TEXT && !chat.wiped[e.from + e.id]) {
       const msg = { id: e.id, conv, from: e.from, text: b.text, ts: Math.min(e.ts, Date.now()), status: 'sent' };
+      const file = readFile(b.file); if (file) msg.file = file;
       if (e.ts > msg.ts) msg.at = e.ts;
       if (TIMERS.some(t => t[0] && t[0] === b.x)) msg.x = b.x;
       if (!(msg.x && msg.ts + msg.x * 1000 < Date.now())) await chat.keep(msg, e.ts);
@@ -173,6 +175,6 @@ export class Secrets {
   }
   // Disappearing messages: removed on both devices, counted from when they were sent.
   async expire() {
-    for (const [conv, list] of Object.entries(this.chat.msgs)) if (isSecret(conv)) for (const m of [...list]) if (m.x && m.ts + m.x * 1000 < Date.now()) await this.chat.wipe(m.from, m.id, false);
+    for (const [conv, list] of Object.entries(this.chat.msgs)) if (isSecret(conv)) for (const m of [...list]) if (m.x && m.ts + m.x * 1000 < Date.now()) { this.chat.eraseFile(m); await this.chat.wipe(m.from, m.id, false); }
   }
 }

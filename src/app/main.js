@@ -4,12 +4,12 @@ import { Chat, findOnce, MAX_GROUP } from './chat.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
-import { blocAvatar, COLORS, photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
+import { blocAvatar, COLORS, photoAvatar, photoToSend, presetAvatar, PRESETS, qrFromFile, safePhoto, scanCamera } from './images.js';
 import { BLOCS, blocUrl, HUES, namedBloc } from './blocs.js';
 import { Calls, callsOn, canCallHere, MAX_CALL, readySound, ringing } from './call.js';
 import { alertAbout, alertNow, alertsOn, canAlert, clearAlerts, onAlertClick, turnOnAlerts } from './notify.js';
-
 import { TIMERS, isSecret } from './secret.js';
+import { canRecord, ending, MAX_FILE, MAX_VOICE, record, size } from './files.js';
 
 const paintTheme = () => { const t = localStorage.theme; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; };
 paintTheme();
@@ -293,21 +293,21 @@ function changeOpening(phrase) {
 // Two windows writing the same history would conflict, so one window is active at a time.
 function claimWindow() {
   return new Promise(ok => navigator.locks.request('sendbloc', { steal: true }, () => { ok(); return new Promise(() => {}); }).catch(() => {
-    calls?.clear(); chat?.stop(); chat = null;
+    dropVoice(); closeMedia(); calls?.clear(); chat?.stop(); chat = null;
     card(h('h1', {}, 'SendBloc is open in another window'), btn('Use it here', () => location.reload(), 'primary'));
   }));
 }
 async function begin(phrase) {
   await claimWindow();
   if (vaultMode() !== 'device') await unlocked.set(phrase);
-  chat = new Chat(phrase, render); chat.onNew = onNew;
+  chat = new Chat(phrase, render); chat.onNew = onNew; chat.onMoved = showMoved;
   calls = new Calls(chat, { change: renderCall, room: () => render(), say: toast, missed: p => { if (document.hidden || !document.hasFocus()) alertNow(p, 'Missed call' + alertName(p)); } });
   readySound();
   await chat.start();
   render(); followLink();
   if (localStorage.offered) offerQuick();
 }
-async function lock() { await calls.leave(); chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
+async function lock() { dropVoice(); closeMedia(); await calls.leave(); chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
 
 // Main screen
 let drafts = {}, finding = '';
@@ -325,7 +325,7 @@ function render() {
   const box = document.getElementById('text');
   if (box) grow(box);
   const back = focused && document.getElementById(focused); if (back) { back.focus(); back.setSelectionRange(...sel); }
-  if (msgs) jumpable();
+  if (msgs) { jumpable(); nearby(); }
   const unread = Object.values(chat.convs).reduce((n, c) => n + (c.state === 'blocked' ? 0 : c.unread), 0);
   document.title = (unread ? `(${unread}) ` : '') + 'SendBloc';
   if (navigator.setAppBadge) (unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
@@ -333,10 +333,10 @@ function render() {
 function sidebar() {
   const last = id => chat.msgs[id]?.at(-1), when = id => last(id)?.ts || chat.convs[id].at || 0;
   const ids = Object.keys(chat.convs).filter(i => !['blocked', 'opening'].includes(chat.convs[i].state) && !(chat.convs[i].state === 'left' && !chat.msgs[i]?.length)).sort((a, b) => when(b) - when(a));
-  const words = finding.trim().toLowerCase(), found = words ? ids.filter(i => convName(i).toLowerCase().includes(words) || chat.msgs[i]?.some(m => m.text?.toLowerCase().includes(words))) : ids;
+  const words = finding.trim().toLowerCase(), found = words ? ids.filter(i => convName(i).toLowerCase().includes(words) || chat.msgs[i]?.some(m => textOf(m).toLowerCase().includes(words))) : ids;
   const row = id => { const c = chat.convs[id], m = last(id); return h('button', { type: 'button', class: 'conv' + (id === view ? ' on' : '') + (c.unread ? ' new' : ''), onclick: () => go(id) }, avatar(id),
     h('span', { class: 'conv-main' }, h('span', { class: 'conv-top' }, h('b', {}, convName(id)), m && h('time', {}, time(m.ts))),
-      h('span', { class: 'conv-last' }, isSecret(id) && c.state === 'request' ? 'Wants to start a secret chat' : isSecret(id) && !m ? { asking: 'Waiting for them to accept', ended: 'Secret chat ended' }[c.state] || 'Secret chat' : c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m?.deleted ? deletedText(m) : m ? (m.from === chat.me.pub ? 'You: ' : '') + m.text : 'No messages yet')),
+      h('span', { class: 'conv-last' }, isSecret(id) && c.state === 'request' ? 'Wants to start a secret chat' : isSecret(id) && !m ? { asking: 'Waiting for them to accept', ended: 'Secret chat ended' }[c.state] || 'Secret chat' : c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m?.deleted ? deletedText(m) : m ? (m.from === chat.me.pub ? 'You: ' : '') + textOf(m) : 'No messages yet')),
     c.unread > 0 && h('span', { class: 'count', 'aria-label': c.unread + ' unread' }, String(c.unread))); };
   return h('aside', { class: 'side' },
     h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
@@ -350,6 +350,7 @@ function sidebar() {
 }
 // Show the new chat before saving, so nothing typed can go to the previous one.
 async function go(id) {
+  if (id !== view) { dropVoice(); closeMedia(); }
   view = id; const saved = chat.openConv(id); render();
   if (chat.receipts && !localStorage.told && chat.convs[id]?.state === 'ok' && chat.msgs[id]?.some(m => C.isPub(m.from) && m.from !== chat.me.pub)) { localStorage.told = 1; toast('People can see when you’ve read their messages. You can turn this off in Settings.'); }
   if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
@@ -358,7 +359,7 @@ const deletedText = m => m.from === chat.me.pub ? 'You deleted a message' : `${m
 function messageMenu(m) {
   const group = m.conv.startsWith('g:'), all = chat.canDeleteForAll(m);
   const act = (f, done) => async () => { closeSheet(); await f.call(chat, m); toast(done); };
-  return { title: 'Message', body: [h('p', { class: 'quote' }, m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), btn('Copy text', () => copy(m.text, 'Message')),
+  return { title: 'Message', body: [h('p', { class: 'quote' }, m.file ? textOf(m) : m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), m.file ? chat.convs[m.conv].state !== 'request' && btn('Save to this device', () => { closeSheet(); saveFile(m); }) : btn('Copy text', () => copy(m.text, 'Message')),
     all && btn(group ? 'Delete for everyone' : 'Delete for both of you', act(chat.deleteForAll, 'Deleted for ' + (group ? 'everyone' : 'both of you')), 'danger'),
     btn('Delete for me', act(chat.deleteForMe, 'Deleted for you'), 'danger'),
     h('p', { class: 'muted' }, all ? `It disappears from ${group ? 'the others’ apps' : 'their app'} the next time SendBloc connects there. They may already have read or copied it.` : m.from === chat.me.pub ? 'You can no longer delete this for others.' : 'Only the person who sent a message can delete it for others.')] };
@@ -381,6 +382,8 @@ const ICONS = { plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', back: 'M15.4 5.4 14 4l
   lock: 'M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3z', timer: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm-1 2v5.400l3.800 2.300 1-1.600-2.800-1.700V7z',
   qr: 'M4 4h7v7H4zm2 2v3h3V6zm7-2h7v7h-7zm2 2v3h3V6zM4 13h7v7H4zm2 2v3h3v-3zm7-2h3v3h-3zm4 0h3v3h-3zm-4 4h3v3h-3zm4 0h3v3h-3z',
   gear: 'M10.300 2h3.400l.5 2.700 1.700.7 2.300-1.500 2.400 2.400-1.500 2.300.7 1.700 2.700.5v3.400l-2.700.5-.7 1.700 1.500 2.300-2.400 2.400-2.300-1.500-1.700.7-.5 2.700h-3.400l-.5-2.700-1.700-.7-2.300 1.500-2.400-2.400 1.500-2.300-.7-1.700L1.500 14.200v-3.400l2.700-.5.7-1.700-1.500-2.300 2.400-2.400 2.300 1.500 1.700-.7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  clip: 'M16.500 6v11.500a4 4 0 0 1-8 0V5a2.500 2.500 0 0 1 5 0v10.500a1 1 0 0 1-2 0V6H10v9.500a2.500 2.500 0 0 0 5 0V5a4 4 0 0 0-8 0v12.500a5.500 5.500 0 0 0 11 0V6z', mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.900V21h2v-3.100A7 7 0 0 0 19 11z',
+  play: 'M8 5v14l11-7z', pause: 'M7 5h3.500v14H7zm6.500 0H17v14h-3.500z', bin: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.500l-1-1h-5l-1 1H5v2h14z', file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.500L18.500 9z',
   tick: 'M9.500 17.600 4 12.100l1.400-1.400 4.100 4.100L18.100 6l1.400 1.400z', ticks: 'M7.500 17.600 2 12.100l1.400-1.400 4.100 4.100L16.100 6l1.400 1.400zm5.500 0-1.700-1.700 1.400-1.400.3.300L21.600 6 23 7.400z' };
 const hour = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 function dayName(ts) { const d = new Date(ts), t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() !== t.getFullYear() && { year: 'numeric' }) }); }
@@ -434,6 +437,7 @@ function drawTiles(c) {
 }
 function renderCall() {
   const c = calls.cur; clearInterval(callTick);
+  if (rec && c && c.state !== 'ringing') { dropVoice(); render(); }
   ringing(c?.state === 'ringing' && !c.opening ? 'in' : c?.state === 'calling' ? 'out' : '');
   callEl.hidden = !c;
   const group = !!c?.group, far = c?.theirCam ? c.far : null, mine = group ? null : c?.eye, pictures = group ? !!c.eye || [...c.peers.values()].some(q => q.theirCam) : !!(far || mine), big = pictures && !c.small;
@@ -463,6 +467,92 @@ function renderCall() {
 }
 async function countCameras() { if (cameras || !calls.cur?.eye) return; cameras = 1; try { cameras = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').length; } catch {} if (cameras > 1) renderCall(); }
 addEventListener('beforeunload', e => { if (calls?.cur?.since) e.preventDefault(); });
+// Photos, voice messages and files
+const textOf = m => !m.file ? m.text || '' : m.file.kind === 'photo' ? 'Photo' : m.file.kind === 'voice' ? 'Voice message' : m.file.n;
+const media = new Map(); // what the open conversation shows: sender + message id -> { url, img, sound }
+let rec = null, starting = false, recTick;
+const mediaKey = m => m.from + m.id, mimeOf = f => f.kind === 'photo' ? 'image/jpeg' : f.kind === 'voice' ? f.t : 'application/octet-stream'; // files never open inside the page
+function closeMedia() { for (const x of media.values()) { x.sound?.pause(); if (x.url) URL.revokeObjectURL(x.url); } media.clear(); }
+async function loadMedia(m) {
+  const key = mediaKey(m); if (media.has(key)) return;
+  const x = {}; media.set(key, x);
+  try {
+    const bytes = await chat.getFile(m); if (media.get(key) !== x) return;
+    if (m.file.kind === 'photo' && !safePhoto(bytes)) { x.bad = true; return render(); }
+    x.url = URL.createObjectURL(new Blob([bytes], { type: mimeOf(m.file) }));
+    if (m.file.kind === 'photo') { x.img = h('img', { src: x.url, alt: '' }); await x.img.decode().catch(() => {}); }
+    else { x.sound = new Audio(x.url); x.sound.onplay = x.sound.onpause = () => render(); x.sound.onended = () => { x.sound.currentTime = 0; render(); }; x.sound.ontimeupdate = () => { const b = document.querySelector(`[data-file="${CSS.escape(key)}"] .bar i`); if (b) b.style.width = played(m, x) + '%'; }; }
+    if (media.get(key) === x) render();
+  } catch { if (media.get(key) === x) media.delete(key); }
+}
+const played = (m, x) => Math.min(100, (x?.sound?.currentTime || 0) / m.file.d * 100);
+// Only what is on or near the screen is opened, so a long conversation doesn't fill the memory.
+function nearby() {
+  const l = document.querySelector('.messages'); if (!l) return; const box = l.getBoundingClientRect();
+  for (const el of l.querySelectorAll('[data-ready]')) { const r = el.getBoundingClientRect(); if (r.bottom > box.top - 800 && r.top < box.bottom + 800) { const m = chat.msgs[view]?.find(m => mediaKey(m) === el.dataset.file); if (m) loadMedia(m); } }
+}
+function showMoved(m, n) { const el = document.querySelector(`[data-file="${CSS.escape(mediaKey(m))}"] .state`); if (el) el.textContent = Math.round(n * 100) + '%'; }
+function fileBubble(m) {
+  const f = m.file, key = mediaKey(m), x = media.get(key), moving = chat.moving[key], missed = chat.missed[key], wait = chat.convs[m.conv].state === 'request';
+  const state = wait ? 'Accept to open' : moving != null ? Math.round(moving * 100) + '%' : !f.have && missed ? missed + ' Tap to try again' : '';
+  const get = () => { if (!wait && moving == null) return chat.getFile(m).catch(e => toast(e.message)); }, ready = f.have && !x ? '' : null;
+  if (f.kind === 'photo' && !x?.bad) {
+    const w = Math.max(120, Math.min(300, 340 * f.x / f.y));
+    return h('button', { type: 'button', class: 'photo', 'data-file': key, 'data-ready': ready, 'aria-label': 'Photo', style: `width:${w}px;aspect-ratio:${f.x}/${f.y}`, onclick: () => x?.img ? viewPhoto(m, x) : get() }, x?.img, h('span', { class: 'state' }, state || (!x?.img && !f.have ? 'Photo' : '')));
+  }
+  if (f.kind === 'voice') {
+    const s = x?.sound, on = s && !s.paused;
+    const toggle = () => { if (!s) return get(); if (on) return s.pause(); for (const o of media.values()) if (o !== x) o.sound?.pause(); s.play().catch(() => toast('This browser can’t play it. Save it from the message’s menu instead.')); };
+    return h('div', { class: 'voice', 'data-file': key, 'data-ready': ready }, h('button', { type: 'button', class: 'play', 'aria-label': on ? 'Pause' : 'Play voice message', onclick: toggle }, drawn(on ? ICONS.pause : ICONS.play)), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${played(m, x)}%` })), h('span', { class: 'state' }, state || clock(f.d)));
+  }
+  return h('button', { type: 'button', class: 'doc', 'data-file': key, onclick: () => !wait && moving == null && saveFile(m) }, drawn(ICONS.file, 28), h('span', {}, h('b', {}, f.kind === 'photo' ? 'Photo' : f.n), h('span', { class: 'state' }, state || size(f.s) + (m.from === chat.me.pub ? '' : ' · Tap to save'))));
+}
+async function saveFile(m) {
+  let bytes; try { bytes = await chat.getFile(m); } catch (e) { return toast(e.message); }
+  const name = ending(m.file), type = mimeOf(m.file);
+  // On phones the share menu is where "Save Image" and "Save to Files" are.
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare) {
+    const file = new File([bytes], name, { type });
+    if (navigator.canShare({ files: [file] })) try { return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type })), a = h('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function viewPhoto(m, x) { openSheet(() => ({ title: 'Photo', body: [h('img', { class: 'full', src: x.url, alt: '' }), btn('Save to this device', () => saveFile(m), 'primary')] })); sheet.classList.add('wide'); }
+// Shows what is about to be sent, so nothing goes out by mistake.
+async function offerFile(conv, file) {
+  let photo = null, url = null;
+  if (/^image\/(?!gif|svg)/.test(file.type)) try { photo = await photoToSend(file); } catch {}
+  if (view !== conv) return;
+  if (!photo && file.size > MAX_FILE) return toast(`Files can be up to 5 MB. This one is ${size(file.size)}.`);
+  const send = async (kind, bytes, more) => { closeSheet(); try { await chat.sendFile(conv, kind, bytes, more); } catch (e) { toast(e.message); } };
+  const whole = async () => send('file', new Uint8Array(await file.arrayBuffer()), { n: file.name });
+  if (photo) url = URL.createObjectURL(new Blob([photo.bytes], { type: 'image/jpeg' }));
+  openSheet(() => photo ? { title: 'Send photo', body: [h('img', { class: 'full', src: url, alt: 'The photo you chose' }), h('p', { class: 'muted' }, `Made smaller, ${size(photo.bytes.length)}. Hidden details, such as where it was taken, are removed.`), btn('Send photo', () => send('photo', photo.bytes, { x: photo.x, y: photo.y }), 'primary'),
+      file.size <= MAX_FILE && [btn('Send the original file', whole), h('p', { class: 'muted' }, 'The original can include where and when it was taken.')]] }
+    : { title: 'Send file', body: [h('p', { class: 'doc still' }, drawn(ICONS.file, 28), h('span', {}, h('b', {}, file.name), size(file.size))), h('p', { class: 'muted' }, 'Sent exactly as it is, with any hidden details it contains.'), btn('Send file', whole, 'primary')] });
+  if (url) sheet.addEventListener('close', () => URL.revokeObjectURL(url));
+}
+async function startVoice(conv) {
+  if (rec || starting) return;
+  if (calls.cur) return toast('End the call first.');
+  starting = true;
+  try {
+    const r = await record(() => render());
+    if (view !== conv || !chat || calls.cur) return r.cancel();
+    for (const x of media.values()) x.sound?.pause();
+    rec = { conv, r }; recTick = setInterval(() => { const t = document.querySelector('.recording time'); if (t) t.textContent = clock(Math.floor(r.seconds())); }, 250); render();
+  } catch (e) { toast(e.message); } finally { starting = false; }
+}
+function dropVoice() { clearInterval(recTick); const r = rec; rec = null; r?.r.cancel(); }
+function recordingBar() {
+  const { r, conv } = rec;
+  const send = async () => {
+    clearInterval(recTick); const short = r.seconds() < 0.7; rec = null;
+    try { if (short) { r.cancel(); toast('That was too short.'); return render(); } const v = await r.finish(); render(); await chat.sendFile(conv, 'voice', v.bytes, { t: v.t, d: v.d }); } catch (e) { render(); toast(e.message); }
+  };
+  return h('div', { class: 'compose recording' }, icon('Delete recording', drawn(ICONS.bin), () => { dropVoice(); render(); }), h('span', { class: 'grow', role: 'status' }, r.ended ? `Stopped at ${MAX_VOICE / 60} minutes` : 'Recording'), h('time', {}, clock(Math.floor(r.seconds()))), h('button', { class: 'btn primary send', type: 'button', 'aria-label': 'Send voice message', title: 'Send voice message', onclick: send }, drawn(ICONS.send)));
+}
 function conversation() {
   const id = view, c = chat.convs[id], group = id.startsWith('g:');
   const send = async () => {
@@ -470,13 +560,13 @@ function conversation() {
     if (!text) return;
     try { const p = chat.send(id, text); drafts[id] = ''; box.value = ''; render(); await p; } catch (e) { drafts[id] = text; render(); toast(e.message); }
   };
-  const secret = isSecret(id);
+  const secret = isSecret(id), pick = h('input', { type: 'file', hidden: true, 'aria-label': 'Choose a photo or file', onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) offerFile(id, f); } });
   const bubble = (m, i, all) => {
     const prev = all[i - 1], fresh = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString(), day = fresh && h('p', { class: 'day' }, h('span', {}, dayName(m.ts)));
     if (m.notice || m.deleted) return [day, h('p', { class: 'notice' }, m.notice ? noticeText(m.notice) : deletedText(m))];
     const mine = m.from === chat.me.pub, next = !fresh && prev.from === m.from && !prev.notice && !prev.deleted && m.ts - prev.ts < 5 * 60000; // follows on from the one above
     return [day, h('div', { class: 'msg' + (mine ? ' mine' : '') + (next ? ' next' : '') },
-    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), h('p', {}, m.text),
+    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.file ? fileBubble(m) : h('p', {}, m.text),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : [m.x && drawn(ICONS.timer, 13), hour(m.ts), mine && ticks(receipt(m))], h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, drawn(ICONS.dots, 16))))]; };
   const forget = label => btn(label, async () => { await chat.secrets.remove(id); view = null; render(); }, c.state === 'request' ? 'danger' : '');
   const compose = secret && c.state === 'asking' ? h('div', { class: 'request' }, h('p', { role: 'status' }, `Waiting for ${convName(id)} to accept. They need the latest version of SendBloc. You can start writing once they do.`), forget('Cancel'))
@@ -487,15 +577,20 @@ function conversation() {
     : c.state === 'request'
     ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), (chat.avatars[id]?.g ? 'Guest ' : '') + short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. ${chat.avatars[id]?.g ? 'They’re writing without an account. ' : ''}They won’t know you’ve seen this.`),
       btn('Accept', () => chat.update(id, { state: 'ok' }), 'primary'), btn('Block', async () => { await chat.block(id); view = null; render(); }, 'danger'))
-    : h('form', { class: 'compose', onsubmit: e => { e.preventDefault(); send(); } },
+    : rec?.conv === id ? recordingBar()
+    : h('form', { class: 'compose' + (drafts[id]?.trim() ? ' typed' : ''), onsubmit: e => { e.preventDefault(); send(); } },
+      icon('Attach a photo or file', drawn(ICONS.clip), () => pick.click(), 'clip'), pick,
       h('textarea', { id: 'text', rows: 1, maxlength: 8000, placeholder: secret ? 'Secret message' : 'Encrypted message', 'aria-label': 'Message', value: drafts[id] || '',
-        oninput: e => { drafts[id] = e.target.value; grow(e.target); },
+        oninput: e => { drafts[id] = e.target.value; e.target.form.classList.toggle('typed', !!e.target.value.trim()); grow(e.target); },
+        onpaste: e => { const f = e.clipboardData?.files[0]; if (f) { e.preventDefault(); offerFile(id, f); } },
         onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
-      h('button', { class: 'btn primary send', type: 'submit', 'aria-label': 'Send', title: 'Send' }, drawn(ICONS.send)));
-  return h('main', { class: 'chat' + (secret ? ' secret' : '') },
+      h('button', { class: 'btn primary send', type: 'submit', 'aria-label': 'Send', title: 'Send' }, drawn(ICONS.send)),
+      canRecord && !isExtension && h('button', { class: 'btn primary send talk', type: 'button', 'aria-label': 'Record a voice message', title: 'Record a voice message', onclick: () => startVoice(id) }, drawn(ICONS.mic)));
+  const canSend = compose.classList.contains('compose');
+  return h('main', { class: 'chat' + (secret ? ' secret' : ''), ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
     h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
     ongoing(id),
-    h('div', { class: 'log' }, h('div', { class: 'messages', 'data-conv': id, role: 'log', onscroll: jumpable }, h('p', { class: 'sealed' }, drawn(ICONS.lock, 14), secret ? 'Every message has its own key, deleted once it’s read. Nobody can open old messages with your 12 words.' : 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)),
+    h('div', { class: 'log' }, h('div', { class: 'messages', 'data-conv': id, role: 'log', onscroll: () => { jumpable(); nearby(); } }, h('p', { class: 'sealed' }, drawn(ICONS.lock, 14), secret ? 'Every message has its own key, deleted once it’s read. Nobody can open old messages with your 12 words.' : 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)),
       icon('Newest messages', drawn(ICONS.down), () => { const l = document.querySelector('.messages'); l.scrollTo({ top: l.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }, 'jump')), compose);
 }
 

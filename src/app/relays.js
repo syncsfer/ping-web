@@ -1,6 +1,7 @@
 import { isEvent } from './crypto.js';
 // Independent public Nostr relays. None is run by SendBloc and any one of them is enough to deliver.
 export const DEFAULT_RELAYS = __RELAYS__;
+const STRICT = ['wss://relay.damus.io']; // allows only a few events a minute
 export const customRelays = () => { try { return JSON.parse(localStorage.relays || '[]'); } catch { return []; } };
 export const allRelays = () => [...new Set([...DEFAULT_RELAYS, ...customRelays()])];
 
@@ -30,11 +31,11 @@ class Relay {
   }
   // One-off question. Resolves when the relay has sent everything it has, or after 8 seconds.
   // Gives a relay that is still connecting a few seconds first, as after opening an invite link.
-  async ask(filter, sink) {
+  async ask(filter, sink, ms = 8000) {
     for (let i = 0; i < 30 && !this.up && !this.closed; i++) await new Promise(r => setTimeout(r, 200));
     return new Promise(done => {
       if (!this.up) return done();
-      const id = Math.random().toString(36).slice(2, 12), end = () => { clearTimeout(t); this.asks.delete(id); this.tell(['CLOSE', id]); done(); }, t = setTimeout(end, 8000);
+      const id = Math.random().toString(36).slice(2, 12), end = () => { clearTimeout(t); this.asks.delete(id); this.tell(['CLOSE', id]); done(); }, t = setTimeout(end, ms);
       this.asks.set(id, { sink, end }); this.tell(['REQ', id, filter]);
     });
   }
@@ -55,11 +56,11 @@ class Relay {
       if (--this.pending === 0) this.pool.onSynced(this.url, this.started);
     } else if (type === 'CLOSED') this.pages.delete(id);
   }
-  publish(ev) {
+  publish(ev, ms = 8000) {
     return new Promise(ok => {
       if (!this.up) return ok({ ok: false, why: 'not connected' });
       const end = (good, why) => { clearTimeout(t); this.acks.delete(ev.id); ok({ ok: good, why }); };
-      const t = setTimeout(() => end(false, 'no answer'), 8000);
+      const t = setTimeout(() => end(false, 'no answer'), ms);
       this.acks.set(ev.id, end); this.tell(['EVENT', ev]);
     });
   }
@@ -79,6 +80,40 @@ export class Pool {
     const jobs = this.relays.map(r => r.publish(ev));
     try { await Promise.any(jobs.map(async j => { const r = await j; if (!r.ok) throw r; })); }
     catch { const why = (await Promise.all(jobs)).map(r => r.why); throw new Error(why.every(w => w === 'not connected' || w === 'disconnected') ? 'No connection.' : 'No relay accepted it.'); }
+  }
+  // The relays to use for files, best first. One that asked us to slow down is left alone for a while, and one that is
+  // known to be strict comes last, so that files don't use up what ordinary messages need.
+  forFiles() { return this.relays.filter(r => r.up && !(r.rest > Date.now())).sort((a, b) => STRICT.includes(a.url) - STRICT.includes(b.url)); }
+  // Stores one piece of a file on up to three relays. Resolves once two have it, or one if that's all there is.
+  async store(ev) {
+    for (let i = 0; i < 25 && !this.up; i++) await new Promise(r => setTimeout(r, 200));
+    if (!this.up) throw new Error('No connection.');
+    const list = this.forFiles(), want = Math.min(2, list.length); let good = 0, busy = 0;
+    if (!want) throw new Error('The relays are busy.');
+    await new Promise((ok, no) => {
+      const more = () => {
+        while (busy < 3 - good && list.length) { busy++; send(list.shift()); }
+        if (good >= want || (!busy && good)) ok(); else if (!busy) no(new Error('The relays are busy.'));
+      };
+      const send = async r => {
+        const at = r.slot = Math.max(Date.now(), (r.slot || 0) + 125); // at most 8 a second each
+        await new Promise(go => setTimeout(go, at - Date.now()));
+        const a = r.rest > Date.now() ? { ok: false } : await r.publish(ev, 40000);
+        if (a.ok) good++; else if (/rate|slow|ban|too many|larger|size/i.test(a.why || '')) r.rest = Date.now() + 60000;
+        busy--; more();
+      };
+      more();
+    });
+  }
+  // Asks one relay at a time, so that a large thing isn't fetched from all of them.
+  async collect(filter, first, check) {
+    for (let i = 0; i < 25 && !this.up; i++) await new Promise(r => setTimeout(r, 200));
+    const on = this.relays.filter(r => r.up).sort((a, b) => STRICT.includes(a.url) - STRICT.includes(b.url)), likely = on.splice(0, 3), n = first % (likely.length || 1);
+    for (const r of [...likely.slice(n), ...likely.slice(0, n), ...on]) {
+      const got = []; await r.ask(filter, ev => { if (got.length < 5) got.push(ev); }, 20000);
+      for (const ev of got) if (isEvent(ev)) try { return await check(ev); } catch {}
+    }
+    return null;
   }
   // Passes each different event to check() and resolves with its first non-null answer.
   async find(filter, check) {

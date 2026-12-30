@@ -30,7 +30,12 @@ export async function openDb(me) {
   }
   // Not waited for: a window still running an earlier version can hold this up. If so, it's tried again next time.
   if (localStorage.db3 === 'moved') wrap(indexedDB.deleteDatabase(old)).then(() => { if (localStorage.db3) localStorage.db3 = 'done'; }).catch(() => {});
+  // Files are kept apart, so that opening the app doesn't load them all.
+  const files = await openRaw(name + '-files'), store = mode => files.transaction('rec', mode).objectStore('rec');
   return {
+    async putFile(key, bytes) { const id = recordName(me, 'file:' + key), box = await encrypt(me.localKey, bytes, text(id)), tx = files.transaction('rec', 'readwrite'); tx.objectStore('rec').put(box, id); await done(tx); },
+    async getFile(key) { const id = recordName(me, 'file:' + key), box = await wrap(store('readonly').get(id)); return box ? decrypt(me.localKey, box, text(id)) : null; },
+    delFile: key => wrap(store('readwrite').delete(recordName(me, 'file:' + key))),
     async put(key, value) { await write([await lock(key, value)]); },
     del: key => wrap(db.transaction('rec', 'readwrite').objectStore('rec').delete(recordName(me, key))),
     async all() {
@@ -39,6 +44,6 @@ export async function openDb(me) {
       for (const [id, box] of await read(db)) try { const [k, v] = parse(await decrypt(me.localKey, box, text(id))); out.set(k, v); } catch {}
       return out;
     },
-    destroy() { db.close(); return wrap(indexedDB.deleteDatabase(name)); },
+    async destroy() { db.close(); files.close(); await wrap(indexedDB.deleteDatabase(name + '-files')); await wrap(indexedDB.deleteDatabase(name)); },
   };
 }

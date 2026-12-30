@@ -4,6 +4,7 @@ import { Pool, allRelays } from './relays.js';
 import { shareWithBackground } from './platform.js';
 import { validAvatar } from './images.js';
 import { namedBloc } from './blocs.js';
+import * as F from './files.js';
 import { Secrets, isSecret } from './secret.js';
 
 export const MAX_GROUP = C.MAX_GROUP;
@@ -41,6 +42,8 @@ export class Chat {
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
     this.secrets = new Secrets(this);
+    this.moving = {};   // files on their way: sender + message id -> how much is done
+    this.missed = {};   // files that couldn't be collected -> why
     this.queue = Promise.resolve(); this.lastActivity = this.opened = Date.now();
   }
   async start() {
@@ -65,7 +68,7 @@ export class Chat {
     await this.secrets.expire();
     this.pool = new Pool({
       filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepInvite(); this.keepQuick(); this.flush(); },
-      onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); },
+      onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); for (const k in this.missed) if (this.missed[k] === 'No connection.') delete this.missed[k]; this.collectFiles(); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
         // An old event could be a relay replaying something that has since been deleted here.
@@ -80,7 +83,7 @@ export class Chat {
     this.week = C.weekOf(now());
     this.timer = setInterval(() => { if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); }, 30000);
   }
-  stop() { clearInterval(this.timer); clearTimeout(this.saveTimer); clearTimeout(this.readTimer); this.pool?.close(); }
+  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.saveTimer); clearTimeout(this.readTimer); this.pool?.close(); }
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
@@ -160,6 +163,7 @@ export class Chat {
     if (mine) c.state = 'ok';
     if (c.state === 'request' && this.msgs[conv]?.length >= 100) return;
     const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Math.min(m.ts, Date.now()), status: 'sent' };
+    const file = F.readFile(b.file); if (file) msg.file = file;
     if (m.ts > msg.ts) msg.at = m.ts; // their clock is ahead of ours; receipts use their time
     await this.keep(msg, m.ts);
     this.watchPeople();
@@ -174,7 +178,34 @@ export class Chat {
     if (looking) this.readSoon();
     await this.db.put('m:' + from + msg.id, msg);
     this.onChange();
+    if (msg.file) this.collectFiles();
   }
+  // Photos and voice messages from people we've accepted are collected straight away, because relays drop them after a
+  // month. Other files wait until they're asked for.
+  collectFiles() {
+    return this.collecting ||= (async () => {
+      const next = () => Object.entries(this.msgs).filter(([id]) => this.convs[id]?.state === 'ok').flatMap(x => x[1]).filter(m => m.file && !m.file.have && m.file.kind !== 'file' && m.file.s <= F.SMALL && !this.missed[m.from + m.id] && m.ts > Date.now() - KEEP * 1000).sort((a, b) => b.ts - a.ts)[0];
+      for (let m; !this.stopped && (m = next());) await this.getFile(m).catch(() => {});
+    })().finally(() => { this.collecting = null; });
+  }
+  // The contents of a file, from this device or else from the relays.
+  getFile(m) {
+    const key = m.from + m.id;
+    return (this.getting ||= {})[key] ||= (async () => {
+      const kept = await this.db.getFile(key).catch(() => null); if (kept) { m.file.have = 1; return kept; }
+      try {
+        delete this.missed[key]; this.moved(m, 0);
+        const bytes = await F.download(this.pool, m.file, n => this.moved(m, n));
+        if (m.deleted) throw new Error('It was deleted.');
+        await this.db.putFile(key, bytes); m.file.have = 1; await this.db.put('m:' + key, m);
+        return bytes;
+      } catch (e) { this.missed[key] = e.message; throw e; }
+      finally { delete this.moving[key]; if (!this.stopped) this.onChange(); }
+    })().finally(() => { delete this.getting[key]; });
+  }
+  moved(m, n) { this.moving[m.from + m.id] = n; this.onMoved?.(m, n); }
+  // Asks the relays to drop the pieces of a file we sent. Most do, but none has to.
+  eraseFile(m) { const s = m.sent; if (!s?.ids.length) return; delete m.sent; for (let i = 0; i < s.ids.length; i += 50) this.pool?.publish(C.eraseEvent(s.k, s.ids.slice(i, i + 50))).catch(() => {}); }
   crowded(from) { return this.convs[from]?.state !== 'ok' && Object.values(this.convs).filter(c => c.state === 'request').length >= MAX_REQUESTS; }
   // Duplicates and junk are recorded too, so they aren't counted as new later.
   saveSoon() { this.saveTimer ||= setTimeout(() => { this.saveTimer = 0; this.save().catch(() => {}); }, 300); }
@@ -223,6 +254,7 @@ export class Chat {
     if (!this.canDeleteForAll(m)) return;
     const c = this.convs[m.conv], others = m.conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [c.peer || m.conv];
     this.post(isSecret(m.conv) ? others : [...others, this.me.pub], { del: { id: m.id } });
+    this.eraseFile(m);
     await this.wipe(m.from, m.id, true);
   }
   async deleteForMe(m) {
@@ -245,6 +277,7 @@ export class Chat {
     this.wiped[from + id] = now();
     const key = 'm:' + from + id, list = Object.values(this.msgs).find(l => l.some(x => x.from === from && x.id === id)), m = list?.find(x => x.from === from && x.id === id);
     if (m) {
+      if (m.file) { delete m.file; delete m.sent; await this.db.delFile(from + id); }
       m.text = ''; m.deleted = true; delete m.error; if (m.status === 'failed') m.status = 'sent';
       if (mark) await this.db.put(key, m); else { list.splice(list.indexOf(m), 1); m.dropped = true; await this.db.del(key); }
       this.recount(m.conv);
@@ -516,9 +549,16 @@ export class Chat {
     this.flushing = false;
   }
 
-  async send(conv, text) {
+  async sendFile(conv, kind, bytes, more) {
+    if (!bytes.length) throw new Error('That file is empty.');
+    if (bytes.length > F.MAX_FILE) throw new Error('Files can be up to 5 MB.');
+    const file = F.describe(kind, bytes, more), id = C.newId();
+    try { await this.db.putFile(this.me.pub + id, bytes); } catch { throw new Error('There isn’t enough space on this device.'); }
+    file.have = 1; await this.send(conv, F.oldText(file), { id, file, sent: { k: C.newSigner(), ids: [] } });
+  }
+  async send(conv, text, more) {
     if (text.length > MAX_TEXT) throw new Error(`Messages can be up to ${MAX_TEXT} characters.`);
-    const m = { id: C.newId(), conv, from: this.me.pub, text, ts: Date.now(), status: 'sending', done: [] };
+    const m = { id: C.newId(), conv, from: this.me.pub, text, ts: Date.now(), status: 'sending', done: [], ...more };
     if (isSecret(conv)) { if (this.convs[conv].state !== 'ok') return; if (this.convs[conv].x) m.x = this.convs[conv].x; }
     if (this.convs[conv]) this.convs[conv].accepted = 1;
     this.index(m);
@@ -534,8 +574,23 @@ export class Chat {
     const key = 'm:' + m.from + m.id;
     await this.db.put(key, m);
     const c = this.convs[m.conv], group = m.conv.startsWith('g:'), secret = isSecret(m.conv);
+    if (m.file && !m.file.up) {
+      const sent = m.sent;
+      try {
+        const bytes = await this.db.getFile(m.from + m.id); if (!bytes) throw new Error('The file is gone from this device.');
+        this.moved(m, 0);
+        await F.upload(this.pool, m.file, bytes, sent, n => this.moved(m, n), () => m.deleted || this.stopped);
+        if (!m.deleted && !this.stopped) m.file.up = 1;
+      } catch (e) { if (!m.deleted) { m.status = 'failed'; m.error = e.message; } }
+      delete this.moving[m.from + m.id];
+      if (m.deleted) return this.eraseFile({ sent }); // deleted while it was still going out
+      if (this.stopped) return;
+      await this.db.put(key, m);
+      if (!m.file.up) return this.onChange();
+    }
+    const extra = m.file && !secret ? { file: F.wire(m.file) } : {};
     let body; try { if (secret) body = { sec: { id: m.conv.slice(2), k: 'msg', ...await this.secrets.box(m) } }; } catch (e) { m.status = 'failed'; m.error = e.message; return this.onChange(); }
-    body ||= c.g ? { text: m.text, g: C.packGroup(c.g) } : group ? { text: m.text, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, peer: m.conv };
+    body ||= c.g ? { text: m.text, ...extra, g: C.packGroup(c.g) } : group ? { text: m.text, ...extra, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, ...extra, peer: m.conv };
     const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [c.peer || m.conv];
     try {
       await Promise.all(others.map(p => this.kemFor(p)));
@@ -562,9 +617,9 @@ export class Chat {
   async update(conv, patch) {
     const c = Object.assign(this.convs[conv], patch), pass = c.pass;
     if (patch.state === 'ok') { c.accepted = 1; delete c.pass; if (pass && c.g) await this.changeGroup(conv, { members: c.members.filter(p => !c.gone.includes(p)), h: [...c.g.h, pass] }); }
-    if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); }
+    if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); if (patch.state === 'ok') this.collectFiles(); }
   async clear(conv) {
-    for (const m of this.msgs[conv] || []) await this.db.del('m:' + m.from + m.id);
+    for (const m of this.msgs[conv] || []) { await this.db.del('m:' + m.from + m.id); if (m.file) { m.deleted = true; await this.db.delFile(m.from + m.id); } }
     delete this.msgs[conv];
   }
   async block(conv) { for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id); if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.update(conv, { state: 'blocked', unread: 0 }); }

@@ -2,17 +2,18 @@ import jsQR from 'jsqr';
 import { blocUrl } from './blocs.js';
 const AVATAR = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/, MAX_AVATAR = 7000;
 // Pictures from other people must be small JPEGs. '' means the picture was removed.
-export const validAvatar = d => typeof d === 'string' && (d === '' || (d.length <= MAX_AVATAR && AVATAR.test(d) && smallJpeg(d)));
+export const validAvatar = d => typeof d === 'string' && (d === '' || (d.length <= MAX_AVATAR && AVATAR.test(d) && smallJpeg(bytesOf(d))));
+const bytesOf = d => { try { return Uint8Array.from(atob(d.slice(23)), c => c.charCodeAt(0)); } catch { return []; } };
+export const safePhoto = b => smallJpeg(b, 4096);
 // A tiny file can claim to be an enormous picture and use up the device's memory, so its size is read before it's shown.
-function smallJpeg(d) {
-  let b; try { b = Uint8Array.from(atob(d.slice(23)), c => c.charCodeAt(0)); } catch { return false; }
+function smallJpeg(b, max = 256) {
   if (b[0] !== 0xff || b[1] !== 0xd8) return false;
   let sizes = 0;
   for (let i = 2; i + 9 < b.length;) {
     if (b[i] !== 0xff) return false;
     const t = b[i + 1];
     if (t === 0xff) { i++; continue; }
-    if (t >= 0xc0 && t <= 0xcf && t !== 0xc4 && t !== 0xc8 && t !== 0xcc) { const h = b[i + 5] * 256 + b[i + 6], w = b[i + 7] * 256 + b[i + 8]; if (!h || !w || h > 256 || w > 256) return false; sizes++; }
+    if (t >= 0xc0 && t <= 0xcf && t !== 0xc4 && t !== 0xc8 && t !== 0xcc) { const h = b[i + 5] * 256 + b[i + 6], w = b[i + 7] * 256 + b[i + 8]; if (!h || !w || h > max || w > max) return false; sizes++; }
     if (t === 0xda) return sizes === 1;
     i += 2 + b[i + 2] * 256 + b[i + 3];
   }
@@ -31,6 +32,13 @@ export async function photoAvatar(file) {
   x.fillStyle = '#fff'; x.fillRect(0, 0, 128, 128); x.imageSmoothingQuality = 'high';
   x.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, 128);
   return toAvatar(c);
+}
+// A photo made smaller for sending, without its hidden details. The original stays as it is.
+export async function photoToSend(file) {
+  const img = await load(file), k = Math.min(1, 1600 / Math.max(img.width, img.height)), [c, x] = canvas(Math.max(1, Math.round(img.width * k)), Math.max(1, Math.round(img.height * k)));
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height); img.close();
+  for (let q = 0.82; q > 0.2; q -= 0.15) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b && (b.size < 900000 || q < 0.4)) return { bytes: new Uint8Array(await b.arrayBuffer()), x: c.width, y: c.height }; }
+  throw new Error('That photo couldn’t be prepared.');
 }
 export const COLORS = [['Peach', '#ffd9b8'], ['Mint', '#cfe8d5'], ['Sky', '#c9dcff'], ['Rose', '#ffd0dc'], ['Lilac', '#e3d6ff'], ['Lemon', '#fff0b3'], ['Aqua', '#bfeeee'], ['Stone', '#d9dbe8'], ['Night', '#2b3050']];
 // Only emoji from 2018 or earlier, so older phones can draw them too.

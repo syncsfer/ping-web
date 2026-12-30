@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>The SendBloc Protocol, version 1.1</title>
+<title>The SendBloc Protocol, version 1.2</title>
 <link rel="icon" type="image/png" href="sendbloc-icon.png">
 <link rel="apple-touch-icon" href="sendbloc-icon.png">
 <style>
@@ -79,7 +79,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
   <div class="page-header">
     <h1 class="page-title">The SendBloc Protocol</h1>
     <p class="page-subtitle">How SendBloc delivers messages and calls without accounts, phone numbers, or a message server of its own.</p>
-    <div class="page-meta"><span>Version 1.1</span><span>Published December 30, 2026</span></div>
+    <div class="page-meta"><span>Version 1.2</span><span>Published December 30, 2026</span></div>
   </div>
   <div class="content-card">
     <h2>What it is</h2>
@@ -138,7 +138,16 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     </ul>
     <p>A secret chat exists only on the two devices that opened it. It does not appear on other devices and cannot be restored. Someone who has the 12 words could still start a new secret chat in that person's name, which is why each secret chat has its own safety code. Someone who copies the keys from an unlocked device could read messages sent after that until the chat is ended.</p>
 
-    <h2>8. Safety codes</h2>
+    <h2>8. Photos, voice messages, and files</h2>
+    <ul>
+      <li>Each file gets its own random key and is locked with AES-256-GCM before it leaves the device. The key and the file's name travel only inside the encrypted message, or inside the secret chat it was sent in.</li>
+      <li>The file is cut into pieces of 23,000 bytes, the last one filled up to that size. Each piece goes to a mailbox of its own, worked out from the key, on up to three relays.</li>
+      <li>The receiving app checks the whole file against a fingerprint in the signed message.</li>
+      <li>Photos are redrawn before sending, which removes hidden details such as where they were taken. Files are sent exactly as they are.</li>
+    </ul>
+    <p>Relays can see that pieces were stored or fetched, when, how many, and from which IP address, so they can estimate a file's size. They cannot see what it is, its name, or who it is for. Pieces are marked to expire after 30 days. Deleting a file you sent for everyone also asks the relays to drop its pieces, though they do not have to.</p>
+
+    <h2>9. Safety codes</h2>
     <p>Two people can compare a 40-digit code made from both people's wallet and ML-KEM keys. If it matches, nobody has swapped a key or a contact code.</p>
 
     <h2>What it does not do</h2>

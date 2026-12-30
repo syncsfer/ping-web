@@ -257,6 +257,9 @@ export function eraseEvent(k, ids) {
   const ev = { pubkey: signerPub(k), created_at: Math.floor(Date.now() / 1000), kind: 5, tags: [...ids.map(id => ['e', id]), ['k', String(GIFT_WRAP)]], content: '' }, h = eventHash(ev);
   return { id: bytesToHex(h), ...ev, sig: bytesToHex(schnorr.sign(h, k)) };
 }
+// One piece of a file, already locked. All pieces of a file share a signing key, used for nothing else.
+export const wrapPiece = (k, box, ct) => envelope(hexToBytes(k), signerPub(k), box, ct, 30, 3);
+export const pieceOf = ev => unb64(ev.content).slice(1);
 export function sealQuick({ box, copy, k }) {
   const ePriv = k ? hexToBytes(k) : secp256k1.utils.randomPrivateKey();
   return envelope(ePriv, bytesToHex(schnorr.getPublicKey(ePriv)), box, concatBytes(filler(), unb64(copy)), 365, 3);

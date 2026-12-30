@@ -1,6 +1,6 @@
 // Runs the site plus three small local Nostr relays. Usage: npm run dev
 // Everything the relays see is available at /relay-log. POST /relay-stop/<n> takes one down.
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
+import http from 'node:http'; import { createRequire } from 'node:module'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws'; import { schnorr } from '@noble/curves/secp256k1'; import { sha256 } from '@noble/hashes/sha2'; import { bytesToHex } from '@noble/hashes/utils';
 const PORT = Number(process.env.PORT || 3000), log = [];
 const match = (f, e) => (!f.kinds || f.kinds.includes(e.kind)) && (!f['#p'] || e.tags.some(t => t[0] === 'p' && f['#p'].includes(t[1]))) && e.created_at >= (f.since || 0) && e.created_at <= (f.until || Infinity);
@@ -24,6 +24,9 @@ const relays = [1, 2, 3].map(n => {
   });
   return wss;
 });
+// The forwarder for alerts, with the push services replaced by a list at /push-log
+const wake = createRequire(import.meta.url)('../api/wake.js'), pushed = [];
+globalThis.fetch = async (url, o) => { pushed.push({ url, headers: o.headers, body: o.body.toString('base64') }); return { ok: !url.includes('gone'), status: url.includes('gone') ? 410 : 201 }; };
 const SITE = 'http://localhost:' + PORT;
 execFileSync('node', ['scripts/build.mjs'], { env: { ...process.env, SITE, RELAYS: [1, 2, 3].map(n => 'ws://localhost:' + (PORT + n)).join(',') } });
 const rules = JSON.parse(fs.readFileSync('vercel.json')).headers;
@@ -31,6 +34,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 http.createServer((q, r) => {
   const p = path.normalize(decodeURIComponent(new URL(q.url, 'http://x').pathname));
   if (p === '/relay-log') return r.end(JSON.stringify(log));
+  if (p === '/push-log') return r.end(JSON.stringify(pushed));
+  if (p === '/api/wake') { let d = ''; q.on('data', x => d += x); return q.on('end', () => { q.body = d ? JSON.parse(d) : null; r.status = c => { r.statusCode = c; return r; }; r.json = j => r.end(JSON.stringify(j)); wake(q, r); }); }
   if (p.startsWith('/relay-stop/')) { const w = relays[p.at(-1) - 1]; w.clients.forEach(c => c.terminate()); w.close(); return r.end(); }
   for (const x of rules) if (new RegExp('^' + x.source + '$').test(p)) for (const y of x.headers) r.setHeader(y.key, y.value.replace('wss:', 'ws:'));
   let f = path.join(process.cwd(), p.startsWith('/app') ? 'dist/test-web' + (process.env.PORT || '') : '', p); if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f += '/index.html';

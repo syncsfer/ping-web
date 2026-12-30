@@ -1,6 +1,8 @@
 import QR from 'qrcode';
 import * as C from './crypto.js';
-import { Chat, findOnce, MAX_GROUP } from './chat.js';
+import { Chat, findOnce, MAX_GROUP, REACTIONS } from './chat.js';
+import { canPush, stillOn, subscribe, unsubscribe } from './push.js';
+import { makeBackup, restoreBackup } from './backup.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
@@ -9,7 +11,7 @@ import { BLOCS, blocUrl, HUES, namedBloc } from './blocs.js';
 import { Calls, callsOn, canCallHere, MAX_CALL, readySound, ringing } from './call.js';
 import { alertAbout, alertNow, alertsOn, canAlert, clearAlerts, onAlertClick, turnOnAlerts } from './notify.js';
 import { TIMERS, isSecret } from './secret.js';
-import { canRecord, ending, MAX_FILE, MAX_VOICE, record, size } from './files.js';
+import { canRecord, ending, MAX_FILE, MAX_VOICE, record, size, VIDEO } from './files.js';
 
 const paintTheme = () => { const t = localStorage.theme; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; };
 paintTheme();
@@ -300,17 +302,17 @@ function claimWindow() {
 async function begin(phrase) {
   await claimWindow();
   if (vaultMode() !== 'device') await unlocked.set(phrase);
-  chat = new Chat(phrase, render); chat.onNew = onNew; chat.onMoved = showMoved;
+  chat = new Chat(phrase, render); chat.onNew = onNew; chat.onMoved = showMoved; chat.onWakeLeak = () => alertsWhenClosed(true).catch(() => {});
   calls = new Calls(chat, { change: renderCall, room: () => render(), say: toast, missed: p => { if (document.hidden || !document.hasFocus()) alertNow(p, 'Missed call' + alertName(p)); } });
   readySound();
   await chat.start();
-  render(); followLink();
+  render(); followLink(); checkWake().catch(() => {});
   if (localStorage.offered) offerQuick();
 }
 async function lock() { dropVoice(); closeMedia(); await calls.leave(); chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
 
 // Main screen
-let drafts = {}, finding = '';
+let drafts = {}, finding = '', focusOn = null; // the message being replied to or edited
 function render() {
   if (!chat) return;
   calls?.check();
@@ -342,15 +344,15 @@ function sidebar() {
     h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
       icon('My QR code', drawn(ICONS.qr), () => openSheet(share)), icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat())), icon('Settings', drawn(ICONS.gear), () => openSheet(settings))),
     isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'You’re a guest. Your chats exist only here and can be lost if this browser’s data is cleared.'), btn('Save account', saveAccount)),
-    !isGuest() && canAlert && !isExtension && ids.length > 0 && Notification.permission === 'default' && !localStorage.alertsAsked && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'Get an alert when a message arrives?'),
-      btn('Turn on', async () => { const on = await turnOnAlerts(); localStorage.alertsAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), btn('Not now', () => { localStorage.alertsAsked = 1; render(); })),
+    !isGuest() && canAlert && !isExtension && ids.length > 0 && Notification.permission === 'default' && !localStorage.alertsAsked && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
+      btn('Turn on', async () => { const on = await turnOnAlerts(); localStorage.alertsAsked = 1; render(); if (on && canPush) try { await alertsWhenClosed(true); } catch (e) { return toast(e.message); } toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), btn('Not now', () => { localStorage.alertsAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     ids.length > 0 && h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { id: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations', autocomplete: 'off', value: finding, oninput: e => { finding = e.target.value; render(); } })),
     h('div', { class: 'convs' }, ids.length ? found.length ? found.map(row) : h('p', { class: 'first muted' }, 'Nothing found.') : h('div', { class: 'first' }, h('p', {}, 'No conversations yet. Share your contact code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat())))));
 }
 // Show the new chat before saving, so nothing typed can go to the previous one.
 async function go(id) {
-  if (id !== view) { dropVoice(); closeMedia(); }
+  if (id !== view) { dropVoice(); closeMedia(); if (focusOn?.kind === 'edit') drafts[focusOn.m.conv] = ''; focusOn = null; }
   view = id; const saved = chat.openConv(id); render();
   if (chat.receipts && !localStorage.told && chat.convs[id]?.state === 'ok' && chat.msgs[id]?.some(m => C.isPub(m.from) && m.from !== chat.me.pub)) { localStorage.told = 1; toast('People can see when you’ve read their messages. You can turn this off in Settings.'); }
   if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
@@ -359,7 +361,10 @@ const deletedText = m => m.from === chat.me.pub ? 'You deleted a message' : `${m
 function messageMenu(m) {
   const group = m.conv.startsWith('g:'), all = chat.canDeleteForAll(m);
   const act = (f, done) => async () => { closeSheet(); await f.call(chat, m); toast(done); };
-  return { title: 'Message', body: [h('p', { class: 'quote' }, m.file ? textOf(m) : m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), m.file ? chat.convs[m.conv].state !== 'request' && btn('Save to this device', () => { closeSheet(); saveFile(m); }) : btn('Copy text', () => copy(m.text, 'Message')),
+  const can = chat.canChange(m), box = () => document.getElementById('text')?.focus();
+  return { title: 'Message', body: [can && h('div', { class: 'reacts', role: 'group', 'aria-label': 'React' }, REACTIONS.map(e => h('button', { type: 'button', 'aria-label': 'React with ' + e, 'aria-pressed': String(m.rx?.[chat.me.pub]?.e === e), onclick: () => { closeSheet(); chat.react(m, e); } }, e))),
+    h('p', { class: 'quote' }, m.file ? textOf(m) : m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), can && btn('Reply', () => { focusOn = { kind: 'reply', m }; closeSheet(); render(); box(); }), chat.canEdit(m) && btn('Edit', () => { focusOn = { kind: 'edit', m }; drafts[m.conv] = m.text; closeSheet(); render(); box(); }),
+    m.file ? chat.convs[m.conv].state !== 'request' && btn('Save to this device', () => { closeSheet(); saveFile(m); }) : btn('Copy text', () => copy(m.text, 'Message')),
     all && btn(group ? 'Delete for everyone' : 'Delete for both of you', act(chat.deleteForAll, 'Deleted for ' + (group ? 'everyone' : 'both of you')), 'danger'),
     btn('Delete for me', act(chat.deleteForMe, 'Deleted for you'), 'danger'),
     h('p', { class: 'muted' }, all ? `It disappears from ${group ? 'the others’ apps' : 'their app'} the next time SendBloc connects there. They may already have read or copied it.` : m.from === chat.me.pub ? 'You can no longer delete this for others.' : 'Only the person who sent a message can delete it for others.')] };
@@ -384,6 +389,7 @@ const ICONS = { plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', back: 'M15.4 5.4 14 4l
   gear: 'M10.300 2h3.400l.5 2.700 1.700.7 2.300-1.500 2.400 2.400-1.500 2.300.7 1.700 2.700.5v3.400l-2.700.5-.7 1.700 1.500 2.300-2.400 2.400-2.300-1.500-1.700.7-.5 2.700h-3.400l-.5-2.700-1.700-.7-2.300 1.500-2.400-2.400 1.500-2.300-.7-1.700L1.500 14.200v-3.400l2.700-.5.7-1.700-1.500-2.300 2.400-2.400 2.300 1.500 1.700-.7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   clip: 'M16.500 6v11.500a4 4 0 0 1-8 0V5a2.500 2.500 0 0 1 5 0v10.500a1 1 0 0 1-2 0V6H10v9.500a2.500 2.500 0 0 0 5 0V5a4 4 0 0 0-8 0v12.500a5.500 5.500 0 0 0 11 0V6z', mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.900V21h2v-3.100A7 7 0 0 0 19 11z',
   play: 'M8 5v14l11-7z', pause: 'M7 5h3.500v14H7zm6.500 0H17v14h-3.500z', bin: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.500l-1-1h-5l-1 1H5v2h14z', file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.500L18.500 9z',
+  reply: 'M10 9V5l-7 7 7 7v-4.100c5 0 8.500 1.600 11 5.100-1-5-4-10-11-11z', pen: 'M3 17.250V21h3.750L17.810 9.940l-3.750-3.750zM20.710 7.040a1 1 0 0 0 0-1.410l-2.340-2.340a1 1 0 0 0-1.410 0l-1.830 1.830 3.750 3.750z',
   tick: 'M9.500 17.600 4 12.100l1.400-1.400 4.100 4.100L18.100 6l1.400 1.400z', ticks: 'M7.500 17.600 2 12.100l1.400-1.400 4.100 4.100L16.100 6l1.400 1.400zm5.500 0-1.700-1.700 1.400-1.400.3.300L21.600 6 23 7.400z' };
 const hour = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 function dayName(ts) { const d = new Date(ts), t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() !== t.getFullYear() && { year: 'numeric' }) }); }
@@ -467,11 +473,34 @@ function renderCall() {
 }
 async function countCameras() { if (cameras || !calls.cur?.eye) return; cameras = 1; try { cameras = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').length; } catch {} if (cameras > 1) renderCall(); }
 addEventListener('beforeunload', e => { if (calls?.cur?.since) e.preventDefault(); });
-// Photos, voice messages and files
-const textOf = m => !m.file ? m.text || '' : m.file.kind === 'photo' ? 'Photo' : m.file.kind === 'voice' ? 'Voice message' : m.file.n;
+const writer = m => m.from === chat.me.pub ? 'yourself' : personName(m.from);
+// The text comes from our own copy, never from the reply, so nobody can put words in someone's mouth.
+function quoted(m) {
+  const was = chat.find(m.re.of, m.re.id), here = was?.conv === m.conv && !was.deleted;
+  return h('button', { type: 'button', class: 'quoted', disabled: !here, onclick: () => { const el = document.querySelector(`[data-id="${CSS.escape(m.re.of + m.re.id)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('found'); setTimeout(() => el.classList.remove('found'), 1500); } } },
+    h('b', {}, m.re.of === chat.me.pub ? 'You' : personName(m.re.of)), h('span', {}, here ? textOf(was).slice(0, 160) : was?.deleted ? 'Deleted message' : 'Earlier message'));
+}
+function reactions(m) {
+  const by = {}; for (const [p, r] of Object.entries(m.rx || {})) if (r.e) (by[r.e] ||= []).push(p);
+  const all = Object.entries(by); if (!all.length) return null;
+  return h('span', { class: 'rx' }, all.map(([e, who]) => { const mine = who.includes(chat.me.pub); return h('button', { type: 'button', class: mine ? 'my' : '', title: who.map(p => p === chat.me.pub ? 'You' : personName(p)).join(', '), 'aria-label': `${e} ${who.length}. ${mine ? 'Remove yours' : 'Add yours'}`, onclick: () => chat.react(m, e) }, e, who.length > 1 && h('small', {}, String(who.length))); }));
+}
+// Alerts while SendBloc is closed
+async function alertsWhenClosed(on) {
+  if (!on) { await unsubscribe(); return chat.setWake(null); }
+  const token = await subscribe(C.newId()); if (!token) throw new Error('Alerts are blocked. Allow notifications for SendBloc in your browser or device settings.');
+  localStorage.alerts = 'on'; await chat.setWake(token);
+}
+// Browsers sometimes replace or drop the address alerts go to.
+async function checkWake() {
+  if (!canPush || !chat.waker || await stillOn(chat.waker)) return;
+  if (Notification.permission === 'granted') await alertsWhenClosed(true); else await chat.setWake(null);
+}
+// Photos, voice messages, videos and files
+const textOf = m => !m.file ? m.text || '' : m.file.kind === 'photo' ? 'Photo' : m.file.kind === 'video' ? 'Video' : m.file.kind === 'voice' ? 'Voice message' : m.file.n;
 const media = new Map(); // what the open conversation shows: sender + message id -> { url, img, sound }
 let rec = null, starting = false, recTick;
-const mediaKey = m => m.from + m.id, mimeOf = f => f.kind === 'photo' ? 'image/jpeg' : f.kind === 'voice' ? f.t : 'application/octet-stream'; // files never open inside the page
+const mediaKey = m => m.from + m.id, mimeOf = f => f.kind === 'photo' ? 'image/jpeg' : f.kind === 'voice' || f.kind === 'video' ? f.t : 'application/octet-stream'; // files never open inside the page
 function closeMedia() { for (const x of media.values()) { x.sound?.pause(); if (x.url) URL.revokeObjectURL(x.url); } media.clear(); }
 async function loadMedia(m) {
   const key = mediaKey(m); if (media.has(key)) return;
@@ -505,11 +534,14 @@ function fileBubble(m) {
     const toggle = () => { if (!s) return get(); if (on) return s.pause(); for (const o of media.values()) if (o !== x) o.sound?.pause(); s.play().catch(() => toast('This browser can’t play it. Save it from the message’s menu instead.')); };
     return h('div', { class: 'voice', 'data-file': key, 'data-ready': ready }, h('button', { type: 'button', class: 'play', 'aria-label': on ? 'Pause' : 'Play voice message', onclick: toggle }, drawn(on ? ICONS.pause : ICONS.play)), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${played(m, x)}%` })), h('span', { class: 'state' }, state || clock(f.d)));
   }
+  if (f.kind === 'video') return h('button', { type: 'button', class: 'doc', 'data-file': key, 'aria-label': 'Play video', onclick: () => !wait && moving == null && playVideo(m) }, h('span', { class: 'play' }, drawn(ICONS.play)), h('span', {}, h('b', {}, 'Video'), h('span', { class: 'state' }, state || size(f.s) + (f.have ? '' : ' · Tap to load'))));
   return h('button', { type: 'button', class: 'doc', 'data-file': key, onclick: () => !wait && moving == null && saveFile(m) }, drawn(ICONS.file, 28), h('span', {}, h('b', {}, f.kind === 'photo' ? 'Photo' : f.n), h('span', { class: 'state' }, state || size(f.s) + (m.from === chat.me.pub ? '' : ' · Tap to save'))));
 }
 async function saveFile(m) {
   let bytes; try { bytes = await chat.getFile(m); } catch (e) { return toast(e.message); }
-  const name = ending(m.file), type = mimeOf(m.file);
+  return saveAs(bytes, ending(m.file), mimeOf(m.file));
+}
+async function saveAs(bytes, name, type) {
   // On phones the share menu is where "Save Image" and "Save to Files" are.
   if (matchMedia('(pointer:coarse)').matches && navigator.canShare) {
     const file = new File([bytes], name, { type });
@@ -518,19 +550,27 @@ async function saveFile(m) {
   const url = URL.createObjectURL(new Blob([bytes], { type })), a = h('a', { href: url, download: name });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
+async function playVideo(m) {
+  let bytes; try { bytes = await chat.getFile(m); } catch (e) { return toast(e.message); }
+  if (view !== m.conv) return;
+  const url = URL.createObjectURL(new Blob([bytes], { type: mimeOf(m.file) })), v = h('video', { class: 'full', src: url, controls: true, playsinline: true, autoplay: true, onerror: () => { v.replaceWith(h('p', {}, 'This browser can’t play this video. Save it and open it in another app.')); } });
+  for (const x of media.values()) x.sound?.pause();
+  openSheet(() => ({ title: 'Video', body: [v, btn('Save to this device', () => saveFile(m), 'primary')] })); sheet.classList.add('wide'); sheet.addEventListener('close', () => { v.pause(); URL.revokeObjectURL(url); });
+}
 function viewPhoto(m, x) { openSheet(() => ({ title: 'Photo', body: [h('img', { class: 'full', src: x.url, alt: '' }), btn('Save to this device', () => saveFile(m), 'primary')] })); sheet.classList.add('wide'); }
 // Shows what is about to be sent, so nothing goes out by mistake.
 async function offerFile(conv, file) {
   let photo = null, url = null;
   if (/^image\/(?!gif|svg)/.test(file.type)) try { photo = await photoToSend(file); } catch {}
   if (view !== conv) return;
-  if (!photo && file.size > MAX_FILE) return toast(`Files can be up to 5 MB. This one is ${size(file.size)}.`);
-  const send = async (kind, bytes, more) => { closeSheet(); try { await chat.sendFile(conv, kind, bytes, more); } catch (e) { toast(e.message); } };
-  const whole = async () => send('file', new Uint8Array(await file.arrayBuffer()), { n: file.name });
+  if (!photo && file.size > MAX_FILE) return toast(`Files can be up to 20 MB. This one is ${size(file.size)}.`);
+  const on = focusOn?.kind === 'reply' && focusOn.m.conv === conv ? { id: focusOn.m.id, of: focusOn.m.from } : null, film = VIDEO.includes(file.type);
+  const send = async (kind, bytes, more) => { closeSheet(); if (on) focusOn = null; try { await chat.sendFile(conv, kind, bytes, more, on); } catch (e) { toast(e.message); } };
+  const whole = async () => send(film ? 'video' : 'file', new Uint8Array(await file.arrayBuffer()), { n: file.name, ...(film && { t: file.type }) });
   if (photo) url = URL.createObjectURL(new Blob([photo.bytes], { type: 'image/jpeg' }));
   openSheet(() => photo ? { title: 'Send photo', body: [h('img', { class: 'full', src: url, alt: 'The photo you chose' }), h('p', { class: 'muted' }, `Made smaller, ${size(photo.bytes.length)}. Hidden details, such as where it was taken, are removed.`), btn('Send photo', () => send('photo', photo.bytes, { x: photo.x, y: photo.y }), 'primary'),
       file.size <= MAX_FILE && [btn('Send the original file', whole), h('p', { class: 'muted' }, 'The original can include where and when it was taken.')]] }
-    : { title: 'Send file', body: [h('p', { class: 'doc still' }, drawn(ICONS.file, 28), h('span', {}, h('b', {}, file.name), size(file.size))), h('p', { class: 'muted' }, 'Sent exactly as it is, with any hidden details it contains.'), btn('Send file', whole, 'primary')] });
+    : { title: film ? 'Send video' : 'Send file', body: [h('p', { class: 'doc still' }, drawn(ICONS.file, 28), h('span', {}, h('b', {}, file.name), size(file.size))), h('p', { class: 'muted' }, 'Sent exactly as it is, with any hidden details it contains, such as where a video was filmed.' + (file.size > 4e6 ? ' This can take a minute or two. Keep SendBloc open until it’s sent.' : '')), btn(film ? 'Send video' : 'Send file', whole, 'primary')] });
   if (url) sheet.addEventListener('close', () => URL.revokeObjectURL(url));
 }
 async function startVoice(conv) {
@@ -558,16 +598,17 @@ function conversation() {
   const send = async () => {
     const box = document.getElementById('text'), text = box.value.trim();
     if (!text) return;
-    try { const p = chat.send(id, text); drafts[id] = ''; box.value = ''; render(); await p; } catch (e) { drafts[id] = text; render(); toast(e.message); }
+    const on = focusOn; focusOn = null;
+    try { const p = on?.kind === 'edit' ? chat.edit(on.m, text) : chat.send(id, text, on && { re: { id: on.m.id, of: on.m.from } }); drafts[id] = ''; box.value = ''; render(); await p; } catch (e) { drafts[id] = text; render(); toast(e.message); }
   };
   const secret = isSecret(id), pick = h('input', { type: 'file', hidden: true, 'aria-label': 'Choose a photo or file', onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) offerFile(id, f); } });
   const bubble = (m, i, all) => {
     const prev = all[i - 1], fresh = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString(), day = fresh && h('p', { class: 'day' }, h('span', {}, dayName(m.ts)));
     if (m.notice || m.deleted) return [day, h('p', { class: 'notice' }, m.notice ? noticeText(m.notice) : deletedText(m))];
     const mine = m.from === chat.me.pub, next = !fresh && prev.from === m.from && !prev.notice && !prev.deleted && m.ts - prev.ts < 5 * 60000; // follows on from the one above
-    return [day, h('div', { class: 'msg' + (mine ? ' mine' : '') + (next ? ' next' : '') },
-    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.file ? fileBubble(m) : h('p', {}, m.text),
-    h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : [m.x && drawn(ICONS.timer, 13), hour(m.ts), mine && ticks(receipt(m))], h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, drawn(ICONS.dots, 16))))]; };
+    return [day, h('div', { class: 'msg' + (mine ? ' mine' : '') + (next ? ' next' : ''), 'data-id': m.from + m.id },
+    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.file ? fileBubble(m) : h('p', {}, m.text), reactions(m),
+    h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : [m.x && drawn(ICONS.timer, 13), m.ed && 'Edited · ', hour(m.ts), mine && ticks(receipt(m))], h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, drawn(ICONS.dots, 16))))]; };
   const forget = label => btn(label, async () => { await chat.secrets.remove(id); view = null; render(); }, c.state === 'request' ? 'danger' : '');
   const compose = secret && c.state === 'asking' ? h('div', { class: 'request' }, h('p', { role: 'status' }, `Waiting for ${convName(id)} to accept. They need the latest version of SendBloc. You can start writing once they do.`), forget('Cancel'))
     : secret && c.state === 'request' ? h('div', { class: 'request' }, h('p', {}, `${convName(id)} wants to start a secret chat. It will exist only on this device and theirs. Your 12 words can’t bring it back.`), btn('Accept', () => chat.secrets.accept(id), 'primary'), forget('Decline'))
@@ -583,15 +624,17 @@ function conversation() {
       h('textarea', { id: 'text', rows: 1, maxlength: 8000, placeholder: secret ? 'Secret message' : 'Encrypted message', 'aria-label': 'Message', value: drafts[id] || '',
         oninput: e => { drafts[id] = e.target.value; e.target.form.classList.toggle('typed', !!e.target.value.trim()); grow(e.target); },
         onpaste: e => { const f = e.clipboardData?.files[0]; if (f) { e.preventDefault(); offerFile(id, f); } },
-        onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
+        onkeydown: e => { if (e.key === 'Escape' && focusOn) return document.querySelector('.on button')?.click(); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit', 'aria-label': 'Send', title: 'Send' }, drawn(ICONS.send)),
       canRecord && !isExtension && h('button', { class: 'btn primary send talk', type: 'button', 'aria-label': 'Record a voice message', title: 'Record a voice message', onclick: () => startVoice(id) }, drawn(ICONS.mic)));
+  if (focusOn?.m.deleted) focusOn = null;
+  const about1 = focusOn && c.state === 'ok' && h('div', { class: 'on' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { if (focusOn.kind === 'edit') drafts[id] = ''; focusOn = null; render(); document.getElementById('text')?.focus(); }));
   const canSend = compose.classList.contains('compose');
   return h('main', { class: 'chat' + (secret ? ' secret' : ''), ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
     h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
     ongoing(id),
     h('div', { class: 'log' }, h('div', { class: 'messages', 'data-conv': id, role: 'log', onscroll: () => { jumpable(); nearby(); } }, h('p', { class: 'sealed' }, drawn(ICONS.lock, 14), secret ? 'Every message has its own key, deleted once it’s read. Nobody can open old messages with your 12 words.' : 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)),
-      icon('Newest messages', drawn(ICONS.down), () => { const l = document.querySelector('.messages'); l.scrollTo({ top: l.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }, 'jump')), compose);
+      icon('Newest messages', drawn(ICONS.down), () => { const l = document.querySelector('.messages'); l.scrollTo({ top: l.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }, 'jump')), about1, compose);
 }
 
 // Sheets
@@ -767,7 +810,7 @@ function settings() {
     h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'),
     h('h3', {}, 'Opening SendBloc'), h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
     h('h3', {}, 'Appearance'), h('div', { class: 'pair chips', role: 'radiogroup', 'aria-label': 'Appearance' }, [['', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, name]) => h('label', {}, h('input', { type: 'radio', name: 'theme', checked: (localStorage.theme || '') === v, onchange: () => { if (v) localStorage.theme = v; else localStorage.removeItem('theme'); paintTheme(); } }), h('span', {}, name)))),
-    quickSettings(), notifications(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “I already have a wallet”, and use quick login or your 12 words. Messages from the last 30 days sync across. Names you gave people, blocks and secret chats don’t.'),
+    quickSettings(), notifications(), backups(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “I already have a wallet”, and use quick login or your 12 words. Messages from the last 30 days sync across. Names you gave people, blocks and secret chats don’t. A backup brings back everything except secret chats.'),
     form([vaultMode() === 'password' && field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })], 'Show my 12 words', async f => {
       const p = await openVault(f.get('pw')); reveal.replaceChildren(...phraseList(p));
     }), reveal,
@@ -787,22 +830,38 @@ function settings() {
     h('p', { class: 'muted' }, 'If someone gets your 12 words, they can read messages still stored on relays, except in secret chats. Relays are asked to delete after 30 days but may not. This is beta software and has not had an independent security audit.'),
     h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn(isGuest() ? 'End guest session and erase chats' : 'Remove account from this device', removeAccount, 'danger')] };
 }
+function backups() {
+  const state = h('p', { class: 'muted', role: 'status' }, localStorage.backupAt ? 'Last backup: ' + new Date(+localStorage.backupAt).toLocaleDateString() : 'No backup from this device yet.'), files = h('input', { type: 'checkbox' });
+  const pick = h('input', { type: 'file', hidden: true, 'aria-label': 'Choose a backup', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; state.textContent = 'Restoring…'; try { const n = await restoreBackup(chat, f); state.textContent = n ? `Restored ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Everything in this backup is already here.'; } catch (x) { state.textContent = x.message; } } });
+  const save = async e => {
+    const b = e.currentTarget; b.disabled = true; state.textContent = 'Making your backup…';
+    try { const blob = await makeBackup(chat, files.checked, n => { state.textContent = `Making your backup… ${Math.round(n * 100)}%`; }); await saveAs(blob, `sendbloc-${new Date().toISOString().slice(0, 10)}.backup`, 'application/octet-stream'); localStorage.backupAt = Date.now(); state.textContent = `Backup made, ${size(blob.size)}. Keep it somewhere safe.`; }
+    catch (x) { state.textContent = x.message; } b.disabled = false;
+  };
+  return [h('h3', {}, 'Backup'), h('p', { class: 'muted' }, 'Relays keep messages for about 30 days. A backup file brings back older chats, names and blocks on a new device. Only your 12 words can open it. Secret chats are never included.'),
+    isGuest() ? h('p', {}, 'Save your account first. A backup needs its 12 words.') : [h('label', { class: 'opt' }, files, h('span', {}, 'Include photos and files', h('small', {}, 'Makes the backup larger.'))), btn('Save a backup', save), btn('Restore from a backup', () => pick.click()), pick, state]];
+}
 async function removeAccount() {
   if (!confirm(isGuest() ? 'Erase this guest identity and its chats? They can’t be recovered.' : `Erase your account and message history from this device? You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`)) return;
   // Signing out comes first, so that nothing can leave the account behind on a shared computer.
-  await calls.leave(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
+  await calls.leave(); if (chat.waker) await unsubscribe(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
   await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; location.reload();
 }
 const choice = (label, note, on, change) => h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: on, onchange: e => change(e.target) }), h('span', {}, label, h('small', { class: 'muted' }, note)));
 const notifications = () => [h('h3', {}, 'Notifications'),
   canAlert && choice('Alert me about new messages', isExtension ? 'Chrome also checks once a minute while SendBloc is closed, even with alerts off.' : 'Works while SendBloc is open in a tab or window, even in the background.', alertsOn(), async box => {
-    if (!box.checked) localStorage.alerts = 'off';
+    if (!box.checked) { localStorage.alerts = 'off'; if (chat.waker) await alertsWhenClosed(false); }
     else if (!await turnOnAlerts()) { box.checked = false; toast('Notifications are blocked. Allow them for this site in your browser’s settings.'); return; }
     await chat.save(); openSheet(settings);
   }),
   alertsOn() && choice('Show who it’s from', 'Names can then appear on your lock screen. Alerts never include the message.', localStorage.alertNames === 'on', box => { localStorage.alertNames = box.checked ? 'on' : 'off'; }),
-  !isExtension && h('p', { class: 'muted' }, (isApple ? 'iPhone and iPad pause SendBloc when you leave it, so alerts can’t arrive until you open it again.' : 'There are no alerts once SendBloc is fully closed. The Chrome extension can still alert you then, as long as Chrome is open.') + ' Alerts to a closed app need a server that knows when you get messages, and there isn’t one here.'),
-  canCallHere && [h('h3', {}, 'Calls'), choice('Allow voice and video calls', 'Only people and groups you’ve accepted can call you, and only while SendBloc is open. Everyone in a call can see your IP address.', callsOn(), box => { localStorage.calls = box.checked ? 'on' : 'off'; render(); })],
+  canPush && choice('Also when SendBloc is closed', 'The people you’ve accepted and the members of your groups can then send your device an alert. It says only “New message” or “Incoming call”. The company behind your browser or phone, such as Google or Apple, and our forwarder can see that an alert was sent and when, but not what it’s about.', !!chat.waker, async box => {
+    try { await alertsWhenClosed(box.checked); } catch (e) { box.checked = false; return toast(e.message); }
+    openSheet(settings);
+  }),
+  !isExtension && !canPush && h('p', { class: 'muted' }, isApple ? 'To get alerts on iPhone or iPad, add SendBloc to your Home Screen and open it from there.' : 'This browser can’t show alerts while SendBloc is closed.'),
+  !isExtension && choice('Alert others when I message or call', 'For people who’ve asked for alerts. Our forwarder sees your IP address and which device to alert, and keeps no record.', localStorage.wakeOthers !== 'off', box => { localStorage.wakeOthers = box.checked ? 'on' : 'off'; }),
+  canCallHere && [h('h3', {}, 'Calls'), choice('Allow voice and video calls', 'Only people and groups you’ve accepted can call you. Your device rings while SendBloc is open, or shows an alert if you’ve turned that on. Everyone in a call can see your IP address.', callsOn(), box => { localStorage.calls = box.checked ? 'on' : 'off'; render(); })],
   h('h3', {}, 'Read receipts'), choice('Send read receipts', 'People see when you’ve read their messages, and you see when they’ve read yours. If you turn this off, you won’t see theirs either.', chat.receipts, box => { localStorage.receipts = box.checked ? 'on' : 'off'; render(); })];
 function onNew(conv) {
   if (!document.hidden && (document.hasFocus() || view === conv)) return;

@@ -1,7 +1,8 @@
-// Alerts for messages that arrive while SendBloc is running but not being looked at. They're made on this device:
-// no push service is involved, so nobody learns when you get messages. They never contain message text.
+// Alerts for messages that arrive while SendBloc is running but not being looked at. They're made on this device and never
+// contain message text. Alerts for when it's closed are in push.js and are turned on separately.
 import { isApple, isExtension } from './platform.js';
-export const canAlert = isExtension || (!isApple && 'Notification' in window && 'serviceWorker' in navigator);
+import { canPush } from './push.js';
+export const canAlert = isExtension || ((!isApple || canPush) && 'Notification' in window && 'serviceWorker' in navigator);
 export const mayAlert = () => canAlert && (isExtension || Notification.permission === 'granted');
 export const alertsOn = () => mayAlert() && localStorage.alerts !== 'off';
 export async function turnOnAlerts() {
@@ -27,14 +28,14 @@ export function alertNow(conv, message) { if (alertsOn()) { target = conv; retur
 async function display(message) {
   try {
     if (isExtension) chrome.notifications.create(ID, { type: 'basic', iconUrl: 'icon-128.png', title: 'SendBloc', message });
-    else await (await navigator.serviceWorker.ready).showNotification('SendBloc', { body: message, tag: ID, renotify: true, icon: '/app/icon-192.png' });
+    else await (await navigator.serviceWorker.ready).showNotification('SendBloc', { body: message, tag: ID, renotify: true, icon: '/app/icon-192.png' }).then(async () => { for (const n of await (await navigator.serviceWorker.ready).getNotifications({ tag: 'push' })) n.close(); });
   } catch {}
 }
 export async function clearAlerts() {
   waiting = []; clearTimeout(timer);
   try {
     if (isExtension) chrome.notifications.clear(ID);
-    else for (const n of await (await navigator.serviceWorker?.getRegistration('/app/'))?.getNotifications({ tag: ID }) || []) n.close();
+    else for (const n of await (await navigator.serviceWorker?.getRegistration('/app/'))?.getNotifications() || []) n.close();
   } catch {}
 }
 export function onAlertClick(open) {

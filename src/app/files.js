@@ -6,9 +6,11 @@ import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, randomBytes, utf8ToBytes } from '@noble/hashes/utils';
 import * as C from './crypto.js';
 
-export const MAX_FILE = 5 * 1024 * 1024, PIECE = 23000; // some relays refuse events above 32 KB
+export const MAX_FILE = 20 * 1024 * 1024, PIECE = 23000; // some relays refuse events above 32 KB
 export const MAX_VOICE = 300, SMALL = 1536 * 1024; // photos and voice messages up to this size are collected without asking
 export const canRecord = !!globalThis.MediaRecorder && !!navigator.mediaDevices?.getUserMedia;
+const LARGE = 230; // pieces. Files above this are kept on two relays instead of three
+export const VIDEO = ['video/mp4', 'video/quicktime', 'video/webm'];
 const VOICE = ['audio/mp4', 'audio/webm', 'audio/ogg'], VOICE_BYTES = 32000;
 const piecesOf = size => Math.ceil(size / PIECE), derive = (key, info) => hkdf(sha256, key, undefined, 'sendbloc/file/v1/' + info, 32);
 const label = (i, of) => utf8ToBytes(i + '/' + of);
@@ -28,12 +30,13 @@ export function readFile(f) {
   const base = { k: f.k, s: f.s, h: f.h };
   if (f.kind === 'photo' && whole(f.x, 4096) && whole(f.y, 4096)) return { kind: 'photo', ...base, x: f.x, y: f.y };
   if (f.kind === 'voice' && VOICE.includes(f.t) && whole(f.d, MAX_VOICE + 5)) return { kind: 'voice', ...base, t: f.t, d: f.d };
+  if (f.kind === 'video' && VIDEO.includes(f.t)) return { kind: 'video', ...base, t: f.t, n: fileName(f.n) };
   return { kind: 'file', ...base, n: fileName(f.n) };
 }
 export const size = n => n < 1000 ? n + ' bytes' : n < 1e6 ? Math.round(n / 1000) + ' KB' : (n / 1e6).toFixed(1) + ' MB';
 export const ending = f => f.kind === 'photo' ? 'photo.jpg' : f.kind === 'voice' ? 'voice.' + { 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg' }[f.t] : f.n;
 // Shown by versions of SendBloc that can't open files yet.
-export const oldText = f => ({ photo: 'Photo', voice: 'Voice message', file: 'File: ' + f.n })[f.kind] + ' (update SendBloc to open it)';
+export const oldText = f => ({ photo: 'Photo', voice: 'Voice message', video: 'Video', file: 'File: ' + f.n })[f.kind] + ' (update SendBloc to open it)';
 export const describe = (kind, bytes, more) => ({ kind, k: C.b64(randomBytes(32)), s: bytes.length, h: bytesToHex(sha256(bytes)), ...more });
 
 async function each(n, at, job) {
@@ -44,20 +47,21 @@ async function each(n, at, job) {
 // sent collects the signing key and event ids, so that the pieces can be erased from the relays later.
 export async function upload(pool, f, bytes, sent, moved, stopped) {
   const key = C.unb64(f.k), lock = derive(key, 'key'), of = piecesOf(f.s); let n = 0;
-  await each(of, 4, async i => {
-    if (stopped()) return;
+  const done = new Set(sent.done); n = done.size; // carries on where a broken upload stopped
+  await each(of, of > LARGE ? 8 : 4, async i => {
+    if (stopped() || done.has(i)) return;
     const piece = new Uint8Array(PIECE); piece.set(bytes.subarray(i * PIECE, (i + 1) * PIECE));
     const ev = C.wrapPiece(sent.k, boxOf(key, i), await C.encrypt(lock, piece, label(i, of)));
     sent.ids.push(ev.id);
     for (let tries = 0; ; tries++) {
-      try { await pool.store(ev); break; } catch (e) { if (tries >= (e.message === 'No connection.' ? 1 : 3) || stopped()) throw e; await wait(4000 * 2 ** tries); } // public relays limit how fast we may go
+      try { await pool.store(ev, of > LARGE ? 2 : 3, i); break; } catch (e) { if (tries >= (e.message === 'No connection.' ? 1 : 3) || stopped()) throw e; await wait(4000 * 2 ** tries); } // public relays limit how fast we may go
     }
-    moved(++n / of);
+    (sent.done ||= []).push(i); moved(++n / of);
   });
 }
 export async function download(pool, f, moved) {
   const key = C.unb64(f.k), lock = derive(key, 'key'), of = piecesOf(f.s), out = new Uint8Array(of * PIECE); let n = 0;
-  await each(of, 4, async i => {
+  await each(of, of > LARGE ? 8 : 4, async i => {
     const got = await pool.collect({ kinds: [1059], '#p': [boxOf(key, i)] }, i, async ev => {
       const b = await C.decrypt(lock, C.pieceOf(ev), label(i, of)); if (b.length !== PIECE) throw new Error('Bad piece'); return b;
     });

@@ -80,7 +80,7 @@ export class Secrets {
     chat.convs[conv] = { name: '', peer, mine: 1, unread: 0, state: 'asking', at: Date.now() };
     this.all[id] = { ...keep, early: [] };
     await this.save(id); await chat.save();
-    this.tellParts(peer, id, 'ask', pay);
+    this.tellParts(peer, id, 'ask', pay); chat.wakeUp([peer]);
     chat.onChange(); return conv;
   }
   async accept(conv) {
@@ -110,9 +110,11 @@ export class Secrets {
   async box(m) {
     if (m.box) return m.box; // trying again sends the same thing
     const id = m.conv.slice(2), keys = this.all[id]; if (!keys?.out) throw new Error('This secret chat has ended.');
-    m.box = await lock(keys, id, { text: m.text, ...(m.x && { x: m.x }), ...(m.file && { file: wire(m.file) }) });
+    m.box = await lock(keys, id, { text: m.text, ...(m.x && { x: m.x }), ...(m.file && { file: wire(m.file) }), ...(m.re && { re: m.re }) });
     await this.save(id); return m.box;
   }
+  // Reactions and edits, locked like any other secret message.
+  async change(conv, body) { const id = conv.slice(2), keys = this.all[id]; if (!keys?.out) return; const box = await lock(keys, id, body); await this.save(id); this.tell(this.chat.convs[conv].peer, id, 'msg', box); }
   join(s, k, { i, of, d }) {
     if (!(Number.isInteger(i) && Number.isInteger(of) && i >= 0 && i < of && of <= 3) || typeof d !== 'string' || d.length > PART) return null;
     const p = (s.parts ||= {})[k] ||= {}; p[i] = d;
@@ -164,9 +166,11 @@ export class Secrets {
     const chat = this.chat, id = conv.slice(2), keys = this.all[id];
     if (!keys?.into || chat.seen.has(e.from + e.id)) return;
     const b = await unlock(keys, id, e);
-    if (typeof b.text === 'string' && b.text.length <= MAX_TEXT && !chat.wiped[e.from + e.id]) {
+    if (b.react || b.edit) await chat.takeChange(e.from, e.ts, b, conv);
+    else if (typeof b.text === 'string' && b.text.length <= MAX_TEXT && !chat.wiped[e.from + e.id]) {
       const msg = { id: e.id, conv, from: e.from, text: b.text, ts: Math.min(e.ts, Date.now()), status: 'sent' };
       const file = readFile(b.file); if (file) msg.file = file;
+      const re = chat.readReply(b.re); if (re) msg.re = re;
       if (e.ts > msg.ts) msg.at = e.ts;
       if (TIMERS.some(t => t[0] && t[0] === b.x)) msg.x = b.x;
       if (!(msg.x && msg.ts + msg.x * 1000 < Date.now())) await chat.keep(msg, e.ts);

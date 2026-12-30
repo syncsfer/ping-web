@@ -1,6 +1,7 @@
 import { isEvent } from './crypto.js';
 // Independent public Nostr relays. None is run by SendBloc and any one of them is enough to deliver.
 export const DEFAULT_RELAYS = __RELAYS__;
+const GAP = DEFAULT_RELAYS[0].startsWith('ws:') ? 5 : 140; // between pieces of files: about 7 a second to each relay
 const STRICT = ['wss://relay.damus.io']; // allows only a few events a minute
 export const customRelays = () => { try { return JSON.parse(localStorage.relays || '[]'); } catch { return []; } };
 export const allRelays = () => [...new Set([...DEFAULT_RELAYS, ...customRelays()])];
@@ -81,22 +82,23 @@ export class Pool {
     try { await Promise.any(jobs.map(async j => { const r = await j; if (!r.ok) throw r; })); }
     catch { const why = (await Promise.all(jobs)).map(r => r.why); throw new Error(why.every(w => w === 'not connected' || w === 'disconnected') ? 'No connection.' : 'No relay accepted it.'); }
   }
-  // The relays to use for files, best first. One that asked us to slow down is left alone for a while, and one that is
-  // known to be strict comes last, so that files don't use up what ordinary messages need.
-  forFiles() { return this.relays.filter(r => r.up && !(r.rest > Date.now())).sort((a, b) => STRICT.includes(a.url) - STRICT.includes(b.url)); }
-  // Stores one piece of a file on up to three relays. Resolves once two have it, or one if that's all there is.
-  async store(ev) {
+  // The relays to use for files. One that asked us to slow down is left alone for a while. A strict one is used only if there
+  // is no other, so that files don't use up what ordinary messages need.
+  forFiles() { const up = this.relays.filter(r => r.up), easy = up.filter(r => !STRICT.includes(r.url)); return (easy.length ? easy : up).filter(r => !(r.rest > Date.now())); }
+  // Stores one piece of a file on two or three relays, taking turns. Resolves once two have it, or one if that's all there is.
+  async store(ev, copies = 3, turn = 0) {
     for (let i = 0; i < 25 && !this.up; i++) await new Promise(r => setTimeout(r, 200));
     if (!this.up) throw new Error('No connection.');
-    const list = this.forFiles(), want = Math.min(2, list.length); let good = 0, busy = 0;
+    const all = this.forFiles(), list = all.map((_, i) => all[(i + turn) % all.length]);
+    const want = Math.min(2, list.length); let good = 0, busy = 0;
     if (!want) throw new Error('The relays are busy.');
     await new Promise((ok, no) => {
       const more = () => {
-        while (busy < 3 - good && list.length) { busy++; send(list.shift()); }
+        while (busy < copies - good && list.length) { busy++; send(list.shift()); }
         if (good >= want || (!busy && good)) ok(); else if (!busy) no(new Error('The relays are busy.'));
       };
       const send = async r => {
-        const at = r.slot = Math.max(Date.now(), (r.slot || 0) + 125); // at most 8 a second each
+        const at = r.slot = Math.max(Date.now(), (r.slot || 0) + GAP);
         await new Promise(go => setTimeout(go, at - Date.now()));
         const a = r.rest > Date.now() ? { ok: false } : await r.publish(ev, 40000);
         if (a.ok) good++; else if (/rate|slow|ban|too many|larger|size/i.test(a.why || '')) r.rest = Date.now() + 60000;

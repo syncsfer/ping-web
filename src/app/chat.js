@@ -5,9 +5,11 @@ import { shareWithBackground } from './platform.js';
 import { validAvatar } from './images.js';
 import { namedBloc } from './blocs.js';
 import * as F from './files.js';
+import { readToken, wake } from './push.js';
 import { Secrets, isSecret } from './secret.js';
 
 export const MAX_GROUP = C.MAX_GROUP;
+export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉'], EDIT_FOR = 86400000;
 const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
 const MAX_REQUESTS = 200; // from strangers, waiting to be accepted
 const now = () => Math.floor(Date.now() / 1000);
@@ -42,6 +44,11 @@ export class Chat {
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
     this.secrets = new Secrets(this);
+    this.later = {};    // reactions and edits that arrived before their message
+    this.wakes = {};    // person -> device -> how to alert it while SendBloc is closed there
+    this.waker = null;   // the same for this device, if alerts are on
+    this.wakeSent = {}; // person -> which one of ours they were given
+    this.woke = {};     // person -> when we last alerted them
     this.moving = {};   // files on their way: sender + message id -> how much is done
     this.missed = {};   // files that couldn't be collected -> why
     this.queue = Promise.resolve(); this.lastActivity = this.opened = Date.now();
@@ -67,7 +74,7 @@ export class Chat {
     this.watchPeople();
     await this.secrets.expire();
     this.pool = new Pool({
-      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepInvite(); this.keepQuick(); this.flush(); },
+      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepWake(); this.keepInvite(); this.keepQuick(); this.flush(); },
       onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); for (const k in this.missed) if (this.missed[k] === 'No connection.') delete this.missed[k]; this.collectFiles(); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
@@ -87,7 +94,7 @@ export class Chat {
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent });
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
@@ -134,6 +141,8 @@ export class Chat {
     if (b.sec) return this.secrets.take(m, mine);
     if (b.read) return this.takeRead(m, mine);
     if (b.del) return this.takeDelete(m, mine);
+    if (b.react || b.edit) return this.takeChange(m.from, m.ts, b);
+    if (b.wake) return this.takeWake(m, mine);
     if (b.call) return this.onCall?.(m, mine);
     if (b.party) return this.onParty?.(m, mine);
     if (b.join || b.nojoin) return this.takeJoin(m, mine);
@@ -163,7 +172,7 @@ export class Chat {
     if (mine) c.state = 'ok';
     if (c.state === 'request' && this.msgs[conv]?.length >= 100) return;
     const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Math.min(m.ts, Date.now()), status: 'sent' };
-    const file = F.readFile(b.file); if (file) msg.file = file;
+    const file = F.readFile(b.file), re = this.readReply(b.re); if (file) msg.file = file; if (re) msg.re = re;
     if (m.ts > msg.ts) msg.at = m.ts; // their clock is ahead of ours; receipts use their time
     await this.keep(msg, m.ts);
     this.watchPeople();
@@ -176,6 +185,7 @@ export class Chat {
     const looking = this.active === conv && this.visible;
     if (from !== this.me.pub && !looking && !(this.told[conv]?.[from] >= sent)) { c.unread++; if (sent > this.opened - 5 * 60000) this.onNew?.(conv); }
     if (looking) this.readSoon();
+    const waiting = this.later[from + msg.id]; if (waiting) { delete this.later[from + msg.id]; for (const w of waiting) this.applyChange(msg, w.from, w.ts, w.b); this.saveSoon(); }
     await this.db.put('m:' + from + msg.id, msg);
     this.onChange();
     if (msg.file) this.collectFiles();
@@ -205,7 +215,11 @@ export class Chat {
   }
   moved(m, n) { this.moving[m.from + m.id] = n; this.onMoved?.(m, n); }
   // Asks the relays to drop the pieces of a file we sent. Most do, but none has to.
-  eraseFile(m) { const s = m.sent; if (!s?.ids.length) return; delete m.sent; for (let i = 0; i < s.ids.length; i += 50) this.pool?.publish(C.eraseEvent(s.k, s.ids.slice(i, i + 50))).catch(() => {}); }
+  async eraseFile(m) {
+    const s = m.sent; if (!s) return; delete m.sent;
+    if (!s.ids.length && m.id) { const kept = await this.db.getFile('ids:' + m.id).catch(() => null); if (kept) { s.ids = JSON.parse(new TextDecoder().decode(kept)); await this.db.delFile('ids:' + m.id); } }
+    for (let i = 0; i < s.ids.length; i += 100) { await this.pool?.publish(C.eraseEvent(s.k, s.ids.slice(i, i + 100))).catch(() => {}); await new Promise(r => setTimeout(r, 200)); }
+  }
   crowded(from) { return this.convs[from]?.state !== 'ok' && Object.values(this.convs).filter(c => c.state === 'request').length >= MAX_REQUESTS; }
   // Duplicates and junk are recorded too, so they aren't counted as new later.
   saveSoon() { this.saveTimer ||= setTimeout(() => { this.saveTimer = 0; this.save().catch(() => {}); }, 300); }
@@ -249,10 +263,84 @@ export class Chat {
   }
   // Deleting. Only the person who sent a message can delete it for others: the sender comes from the signature,
   // never from the request. Anyone can remove any message from their own devices.
+  readReply(re) { return re && typeof re.id === 'string' && re.id.length <= 64 && C.isPub(re.of) ? { id: re.id, of: re.of } : null; }
+  find(from, id) { for (const l of Object.values(this.msgs)) { const m = l.find(x => x.id === id && x.from === from); if (m) return m; } return null; }
+  // Everyone else who has the messages of a conversation
+  audience(conv) { const c = this.convs[conv]; return conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [c.peer || conv]; }
+  // Reactions and edits. Each is a small message of its own that names the message it changes.
+  canChange(m) { return !m.deleted && !m.notice && m.status === 'sent' && this.convs[m.conv]?.state === 'ok'; }
+  canEdit(m) { return this.canChange(m) && m.from === this.me.pub && !m.file && m.ts > Date.now() - EDIT_FOR; }
+  async change(m, b) {
+    this.applyChange(m, this.me.pub, Date.now(), b); await this.db.put('m:' + m.from + m.id, m); this.onChange();
+    if (isSecret(m.conv)) await this.secrets.change(m.conv, b); else this.post([...this.audience(m.conv), this.me.pub], b);
+  }
+  async react(m, e) { if (this.canChange(m)) await this.change(m, { react: { id: m.id, of: m.from, e: m.rx?.[this.me.pub]?.e === e ? '' : e } }); }
+  async edit(m, text) {
+    if (!text || text === m.text) return;
+    if (!this.canEdit(m)) throw new Error('This message can no longer be edited.');
+    if (text.length > MAX_TEXT) throw new Error(`Messages can be up to ${MAX_TEXT} characters.`);
+    await this.change(m, { edit: { id: m.id, text } });
+  }
+  applyChange(m, from, ts, b) {
+    if (m.deleted || m.notice) return false;
+    if (b.react) {
+      if (b.react.e !== '' && !REACTIONS.includes(b.react.e) || m.rx?.[from]?.t >= ts) return false;
+      (m.rx ||= {})[from] = { e: b.react.e, t: ts }; return true;
+    }
+    if (from !== m.from || m.file || typeof b.edit.text !== 'string' || !b.edit.text || b.edit.text.length > MAX_TEXT || m.ed >= ts || ts - (m.at || m.ts) > EDIT_FOR + 3600000) return false;
+    m.text = b.edit.text; m.ed = ts; return true;
+  }
+  // secret: the secret chat it came through. It can only change messages of that chat, and others can't.
+  async takeChange(from, ts, b, secret) {
+    const r = b.react || b.edit, of = b.react ? r.of : from, mine = from === this.me.pub, state = this.convs[from]?.state;
+    if (typeof r.id !== 'string' || r.id.length > 64 || !C.isPub(of) || state === 'blocked' || this.wiped[of + r.id]) return;
+    const m = this.find(of, r.id);
+    if (!m) {
+      if (secret || !mine && !this.people().includes(from)) return;
+      const list = this.later[of + r.id] ||= [];
+      if (list.length < 40) list.push({ from, ts, b: b.react ? { react: r } : { edit: r } });
+      const all = Object.keys(this.later); if (all.length > 500) delete this.later[all[0]];
+      return this.saveSoon();
+    }
+    if (secret ? m.conv !== secret : isSecret(m.conv) || !mine && !this.audience(m.conv).includes(from)) return;
+    if (this.applyChange(m, from, ts, b)) { await this.db.put('m:' + m.from + m.id, m); this.onChange(); }
+  }
+
+  // Alerts for when SendBloc is closed. Our wake token goes to everyone we've accepted and everyone in our groups.
+  wakers() { const s = new Set(); for (const [id, c] of Object.entries(this.convs)) if (!isSecret(id) && c.state === 'ok') for (const p of this.audience(id)) if (this.convs[p]?.state !== 'blocked') s.add(p); return [...s]; }
+  async setWake(token) {
+    const old = this.waker, had = Object.keys(this.wakeSent); this.waker = token; this.wakeSent = {};
+    if (old) this.post(had.filter(p => this.convs[p]?.state !== 'blocked'), { wake: { id: old.id, off: 1 } });
+    await this.save(); this.keepWake();
+  }
+  keepWake() {
+    if (!this.waker || !this.online) return;
+    const to = this.wakers().filter(p => this.wakeSent[p] !== this.waker.id); if (!to.length) return;
+    for (const p of to) this.wakeSent[p] = this.waker.id;
+    this.post(to, { wake: this.waker }); this.saveSoon();
+  }
+  takeWake(m, mine) {
+    if (mine || !this.people().includes(m.from)) return;
+    const w = m.body.wake, all = this.wakes[m.from] ||= {}, id = String(w.id);
+    if (all[id]?.t >= m.ts) return;
+    if (w.off) all[id] = { t: m.ts }; else { const token = readToken(w); if (token) all[id] = { ...token, t: m.ts }; }
+    const ids = Object.keys(all).sort((a, b) => all[b].t - all[a].t); for (const x of ids.slice(8)) delete all[x];
+    this.saveSoon();
+  }
+  // Alerts people who asked for it. At most one alert every 15 seconds each, except for calls.
+  wakeUp(people, call = false) {
+    if (localStorage.wakeOthers === 'off') return;
+    for (const p of people) {
+      const all = this.wakes[p]; if (!all || !call && this.woke[p] > Date.now() - 15000) continue;
+      if (!call) this.woke[p] = Date.now();
+      for (const w of Object.values(all).filter(w => w.e).slice(-5)) wake(w, call).then(r => { if (r === 'gone') { all[w.id] = { t: w.t }; this.saveSoon(); } }).catch(() => {});
+    }
+  }
+
   canDeleteForAll(m) { const c = this.convs[m.conv]; return m.from === this.me.pub && !m.deleted && !m.notice && c?.state === 'ok'; }
   async deleteForAll(m) {
     if (!this.canDeleteForAll(m)) return;
-    const c = this.convs[m.conv], others = m.conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [c.peer || m.conv];
+    const others = this.audience(m.conv);
     this.post(isSecret(m.conv) ? others : [...others, this.me.pub], { del: { id: m.id } });
     this.eraseFile(m);
     await this.wipe(m.from, m.id, true);
@@ -278,7 +366,7 @@ export class Chat {
     const key = 'm:' + from + id, list = Object.values(this.msgs).find(l => l.some(x => x.from === from && x.id === id)), m = list?.find(x => x.from === from && x.id === id);
     if (m) {
       if (m.file) { delete m.file; delete m.sent; await this.db.delFile(from + id); }
-      m.text = ''; m.deleted = true; delete m.error; if (m.status === 'failed') m.status = 'sent';
+      delete m.rx; delete m.re; delete m.ed; m.text = ''; m.deleted = true; delete m.error; if (m.status === 'failed') m.status = 'sent';
       if (mark) await this.db.put(key, m); else { list.splice(list.indexOf(m), 1); m.dropped = true; await this.db.del(key); }
       this.recount(m.conv);
     }
@@ -549,12 +637,12 @@ export class Chat {
     this.flushing = false;
   }
 
-  async sendFile(conv, kind, bytes, more) {
+  async sendFile(conv, kind, bytes, more, re) {
     if (!bytes.length) throw new Error('That file is empty.');
-    if (bytes.length > F.MAX_FILE) throw new Error('Files can be up to 5 MB.');
+    if (bytes.length > F.MAX_FILE) throw new Error('Files can be up to 20 MB.');
     const file = F.describe(kind, bytes, more), id = C.newId();
     try { await this.db.putFile(this.me.pub + id, bytes); } catch { throw new Error('There isn’t enough space on this device.'); }
-    file.have = 1; await this.send(conv, F.oldText(file), { id, file, sent: { k: C.newSigner(), ids: [] } });
+    file.have = 1; await this.send(conv, F.oldText(file), { id, file, sent: { k: C.newSigner(), ids: [] }, ...(re && { re }) });
   }
   async send(conv, text, more) {
     if (text.length > MAX_TEXT) throw new Error(`Messages can be up to ${MAX_TEXT} characters.`);
@@ -587,8 +675,10 @@ export class Chat {
       if (this.stopped) return;
       await this.db.put(key, m);
       if (!m.file.up) return this.onChange();
+      // Kept apart from the message, because a large file has hundreds of pieces.
+      await this.db.putFile('ids:' + m.id, new TextEncoder().encode(JSON.stringify(sent.ids))); m.sent = { k: sent.k, ids: [] }; await this.db.put(key, m);
     }
-    const extra = m.file && !secret ? { file: F.wire(m.file) } : {};
+    const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }) };
     let body; try { if (secret) body = { sec: { id: m.conv.slice(2), k: 'msg', ...await this.secrets.box(m) } }; } catch (e) { m.status = 'failed'; m.error = e.message; return this.onChange(); }
     body ||= c.g ? { text: m.text, ...extra, g: C.packGroup(c.g) } : group ? { text: m.text, ...extra, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, ...extra, peer: m.conv };
     const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [c.peer || m.conv];
@@ -602,7 +692,7 @@ export class Chat {
         const av = this.avatarFor(to);
         await this.pool.publish(await this.seal(to, this.boxFor(to), { id: m.id, ts: m.ts, body: av ? { ...body, av } : body }));
         if (av) { this.avSent[to] = { t: av.t, at: now() }; this.saveSoon(); }
-        m.done.push(to);
+        m.done.push(to); if (to !== this.me.pub) this.wakeUp([to]);
       }
       m.status = 'sent'; delete m.done; delete m.box;
     } catch (e) { m.status = 'failed'; m.error = e.message; }
@@ -617,12 +707,12 @@ export class Chat {
   async update(conv, patch) {
     const c = Object.assign(this.convs[conv], patch), pass = c.pass;
     if (patch.state === 'ok') { c.accepted = 1; delete c.pass; if (pass && c.g) await this.changeGroup(conv, { members: c.members.filter(p => !c.gone.includes(p)), h: [...c.g.h, pass] }); }
-    if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); if (patch.state === 'ok') this.collectFiles(); }
+    if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); if (patch.state === 'ok') { this.collectFiles(); this.keepWake(); } }
   async clear(conv) {
     for (const m of this.msgs[conv] || []) { await this.db.del('m:' + m.from + m.id); if (m.file) { m.deleted = true; await this.db.delFile(m.from + m.id); } }
     delete this.msgs[conv];
   }
-  async block(conv) { for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id); if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.update(conv, { state: 'blocked', unread: 0 }); }
+  async block(conv) { for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id); if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.update(conv, { state: 'blocked', unread: 0 }); if (this.wakeSent[conv]) this.onWakeLeak?.(); }
   async erase() { this.stop(); await this.queue; await this.db.destroy(); }
 }
 function validGroup(g) {

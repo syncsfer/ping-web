@@ -10,7 +10,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ── TOAST ──
 function toast(msg, type='info') {
   document.querySelectorAll('.sb-toast').forEach(t => t.remove());
-  const c = { success:'#00d68f', error:'#e74c3c', info:'#627eea' };
+  const c = { success:'#1f8a5b', error:'#e74c3c', info:'#627eea' };
   const el = document.createElement('div');
   el.className = 'sb-toast';
   el.style.cssText = `position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--surface,#fff);border:1px solid var(--border,#eee);border-radius:14px;padding:12px 20px;box-shadow:0 8px 30px rgba(0,0,0,.12);z-index:999;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;animation:fadeUp .3s ease`;
@@ -27,7 +27,7 @@ document.addEventListener('keydown', e => {
 });
 const contacts = [
   { n:'Maya', a:'sb1q4k...5f8a', c:'#627eea,#3b5998' },
-  { n:'Leo', a:'sb1q8z...9c3v', c:'#00d68f,#00a86e' },
+  { n:'Leo', a:'sb1q8z...9c3v', c:'#00a874,#007a52' },
   { n:'Nora', a:'sb1q3e...7d6x', c:'#f7931a,#e2820e' },
   { n:'Sam', a:'sb1q5c...7l2e', c:'#0052ff,#003dcf' },
 ];
@@ -183,27 +183,8 @@ function toggleEmojiPicker() {
 }
 function closeEmojiPicker() { $('#sbEmoji')?.remove(); document.removeEventListener('click', emojiOutside); }
 function emojiOutside(e) { if (!e.target.closest('#sbEmoji') && !e.target.closest('.card-msg-action')) closeEmojiPicker(); }
-// ── 8. NAV TABS (Message / Explore / Contacts / Groups) ──
-$$('.nav-tab').forEach(t => {
-  t.addEventListener('click', () => {
-    $$('.nav-tab').forEach(x => x.classList.remove('active'));
-    t.classList.add('active');
-    const tab = t.textContent.trim();
-    if (tab === 'Message') { showSend(); $$('.card-tab')[0]?.click(); }
-    else if (tab === 'Explore') showExplore();
-    else if (tab === 'Contacts') showContacts();
-    else if (tab === 'Groups') showGroups();
-  });
-});
-function showExplore() {
-  hideFields();
-  injectCustom(`<div style="padding:40px 20px;text-align:center">
-    <div style="font-size:40px;margin-bottom:12px">🔍</div>
-    <div style="font-size:17px;font-weight:700;margin-bottom:6px">Explore</div>
-    <div style="font-size:14px;color:var(--text2);line-height:1.5">Discover trending wallets, active groups, and popular channels on SendBloc.</div>
-  </div>`);
-  const cta = $('#cardCta'); cta.className = 'card-cta card-cta-connect'; cta.textContent = 'Coming Soon'; cta.onclick = () => {};
-}
+// ── 8. DEMO PANELS ──
+function demoSend() { showSend(); $$('.card-tab')[0]?.click(); }
 function showContacts() {
   hideFields();
   injectCustom(`<div style="padding:12px">
@@ -219,12 +200,12 @@ function showContacts() {
     el.innerHTML = f.length ? f.map(cRow).join('') : '<div style="padding:20px;text-align:center;color:var(--text3);font-size:13px">No contacts found</div>';
     el.querySelectorAll('.sb-crow').forEach(r => r.addEventListener('click', () => {
       selectContact(r.dataset.n, r.dataset.a);
-      $$('.nav-tab')[0]?.click();
+      demoSend();
     }));
   });
   $('#sbCList')?.querySelectorAll('.sb-crow').forEach(r => r.addEventListener('click', () => {
     selectContact(r.dataset.n, r.dataset.a);
-    $$('.nav-tab')[0]?.click();
+    demoSend();
   }));
   const cta = $('#cardCta'); cta.className = 'card-cta card-cta-connect'; cta.textContent = '+ Add New Contact'; cta.onclick = () => { toast('In the app, paste a contact code or open an invite link', 'info'); };
 }
@@ -237,9 +218,9 @@ function cRow(c) {
 function showGroups() {
   hideFields();
   const groups = [
-    { n:'DeFi Devs', m:12, c:'#fc72ff,#ff2df1' },
+    { n:'DeFi Devs', m:12, c:'#9a72f5,#6a3fd4' },
     { n:'DAO Governance', m:8, c:'#627eea,#3b5998' },
-    { n:'Privacy Research', m:5, c:'#00d68f,#00a86e' },
+    { n:'Privacy Research', m:5, c:'#00a874,#007a52' },
   ];
   injectCustom(`<div style="padding:12px;display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto">
     ${groups.map(g => `<div class="sb-edge" style="display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border);cursor:pointer;transition:border-color .15s">
@@ -249,10 +230,10 @@ function showGroups() {
     </div>`).join('')}
   </div>`);
   const cta = $('#cardCta'); cta.className = 'card-cta card-cta-send'; cta.textContent = '+ Create New Group';
-  cta.onclick = () => { $$('.nav-tab')[0]?.click(); setTimeout(() => $$('.card-tab')[1]?.click(), 50); };
+  cta.onclick = () => { demoSend(); setTimeout(() => $$('.card-tab')[1]?.click(), 50); };
 }
 // ── 9. "VIEW ALL" TRENDING LINK ──
-$('.trending-link')?.addEventListener('click', e => { e.preventDefault(); $$('.nav-tab')[2]?.click(); });
+$('.trending-link')?.addEventListener('click', e => { e.preventDefault(); showContacts(); });
 // ── 10. TRENDING CARD CLICKS (fix group card) ──
 $$('.trending-card').forEach(card => {
   card.style.cursor = 'pointer';
@@ -260,30 +241,22 @@ $$('.trending-card').forEach(card => {
     const name = card.querySelector('.trending-name')?.textContent;
     const addr = card.querySelector('.trending-addr')?.textContent;
     if (addr?.includes('members')) {
-      $$('.nav-tab')[3]?.click(); // go to Groups
+      showGroups();
     } else if (name && addr) {
-      $$('.nav-tab')[0]?.click();
+      demoSend();
       setTimeout(() => selectContact(name, addr), 50);
     }
   });
 });
-// ── 11. MOBILE HAMBURGER ──
-$('.nav-mobile')?.addEventListener('click', () => {
-  let drawer = $('#sbMobileNav');
-  if (drawer) { drawer.remove(); return; }
-  drawer = document.createElement('div');
+// ── 11. MOBILE MENU ──
+$('.nav-mobile')?.addEventListener('click', e => {
+  const button = e.currentTarget, close = () => { $('#sbMobileNav')?.remove(); button.setAttribute('aria-expanded', 'false'); };
+  if ($('#sbMobileNav')) return close();
+  const drawer = document.createElement('div');
   drawer.id = 'sbMobileNav';
-  drawer.style.cssText = 'position:fixed;top:72px;left:0;right:0;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:0 8px 30px rgba(0,0,0,.08);z-index:99;padding:8px 16px;animation:fadeUp .15s ease;display:flex;flex-direction:column;gap:2px';
-  ['Message','Explore','Contacts','Groups'].forEach(t => {
-    const a = document.createElement('div');
-    a.textContent = t;
-    a.style.cssText = 'padding:12px 16px;border-radius:10px;font-size:15px;font-weight:500;cursor:pointer;transition:background .15s';
-    a.onmouseover = () => a.style.background = 'var(--bg-input)';
-    a.onmouseout = () => a.style.background = '';
-    a.onclick = () => { $$('.nav-tab').forEach((nt,i) => { if (nt.textContent.trim()===t) nt.click(); }); drawer.remove(); };
-    drawer.appendChild(a);
-  });
-  document.body.appendChild(drawer);
+  drawer.style.cssText = 'position:fixed;top:72px;left:12px;right:12px;background:var(--surface);border-radius:20px;box-shadow:0 12px 40px rgba(20,24,60,.18);z-index:99;padding:8px;display:grid';
+  $$('.nav-tab').forEach(t => { const a = t.cloneNode(true); a.style.cssText = 'padding:14px 16px;font-size:17px;color:var(--text)'; a.addEventListener('click', close); drawer.appendChild(a); });
+  document.querySelector('nav').after(drawer); button.setAttribute('aria-expanded', 'true');
 });
 // ── 12. DEMO BUTTON ──
 // Nothing here sends a message. The demo always ends by pointing at the real app.

@@ -30,7 +30,7 @@ globalThis.fetch = async (url, o) => { pushed.push({ url, headers: o.headers, bo
 const SITE = 'http://localhost:' + PORT;
 execFileSync('node', ['scripts/build.mjs'], { env: { ...process.env, SITE, RELAYS: [1, 2, 3].map(n => 'ws://localhost:' + (PORT + n)).join(',') } });
 const rules = JSON.parse(fs.readFileSync('vercel.json')).headers;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.zip': 'application/zip' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.zip': 'application/zip' };
 http.createServer((q, r) => {
   const p = path.normalize(decodeURIComponent(new URL(q.url, 'http://x').pathname));
   if (p === '/relay-log') return r.end(JSON.stringify(log));

@@ -2,7 +2,7 @@ import QR from 'qrcode';
 import * as C from './crypto.js';
 import { Chat, findOnce, MAX_GROUP } from './chat.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
-import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
+import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
 import { blocAvatar, COLORS, photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
 import { BLOCS, blocUrl, HUES, namedBloc } from './blocs.js';
@@ -92,13 +92,14 @@ function readPassword(f) {
 // Onboarding
 const card = (...kids) => show(h('div', { class: 'gate' }, h('div', { class: 'gate-card' }, h('img', { src: 'icon-192.png', alt: '', width: 56, height: 56 }), kids)));
 function welcome() {
+  if (!hasVault()) forgetQuick(); // left over if someone stopped halfway
   const needsInstall = isApple && !isInstalled, join = C.parseJoin(location.hash), link = join || invited(), who = invited() && (C.parseInvite(invited())?.u || invited().match(/&u=([a-z0-9_]+)/)?.[1]);
   const guest = btn(join ? 'Join as a guest' : link ? `Message ${who ? '@' + who : 'them'} as a guest` : 'Try it as a guest', async () => { guest.disabled = true; try { await startGuest(link); } catch (e) { guest.disabled = false; toast(e.message); } }, link ? 'primary' : '');
   card(h('h1', {}, join ? `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}` : link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Private messages, wallet to wallet'),
     h('p', {}, link ? 'Your messages are end-to-end encrypted. You don’t need an account, a phone number or an email.' : 'Your wallet address is your identity. No phone number and no email.'),
     link && [guest, h('hr'), h('p', { class: 'muted' }, 'Or use your own account:')],
-    needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create your account or log in there.'),
-    btn('Create account', createWallet, link ? '' : 'primary'), btn('Log in', restore), !link && guest);
+    needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create or open your wallet there.'),
+    btn('Create a new wallet', createWallet, link ? '' : 'primary'), btn('I already have a wallet', restore), !link && guest);
 }
 const invited = () => location.hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
 // A guest is an ordinary identity made without showing the 12 words, so replies and encryption work as usual.
@@ -115,19 +116,31 @@ async function startGuest(link) { // link: a contact code, or a parsed group lin
   catch (e) { openSheet(() => newChat(link)); toast(e.message); }
 }
 const isGuest = () => !!localStorage.guest;
+async function keepAccount() {
+  localStorage.removeItem('guest'); navigator.storage?.persist?.();
+  await chat.setProfile({ g: 0 }); closeSheet(); render(); toast('Account saved');
+}
 async function saveAccount() {
+  if (!canQuick()) return saveWithWords();
+  const phrase = await openVault();
+  openSheet(() => ({ title: 'Save your account', body: [h('p', {}, `Use ${quickName} to log back in whenever you need to. Your chats stay as they are.`),
+    btn(`Continue with ${quickName}`, async () => {
+      try { await turnOnQuick(phrase); } catch (e) { toast(e.message); return; }
+      openSheet(() => ({ title: 'Save your backup words', body: [h('p', {}, `You’ll log in with ${quickName}. If you ever lose access to that, these 12 words are the only other way in.`), form([phraseList(phrase), keptSafe()], 'Save account', async () => { chat.keepQuick(); await keepAccount(); })] }));
+    }, 'primary'), btn('Use 12 words only', () => { localStorage.quickAsked = 1; saveWithWords(); }), h('p', { class: 'muted' }, quickNote)] }));
+}
+async function saveWithWords() {
   const phrase = await openVault(), words = phrase.split(' '), ask = [2, 6, 10];
-  openSheet(() => ({ title: 'Save your account', body: [h('p', {}, 'Write down these 12 words. They’re the only way to get your chats and identity back if this device or browser loses them.'),
-    h('ol', { class: 'phrase' }, words.map(w => h('li', {}, w))),
-    btn('I wrote them down', () => openSheet(() => ({ title: 'Check your words', body: [form([
+  openSheet(() => ({ title: 'Save your account', body: [h('p', {}, 'Save these 12 words. They’re the only way to get your chats and identity back if this device or browser loses them.'),
+    phraseList(phrase),
+    btn('I saved them', () => openSheet(() => ({ title: 'Check your words', body: [form([
       ask.map(i => field(`Word ${i + 1}`, { name: 'w' + i, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' })), howToOpen(),
     ], 'Save account', async f => {
       for (const i of ask) if (f.get('w' + i).trim().toLowerCase() !== words[i]) throw new Error(`Word ${i + 1} doesn't match.`);
       const [how, pw] = readHow(f);
       await saveVault(how, phrase, pw); if (how !== 'device') await unlocked.set(phrase);
-      localStorage.removeItem('guest'); navigator.storage?.persist?.();
-      await chat.setProfile({ g: 0 }); closeSheet(); render(); toast('Account saved');
-    }), btn('Show the words again', saveAccount)] })), 'primary')] }));
+      await keepAccount();
+    }), btn('Show the words again', saveWithWords)] })), 'primary')] }));
 }
 // The website's download buttons open /app/#install. Browsers install the app themselves; there's no app store involved.
 let installPrompt = null, onPrompt = null;
@@ -136,7 +149,7 @@ function installScreen() {
   const mobile = isApple || /Android/.test(navigator.userAgent), steps = list => h('ol', { class: 'steps' }, list.map(s => h('li', {}, s)));
   const skip = btn(mobile ? 'Use it in the browser instead' : 'Open SendBloc in this browser', () => { history.replaceState(null, '', location.pathname); location.reload(); });
   if (isApple) return card(h('h1', {}, 'Get SendBloc on your iPhone or iPad'), steps(['Open this page in Safari, if it isn’t already.', 'Tap the Share button. If you don’t see it, tap ⋯ first.', 'Tap “Add to Home Screen”, then “Add”.', 'Open SendBloc from your Home Screen.']),
-    h('p', { class: 'muted' }, hasVault() ? 'The installed app starts empty. To use this account there, first save your 12 words, then choose “Log in”.' : 'Create your account in the installed app, because it doesn’t share data with Safari.'), skip);
+    h('p', { class: 'muted' }, hasVault() ? 'The installed app starts empty. To use this account there, first save your 12 words, then choose “I already have a wallet”.' : 'Create your account in the installed app, because it doesn’t share data with Safari.'), skip);
   const place = h('div', { class: 'plain' }), manual = [h('p', {}, 'If there’s no Install button here:'), steps(['Open this page in Chrome.', 'Tap the ⋮ menu.', 'Tap “Install app” or “Add to Home screen”.', 'Open SendBloc from your home screen.'])];
   const done = () => place.replaceChildren(h('p', { role: 'status' }, 'SendBloc is installing. You can then open it from your home screen or app list.'));
   const offer = onPrompt = () => place.replaceChildren(btn('Install SendBloc', async () => {
@@ -152,12 +165,28 @@ function installScreen() {
   }
   if (installPrompt) offer();
 }
+const phraseList = phrase => [h('ol', { class: 'phrase' }, phrase.split(' ').map(w => h('li', {}, w))), btn('Copy the 12 words', () => copy(phrase, '12 words')),
+  h('p', { class: 'muted' }, 'Paste them somewhere safe, such as a password manager, or write them on paper. Never send them to anyone. Whoever has them can read your messages.')];
+const keptSafe = () => h('label', { class: 'opt' }, h('input', { type: 'checkbox', name: 'safe', required: true }), h('span', {}, 'I’ve saved my 12 words somewhere safe'));
+// Where passkeys work, that's how people get back in, and the words are only a backup.
 function createWallet() {
-  const phrase = C.newPhrase(), words = phrase.split(' ');
-  card(h('h1', {}, 'Write down these 12 words'),
+  if (!canQuick()) return createWithWords();
+  const err = h('p', { class: 'error', role: 'alert' });
+  const go = btn(`Continue with ${quickName}`, async () => {
+    err.textContent = ''; go.disabled = true;
+    const phrase = C.newPhrase();
+    try { await turnOnQuick(phrase); } catch (e) { err.textContent = e.message; go.disabled = false; return; }
+    card(h('h1', {}, 'Save your backup words'), h('p', {}, `You’ll log in with ${quickName}. If you ever lose access to that, these 12 words are the only other way in.`), form([phraseList(phrase), keptSafe()], 'Finish', async () => { await finish(phrase, 'device'); await firstPicture(); }), btn('Back', async () => { await turnOffQuick(); welcome(); }));
+  }, 'primary');
+  card(h('h1', {}, 'Create a new wallet'), h('p', {}, `Use ${quickName} to log in, now and on your other devices. There’s no password to remember.`), go, err, btn('Use 12 words only', createWithWords), btn('Back', welcome), h('p', { class: 'muted' }, quickNote));
+}
+function createWithWords() {
+  if (canQuick()) localStorage.quickAsked = 1; // they've just chosen
+  const phrase = C.newPhrase();
+  card(h('h1', {}, 'Save these 12 words'),
     h('p', {}, 'They are the only way to get your account back or use it on another device. Nobody, including SendBloc, can recover them for you.'),
-    h('ol', { class: 'phrase' }, words.map(w => h('li', {}, w))),
-    btn('I wrote them down', () => confirmPhrase(phrase), 'primary'), btn('Back', welcome));
+    phraseList(phrase),
+    btn('I saved them', () => confirmPhrase(phrase), 'primary'), btn('Back', welcome));
 }
 function confirmPhrase(phrase) {
   const words = phrase.split(' '), ask = [2, 6, 10];
@@ -170,7 +199,7 @@ function confirmPhrase(phrase) {
   }), btn('Show the words again', () => createWalletAgain(phrase)));
 }
 function createWalletAgain(phrase) {
-  card(h('h1', {}, 'Your 12 words'), h('ol', { class: 'phrase' }, phrase.split(' ').map(w => h('li', {}, w))), btn('Continue', () => confirmPhrase(phrase), 'primary'));
+  card(h('h1', {}, 'Your 12 words'), phraseList(phrase), btn('Continue', () => confirmPhrase(phrase), 'primary'));
 }
 function restore() {
   const err = h('p', { class: 'error', role: 'alert' });
@@ -185,19 +214,22 @@ function restore() {
       await finish(phrase, 'device');
     } catch (e) { err.textContent = e.message; quick.disabled = false; }
   }, 'primary');
-  card(h('h1', {}, 'Log in'), canQuick() && [quick, err, h('p', { class: 'muted' }, 'This works if you turned on quick login before.'), h('hr')],
-    h('p', {}, (canQuick() ? 'Or enter' : 'Enter') + ' the 12 words you wrote down when you created your account. Please don’t use the phrase of a wallet that holds money.'), form([
+  const words = h('div', { class: 'plain', hidden: canQuick() }, h('p', {}, 'Enter the 12 words you saved when you created your wallet. Please don’t use the phrase of a wallet that holds money.'), form([
     field('Recovery phrase', { name: 'phrase', rows: 3, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }), howToOpen(),
   ], 'Log in', async f => {
     if (!C.validPhrase(f.get('phrase'))) throw new Error('That phrase isn’t valid. Check the spelling and order.');
+    forgetQuick(); // it may belong to another account
     await finish(C.cleanPhrase(f.get('phrase')), ...readHow(f));
-  }), btn('Back', () => hasVault() ? lockScreen() : welcome()));
+  }));
+  const show = btn('Use my 12 words', () => { show.hidden = true; words.hidden = false; words.querySelector('textarea').focus(); });
+  card(h('h1', {}, 'Welcome back'), canQuick() && [quick, err, show], words, btn('Back', () => hasVault() ? lockScreen() : welcome()));
 }
 // New accounts start as Bloc, in a color that comes from their key so people are easier to tell apart.
 // Not used when restoring: that would replace the picture the account already has.
 async function firstPicture(more = {}) {
   await chat.setProfile({ ...more, b: 'Bloc/' + parseInt(chat.me.pub.slice(-6), 16) % HUES.length });
 }
+const quickNote = 'This makes a passkey, which Apple, Google or your password manager can sync between your devices. Your 12 words are stored on the relays, encrypted so that only your passkey can open them. Anyone who can use your passkeys can log in as you.';
 function quickSheet() {
   return { title: 'Log back in faster?', body: [h('p', {}, `Use ${quickName} to log in again, here or on your other devices, without typing your 12 words.`),
     btn('Turn on quick login', async () => {
@@ -206,7 +238,7 @@ function quickSheet() {
         const saved = await chat.keepQuick(); closeSheet(); toast(saved ? 'Quick login is on' : 'Quick login will be ready once you’re connected');
       } catch (e) { toast(e.message); }
     }, 'primary'), btn('Not now', closeSheet),
-    h('p', { class: 'muted' }, 'This makes a passkey, which Apple, Google or your password manager can sync between your devices. Your 12 words are stored on the relays, encrypted so that only your passkey can open them. Anyone who can use your passkeys can log in as you.'),
+    h('p', { class: 'muted' }, quickNote),
     h('p', { class: 'muted' }, 'Keep your 12 words too. You’ll need them if you lose the passkey.')] };
 }
 // Offered once.
@@ -484,9 +516,9 @@ function settings() {
     h('div', { class: 'line' }, avatar(chat.me.pub), h('span', { class: 'grow' }, handle(chat.me.pub) || 'Your profile', h('small', {}, chat.username ? 'Username and picture' : 'Add a username and picture')), btn('Change', () => openSheet(picture))),
     h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'),
     h('h3', {}, 'Opening SendBloc'), h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
-    quickSettings(), notifications(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “Log in”, and use quick login or your 12 words. Messages from the last 30 days sync across. Names you gave people and blocks don’t.'),
+    quickSettings(), notifications(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “I already have a wallet”, and use quick login or your 12 words. Messages from the last 30 days sync across. Names you gave people and blocks don’t.'),
     form([vaultMode() === 'password' && field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })], 'Show my 12 words', async f => {
-      const p = await openVault(f.get('pw')); reveal.replaceChildren(h('ol', { class: 'phrase' }, p.split(' ').map(w => h('li', {}, w))));
+      const p = await openVault(f.get('pw')); reveal.replaceChildren(...phraseList(p));
     }), reveal,
     !isExtension && !isApple && [h('h3', {}, 'Chrome extension'), h('a', { class: 'btn', href: '/downloads/sendbloc-chrome.zip', download: true }, 'Download the extension')],
     blocked.length > 0 && [h('h3', {}, 'Blocked'), blocked.map(b => h('div', { class: 'line' }, h('span', { class: 'grow' }, convName(b)), btn('Unblock', async () => { await chat.update(b, { state: 'ok' }); openSheet(settings); })))],

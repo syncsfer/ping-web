@@ -53,6 +53,7 @@ async function myPasskey(phrase) {
   localStorage.passkey = C.b64(p.id);
   return p;
 }
+export const forgetQuick = () => { for (const k of ['quick', 'passkey', 'quickAsked']) localStorage.removeItem(k); };
 export const quickOn = () => !!localStorage.quick;
 export async function turnOnQuick(phrase) { localStorage.quick = JSON.stringify({ ...await C.quickCopy((await myPasskey(phrase)).key, phrase), at: 0 }); }
 export async function turnOffQuick() {

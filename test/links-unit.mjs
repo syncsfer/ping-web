@@ -1,0 +1,12 @@
+// The rules for named links, without a network.
+import assert from 'node:assert';
+globalThis.window = globalThis; globalThis.location = { protocol: 'https:', origin: 'https://www.sendbloc.com' }; globalThis.matchMedia = () => ({ matches: false });
+const C = await import('../src/app/crypto.js'), { Links, linkKey } = await import('../src/app/links.js'), who = () => C.identity(C.newPhrase()).pub, [p, q] = [who(), who()], now = Date.now();
+const make = () => { const c = { me: { pub: 'me' }, convs: {}, linkList: [], sent: [], post: (to, b) => c.sent.push(structuredClone(b)), save: async () => {}, saveSoon() {}, onChange() {}, update: async (id, x) => Object.assign(c.convs[id], x) }; c.links = new Links(c); return c; };
+const a = make(), A = a.links, one = await A.add({ name: ' One ', one: 1, in: true, x: 0 }), open = await A.add({ name: 'Shop', one: 0, in: false, x: now + 1000 });
+assert.equal(one.name, 'One'); assert.equal(A.arrive(p, one.k, now), 'in'); assert.equal(A.arrive(p, one.k, now), 'in'); assert.equal(A.arrive(q, one.k, now), 'shut'); assert(A.ended(one));
+assert.equal(A.arrive(p, open.k, now), 'ask'); assert.equal(A.arrive(q, open.k, now), 'ask'); assert.equal(A.arrive(q, open.k, now + 1001), 'shut'); assert.equal(A.arrive(q, 'f'.repeat(16), now), 'ask'); console.log('ok  a link for one person lets in one, and an ended link nobody');
+const b = make(); b.convs[p] = { state: 'request', came: one.k, cameAt: now }; b.convs[q] = { state: 'request', came: one.k, cameAt: now }; for (const m of [...a.sent].reverse()) await b.links.take(m.links); assert.equal(b.convs[p].state, 'ok'); assert.equal(b.convs[q].state, 'request'); assert.equal(b.links.live.length, 2);
+await A.end(open.k); const old = { ...open, at: Date.now() + 5000 }; await A.take([old]); assert.equal(A.arrive(p, open.k, now), 'shut'); assert(!A.live.some(l => l.k === open.k)); await b.links.take(a.sent.at(-1).links); assert.equal(b.links.arrive(p, open.k, now), 'shut'); console.log('ok  other devices agree, and a link that’s off stays off');
+const n = A.list.length; for (const bad of [null, 'x', [null], [{ k: 'zz', at: 1, name: 'x' }], [{ k: '0'.repeat(16), at: now + 9e9, name: 'x' }], [{ k: '0'.repeat(16), at: 1, name: '' }], [{ k: '0'.repeat(16), at: 1, name: 'x', x: 'soon' }]]) await A.take(bad); assert.equal(A.list.length, n);
+await assert.rejects(A.add({ name: ' ' })); assert.equal(linkKey('#add=sb1x&u=maya&k=0123456789abcdef&x=5'), '0123456789abcdef'); assert.equal(linkKey('#add=sb1x&k=0123456789abcdefa'), undefined); console.log('LINKS PASSED');

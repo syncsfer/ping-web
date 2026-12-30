@@ -4,6 +4,8 @@ import { Chat, findOnce, MAX_GROUP, REACTIONS } from './chat.js';
 import { canPush, once, stillOn, subscribe, unsubscribe, wake } from './push.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import { Identities, LASTS, MOST } from './identities.js';
+import { LINK_ENDS } from './links.js';
+import { design, drawingUrl, printMany, SIZES, TINTS, toPng } from './connect.js';
 import { makePlans } from './plans.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
@@ -701,8 +703,9 @@ function conversation() {
     : c.state === 'left' ? h('div', { class: 'request' }, h('p', {}, 'You’re no longer in this group.'), btn('Delete this chat', async () => { await chat.clear(id); view = null; render(); }))
     : c.state === 'joining' ? h('div', { class: 'request' }, h('p', { role: 'status' }, c.refused === 'full' ? `This group is full. Groups can have up to ${MAX_GROUP} people.` : c.refused ? 'This link no longer works. Ask for a new one.' : 'Asking to join. You’ll be let in automatically when the group’s admin has SendBloc open.'), btn('Cancel', async () => { await chat.leaveGroup(id); view = null; render(); }))
     : c.state === 'request'
-    ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), (chat.avatars[id]?.g ? 'Guest ' : '') + short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. ${chat.avatars[id]?.g ? 'They’re writing without an account. ' : ''}They won’t know you’ve seen this.`),
+    ? h('div', { class: 'request' }, h('p', {}, group ? 'You were added to this group by someone not in your contacts.' : `${[handle(id), (chat.avatars[id]?.g ? 'Guest ' : '') + short(id)].filter(Boolean).join(' · ')} isn’t in your contacts. ${chat.avatars[id]?.g ? 'They’re writing without an account. ' : ''}They won’t know you’ve seen this.`), cameFrom(id) && h('p', { class: 'muted' }, cameFrom(id)),
       btn('Accept', () => chat.update(id, { state: 'ok' }), 'primary'), btn('Block', async () => { await chat.block(id); view = null; render(); }, 'danger'))
+    : c.closed ? h('div', { class: 'request' }, h('p', { role: 'status' }, 'This link no longer works, so your message didn’t reach them. Ask them for a new one.'))
     : endedFor(id) ? h('div', { class: 'request' }, h('p', { role: 'status' }, `${convName(id)} used a temporary identity, and it has ended. New messages can’t reach them here.`))
     : rec?.conv === id ? recordingBar()
     : h('form', { class: 'compose' + (drafts[id]?.trim() ? ' typed' : ''), onsubmit: e => { e.preventDefault(); send(); } },
@@ -717,7 +720,7 @@ function conversation() {
   const about1 = focusOn && c.state === 'ok' && h('div', { class: 'replying' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { if (focusOn.kind === 'edit') drafts[id] = ''; focusOn = null; render(); document.getElementById('text')?.focus(); }));
   const canSend = compose.classList.contains('compose');
   return h('main', { class: 'chat' + (secret ? ' secret' : ''), ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
-    h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && !endedFor(id) && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
+    h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && !endedFor(id) && !c.closed && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
     ongoing(id), plans.strip(id),
     h('div', { class: 'log' }, h('div', { class: 'messages', 'data-conv': id, role: 'log', onscroll: () => { jumpable(); nearby(); } }, h('p', { class: 'sealed' }, drawn(ICONS.lock, 14), secret ? 'Every message has its own key, deleted once it’s read. Nobody can open old messages with your 12 words.' : 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)),
       icon('Newest messages', drawn(ICONS.down), () => { const l = document.querySelector('.messages'); l.scrollTo({ top: l.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }, 'jump')), about1, compose);
@@ -774,9 +777,47 @@ function share() {
     !u && btn('Get a shorter code', () => openSheet(picture), 'primary'),
     navigator.share && btn('Share invite', invite, u ? 'primary' : ''), btn('Copy invite link', () => copy(link, 'Link'), u && !navigator.share ? 'primary' : ''), btn('Copy code', () => copy(code, 'Code')),
     h('p', { class: 'muted' }, 'Give this to people you want to hear from. Apart from people you write to and members of your groups, nobody can find you without it, not even by your username.' + (u ? ' The short code stops working if you don’t open SendBloc for about 30 days. The QR code always works.' : '')),
-    btn('Scan someone else’s code', scan),
+    btn('Links and codes to print', () => openSheet(links)), btn('Scan someone else’s code', scan),
     u && h('details', {}, h('summary', {}, 'Permanent code'), h('p', { class: 'muted' }, 'Longer, but never expires.'), permanent, btn('Copy permanent code', () => copy(long, 'Code')))] };
 }
+// Named links and printed codes
+const linkUrl = l => { const u = chat.username, x = Math.min(l.x || Infinity, me.item?.until || Infinity); return `${SITE}/app/#add=${C.toCode(chat.me.pub)}${u ? '&u=' + u : ''}&k=${l.k}${x < Infinity ? '&x=' + x : ''}`; };
+const linkState = l => { const n = chat.links.people(l.k), x = Math.min(l.x || Infinity, me.item?.until || Infinity); return [l.one && l.who.length ? 'Used' : x <= Date.now() ? 'Ended' : [l.one ? 'For one person' : 'For anyone', x < Infinity && 'ends ' + ends(x)].filter(Boolean).join(', '), n > 0 && !l.one && (n === 1 ? '1 person' : n + ' people')].filter(Boolean).join(' · '); };
+function links() {
+  const list = chat.links.live;
+  return { title: 'Links and codes', body: [h('p', {}, 'Make a separate link for each person or place, so you can see where people came from and turn off one without the others.'),
+    list.length > 0 && h('div', { class: 'who-list' }, list.map(l => h('button', { type: 'button', class: 'conv who-row' + (chat.links.ended(l) ? ' over' : ''), onclick: () => openSheet(() => linkSheet(l.k)) }, h('span', { class: 'conv-main' }, h('b', {}, l.name), h('span', { class: 'conv-last' }, linkState(l)))))),
+    btn('New link', () => openSheet(() => newLink(false)), 'primary'), btn('New code to print', () => openSheet(() => newLink(true))), btn('Back', () => openSheet(share))] };
+}
+function newLink(paper) {
+  const chips = (name, title, list, on) => h('fieldset', { class: 'plain' }, h('legend', {}, title), h('div', { class: 'pair chips' }, list.map(([label, v], i) => h('label', {}, h('input', { type: 'radio', name, value: v, checked: i === on }), h('span', {}, label)))));
+  return { title: paper ? 'New code to print' : 'New link', body: [paper && h('p', {}, 'For business cards, a shop window, a vehicle, packages or event badges. People scan it and can write to you right away, even without an account.'),
+    me === home && paper && h('p', { class: 'muted' }, 'A printed code shows your address to everyone who scans it. For a business, an alias keeps it apart from your personal account.'),
+    form([field('Name', { name: 'n', required: true, maxlength: 40, autocomplete: 'off', placeholder: paper ? 'Shop window' : 'Flat viewing' }, 'Only you see this.'),
+      !paper && chips('one', 'Works for', [['One person', 1], ['Anyone', 0]], 0), chips('x', 'Ends after', LINK_ENDS, paper ? 0 : 2),
+      h('label', { class: 'opt' }, h('input', { type: 'checkbox', name: 'in', checked: !paper }), h('span', {}, 'Let them in without asking me', h('small', {}, 'They can message and call you right away. Otherwise their first message arrives as a request.')))], paper ? 'Continue' : 'Create link', async f => {
+      const x = +f.get('x'), l = await chat.links.add({ name: f.get('n'), one: !paper && +f.get('one'), in: !!f.get('in'), x: x ? Date.now() + x : 0 }); openSheet(() => paper ? printSheet(l.k) : linkSheet(l.k)); })] };
+}
+function linkSheet(k) {
+  const l = chat.links.find(k); if (!l || l.gone) return links();
+  const link = linkUrl(l), over = chat.links.ended(l), cv = !over && h('canvas', { class: 'qr', role: 'img', 'aria-label': 'QR code for this link' }); if (cv) QR.toCanvas(cv, link, { width: 240, margin: 2 });
+  const give = async () => { try { await navigator.share({ title: 'SendBloc', text: 'Message me on SendBloc', url: link }); } catch (e) { if (e.name !== 'AbortError') copy(link, 'Link'); } };
+  return { title: l.name, body: [cv, h('p', { role: 'status' }, linkState(l) + '.'), !over && [navigator.share && btn('Share link', give, 'primary'), btn('Copy link', () => copy(link, 'Link'), navigator.share ? '' : 'primary'), !l.one && btn('Print this code', () => openSheet(() => printSheet(k)))],
+    form([field('Name', { name: 'n', required: true, maxlength: 40, value: l.name, autocomplete: 'off' }), !over && h('label', { class: 'opt' }, h('input', { type: 'checkbox', name: 'in', checked: !!l.in }), h('span', {}, 'Let them in without asking me'))], 'Save', async f => { await chat.links.change(k, { name: f.get('n').trim(), ...(!over && { in: f.get('in') ? 1 : 0 }) }); openSheet(links); toast('Saved'); }),
+    btn(over ? 'Remove from this list' : 'Turn off', async () => { if (!over && !confirm(`Turn off “${l.name}”? It can’t be turned back on, and printed copies will stop working. Chats you already have stay.`)) return; await chat.links.end(k); openSheet(links); }, over ? '' : 'danger'),
+    !over && h('p', { class: 'muted' }, 'New people who use it after it ends are told that it no longer works. It contains your address, so someone who has opened it could still send you an ordinary message request.'), btn('Back', () => openSheet(links))] };
+}
+function printSheet(k) {
+  const l = chat.links.find(k); if (!l || l.gone) return links();
+  const pick = { size: 'card', title: 'Message us privately', name: handle(chat.me.pub), tint: TINTS[0][1], link: linkUrl(l) }, view = h('img', { class: 'full design', alt: 'Preview' }), tips = h('p', { class: 'muted' });
+  const draw = () => { view.src = drawingUrl(design(pick)); const s = SIZES[pick.size]; tips.textContent = `${s.w} × ${s.h} mm${s.many > 1 ? `, ${s.many} to a page` : ', one to a page'}. It can be scanned from about ${pick.size === 'sign' ? 'one meter' : pick.size === 'badge' ? 'half a meter' : '30 cm'} away. Try one with your own phone before you print many.`; };
+  const chips = (key, title, list) => h('fieldset', { class: 'plain' }, h('legend', {}, title), h('div', { class: 'pair chips' }, list.map(([label, v]) => h('label', {}, h('input', { type: 'radio', name: key, checked: pick[key] === v, onchange: () => { pick[key] = v; draw(); } }), h('span', {}, label)))));
+  const line = (key, title) => field(title, { value: pick[key], maxlength: 40, autocomplete: 'off', oninput: e => { pick[key] = e.target.value; draw(); } }), file = l.name.replace(/[^\p{L}\p{N}]+/gu, '-'), tried = p => p.catch(e => toast(e.message)); draw();
+  return { title: 'Print your code', body: [view, tips, chips('size', 'Size', Object.entries(SIZES).map(([k, s]) => [s.name, k])), line('title', 'Headline'), line('name', 'Your name or business (optional)'), chips('tint', 'Color', TINTS),
+    btn('Print', () => tried(printMany(design(pick), pick.size)), 'primary'), btn('Save as an image', () => tried(toPng(design(pick), pick.size).then(b => saveAs(b, `sendbloc-${file}-${pick.size}.png`, 'image/png')))),
+    btn('Save for a print shop', () => tried(saveAs(new TextEncoder().encode(design(pick)), `sendbloc-${file}-${pick.size}.svg`, 'image/svg+xml'))), h('p', { class: 'muted' }, 'The code works for as long as you keep this account. If you turn off the link, every printed copy stops working.'), btn('Done', () => openSheet(links))] };
+}
+const cameFrom = id => { const l = chat.convs[id]?.came && chat.links.find(chat.convs[id].came); return l ? `Came through “${l.name}”.` : ''; };
 function pickImage(onfile) {
   const i = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => { const f = i.files[0]; i.remove(); if (f) onfile(f); } });
   sheet.append(i); i.click();
@@ -795,7 +836,7 @@ async function scan() {
     if (text && !code && C.parseInvite(text)) { openSheet(() => newChat(text)); toast('Code scanned'); return true; }
     if (!code) { note.textContent = text ? 'That isn’t a SendBloc code.' : 'No QR code was found in that picture.'; return false; }
     if (code === chat.me.pub) { note.textContent = 'That’s your own code. Scan someone else’s.'; return false; }
-    if (chat.convs[code]?.state === 'ok') { go(code); closeSheet(); return true; }
+    if (chat.convs[code]?.state === 'ok' && !chat.convs[code].closed) { go(code); closeSheet(); return true; }
     openSheet(() => newChat(text));
     sheet.querySelector('input[name=n]').focus(); toast('Code scanned');
     return true;
@@ -888,7 +929,7 @@ function details(id) {
   chat.kemFor(id).then(k => {
     if (k) check.replaceChildren(...safety(id, k)); safe.textContent = k ? 'Messages you send are quantum-safe.' : 'Messages are encrypted, but not quantum-safe yet. That starts once they open an up-to-date SendBloc.'; });
   return { title: convName(id), cards: 1, body: [
-    [h('p', { class: 'addr' }, address(id)), safe, btn('Copy contact code', () => copy(C.toCode(id), 'Code')), c.state === 'ok' && [btn('Start secret chat', () => openSheet(() => secretIntro(id)), 'primary')], check,
+    [h('p', { class: 'addr' }, address(id)), cameFrom(id) && h('p', { class: 'muted' }, cameFrom(id)), safe, btn('Copy contact code', () => copy(C.toCode(id), 'Code')), c.state === 'ok' && [btn('Start secret chat', () => openSheet(() => secretIntro(id)), 'primary')], check,
       form([field('Name (only you see this)', { name: 'n', maxlength: 60, value: c.name, autocomplete: 'off' })], 'Save name', async f => { await chat.update(id, { name: f.get('n').trim() }); closeSheet(); })],
     btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
     btn('Block', async () => { if (confirm('Block this conversation and clear its messages here?')) { await chat.block(id); view = null; closeSheet(); render(); } }, 'danger')] };
@@ -898,7 +939,7 @@ function settings() {
   const reveal = h('div', {}), main = me === home;
   return { title: main ? 'Settings' : `Settings for “${labelOf(me)}”`, cards: 1, body: [
     h('div', { class: 'line' }, avatar(chat.me.pub), h('span', { class: 'grow' }, handle(chat.me.pub) || 'Your profile', h('small', {}, chat.username ? 'Username and picture' : 'Add a username and picture')), btn('Change', () => openSheet(picture))),
-    h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'), btn('Your identities', () => openSheet(identities)),
+    h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'), btn('Links and codes to print', () => openSheet(links)), btn('Your identities', () => openSheet(identities)),
     !main && [h('h3', {}, me.item.kind === 'alias' ? 'This alias' : 'This temporary identity'), me.item.until && h('p', {}, `Ends ${ends(me.item.until)}.`), form([field('Name', { name: 'n', required: true, maxlength: 30, value: me.item.name, autocomplete: 'off' }, 'Only you see this.')], 'Save name', async f => { await ids.rename(me.item, f.get('n')); openSheet(settings); toast('Saved'); }), btn(me.item.kind === 'alias' ? 'Delete this alias' : 'End it now', () => deleteIdentity(me), 'danger'), h('p', { class: 'muted' }, 'For alerts, sign-in, relays and other settings of this device, switch to your main account.')],
     main && h('h3', {}, 'Opening SendBloc'), main && h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
     h('h3', {}, 'Appearance'), h('div', { class: 'pair chips', role: 'radiogroup', 'aria-label': 'Appearance' }, [['', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([v, name]) => h('label', {}, h('input', { type: 'radio', name: 'theme', checked: (localStorage.theme || '') === v, onchange: () => { if (v) localStorage.theme = v; else localStorage.removeItem('theme'); paintTheme(); } }), h('span', {}, name)))),

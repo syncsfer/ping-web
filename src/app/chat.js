@@ -2,6 +2,7 @@ import * as C from './crypto.js';
 import { openDb } from './db.js';
 import { Pool, allRelays } from './relays.js';
 import { shareWithBackground } from './platform.js';
+import { Links, isKey, linkKey } from './links.js';
 import { validAvatar } from './images.js';
 import { namedBloc } from './blocs.js';
 import * as F from './files.js';
@@ -45,6 +46,7 @@ export class Chat {
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
     this.secrets = new Secrets(this);
+    this.links = new Links(this); this.linkList = []; // named invite links and printed codes
     this.boards = new Boards(this); // shared checklists, polls, events and expenses
     this.later = {};    // reactions and edits that arrived before their message
     this.wakes = {};    // person -> device -> how to alert it while SendBloc is closed there
@@ -91,13 +93,13 @@ export class Chat {
     });
     this.pool.open(allRelays());
     this.week = C.weekOf(now());
-    this.timer = setInterval(() => { this.boards.remind().catch(() => {}); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); }, 30000);
+    this.timer = setInterval(() => { this.boards.remind().catch(() => {}); this.links.check(); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); }, 30000);
   }
   stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.saveTimer); clearTimeout(this.readTimer); this.pool?.close(); }
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent, linkList: this.linkList, linksAt: this.linksAt });
     if (this.side) return;
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
@@ -140,6 +142,8 @@ export class Chat {
     const m = await C.open(this.me, ev); // throws on junk or forged events
     const b = m.body, mine = m.from === this.me.pub;
     if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b) return;
+    if (b.shut) { const c = this.convs[m.from]; if (!mine && c?.via && c.via === b.shut) { c.closed = 1; delete c.via; this.onChange(); } return; } // the link we came through is over
+    if (!mine && this.convs[m.from]?.via) delete this.convs[m.from].via; // they've let us in
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
     if (!mine && this.listening[m.from] && this.people().includes(m.from)) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
     if (b.sec) return this.secrets.take(m, mine);
@@ -147,6 +151,7 @@ export class Chat {
     if (b.del) return this.takeDelete(m, mine);
     if (b.react || b.edit) return this.takeChange(m.from, m.ts, b);
     if (b.wake) return this.takeWake(m, mine);
+    if (b.links) return mine ? this.links.take(b.links) : undefined;
     if (b.ids) return mine && !this.side ? this.onIds?.(b.ids) : undefined;
     if (b.board) return this.boards.take(m, mine);
     if (b.call) return this.onCall?.(m, mine);
@@ -155,6 +160,9 @@ export class Chat {
     const g = b.g && !b.g.members && C.readGroup(b.g);
     if (g) { if (!await this.takeGroup(g, m, mine)) return; }
     if (typeof b.text !== 'string' || b.text.length > MAX_TEXT || this.seen.has(m.from + m.id) || this.wiped[m.from + m.id]) return;
+    // Someone new, through one of our links. Decided before anything about them is kept.
+    const via = !mine && !b.g && isKey(b.via) && !['ok', 'blocked'].includes(this.convs[m.from]?.state) ? b.via : null, how = via && this.links.arrive(m.from, via, m.ts);
+    if (how === 'shut' && !this.convs[m.from]) return this.post([m.from], { shut: via });
     if (!mine) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
     let conv;
     if (g) conv = 'g:' + g.id;
@@ -170,8 +178,9 @@ export class Chat {
     } else {
       conv = mine ? b.peer : m.from;
       if (!C.isPub(conv)) return;
-      if (!this.convs[conv] && !mine && this.crowded(m.from)) return;
-      this.convs[conv] ||= { name: '', unread: 0, state: 'request' };
+      if (!this.convs[conv] && !mine && how !== 'in' && this.crowded(m.from)) return;
+      const c = this.convs[conv] ||= { name: '', unread: 0, state: 'request' };
+      if (via && !c.came) { c.came = via; c.cameAt = m.ts; } if (how === 'in') { c.state = 'ok'; c.accepted = 1; }
     }
     const c = this.convs[conv];
     if (c.state === 'blocked' || (!mine && this.convs[m.from]?.state === 'blocked')) return;
@@ -469,8 +478,9 @@ export class Chat {
     return true;
   }
   // Turns whatever someone pasted into a public key.
-  async resolve(text) {
-    if (+text.match(/&x=(\d{1,15})/)?.[1] <= Date.now()) throw new Error('This code was for a temporary identity that has ended. Ask them for a new one.');
+  async resolve(text) { const pub = await this.lookUp(text); this.vias = { [pub]: linkKey(text) }; return pub; }
+  async lookUp(text) {
+    if (+text.match(/&x=(\d{1,15})/)?.[1] <= Date.now()) throw new Error('This link has ended. Ask them for a new one.');
     const direct = C.fromCode(text);
     if (direct) { const u = text.match(/&u=([a-z0-9_]+)/)?.[1]; if (u) await this.learnName(direct, u); return direct; }
     const invite = C.parseInvite(text);
@@ -496,7 +506,8 @@ export class Chat {
   async addContact(pub, name) {
     if (pub === this.me.pub) throw new Error("That's your own code.");
     const old = this.convs[pub];
-    this.convs[pub] = { unread: 0, ...old, name: name || old?.name || '', state: 'ok' };
+    const via = (!old || old.closed) && this.vias?.[pub]; // which of their links we came through
+    this.convs[pub] = { unread: 0, ...old, name: name || old?.name || '', state: 'ok', ...(via && { via }) }; delete this.convs[pub].closed;
     this.watchPeople(); await this.save();
   }
   async addGroup(name, others) {
@@ -702,7 +713,7 @@ export class Chat {
     }
     const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }), ...(m.card && { card: m.card }) };
     let body; try { if (secret) body = { sec: { id: m.conv.slice(2), k: 'msg', ...await this.secrets.box(m) } }; } catch (e) { m.status = 'failed'; m.error = e.message; return this.onChange(); }
-    body ||= c.g ? { text: m.text, ...extra, g: C.packGroup(c.g) } : group ? { text: m.text, ...extra, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, ...extra, peer: m.conv };
+    body ||= c.g ? { text: m.text, ...extra, g: C.packGroup(c.g) } : group ? { text: m.text, ...extra, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, ...extra, peer: m.conv, ...(c.via && { via: c.via }) };
     const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [c.peer || m.conv];
     try {
       await Promise.all(others.map(p => this.kemFor(p)));

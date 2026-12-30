@@ -27,18 +27,18 @@
 @font-face{font-family:Outfit;src:url(/app/outfit.woff2) format('woff2');font-weight:100 900;font-display:swap}
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
-  /* The colours and type of the app */
-  --bg:#f5f6fc;--bg2:#ffffff;--bg3:#eceef7;--bg-input:#f5f6fc;
-  --surface:#ffffff;--surface-hover:#eff1f9;
-  --text:#222238;--text2:#5a5b76;--text3:#62627e;--text4:#74768f;
-  --accent:#1a5ff0;--accent-hover:#1450cc;--accent-dark:#1450cc;
-  --accent-glow:#e9f0ff;--accent-glow2:#dbe6ff;
-  --pink:#7a4fe0;--pink-glow:rgba(122,79,224,.07);--pink-glow2:rgba(122,79,224,.12);
-  --magenta:#6a3fd4;
-  --border:transparent;--border2:rgba(34,34,56,.12);--border-hover:rgba(26,95,240,.25);
+  /* Uniswap-inspired palette with SendBloc teal identity */
+  --bg:#f5f6fc;--bg2:#ffffff;--bg3:#f0f0f6;--bg-input:#f5f6fc;
+  --surface:#ffffff;--surface-hover:#fafbff;
+  --text:#222238;--text2:#7d7d9c;--text3:#a4a4b8;--text4:#c4c4d4;
+  --accent:#00d68f;--accent-hover:#00c080;--accent-dark:#00a86e;
+  --accent-glow:rgba(0,214,143,.12);--accent-glow2:rgba(0,214,143,.25);
+  --pink:#fc72ff;--pink-glow:rgba(252,114,255,.08);--pink-glow2:rgba(252,114,255,.15);
+  --magenta:#ff2df1;
+  --border:rgba(34,34,56,.06);--border2:rgba(34,34,56,.1);--border-hover:rgba(0,214,143,.3);
   --radius:24px;--radius-md:18px;--radius-sm:12px;--radius-xs:8px;
-  --shadow-card:0 4px 28px rgba(20,24,60,.05);--shadow-hover:0 8px 36px rgba(20,24,60,.09);
-  --shadow-btn:0 4px 16px rgba(26,95,240,.25);
+  --shadow-card:0 4px 32px rgba(34,34,56,.06);--shadow-hover:0 8px 40px rgba(34,34,56,.1);
+  --shadow-btn:0 4px 16px rgba(0,214,143,.3);
   --font:-apple-system,BlinkMacSystemFont,Outfit,system-ui,sans-serif;
   --mono:ui-monospace,Menlo,Consolas,monospace;
   --transition:all .25s cubic-bezier(.4,0,.2,1);
@@ -259,19 +259,17 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
 .room-pic .joined{text-align:center}.room-pic .until{display:inline-flex;align-items:center;gap:5px;margin-left:auto;padding:5px 10px;border-radius:20px;background:#e8efff;color:#1a5ff0;font-size:12px;font-weight:600;white-space:nowrap}
 .chat-pic.drop-pic>*{max-width:none;align-self:stretch;border-radius:16px}.drop-pic .file{display:flex;align-items:center;gap:12px;padding:14px}.drop-pic .file i{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:12px;background:#e8efff;color:#1a5ff0}.drop-pic .file b{display:block;font-size:15px}.drop-pic small,.drop-pic .rule span{color:#5d6079;font-size:13px}.drop-pic .rule{display:flex;justify-content:space-between;gap:12px;padding:11px 14px}.drop-pic .go{padding:12px;background:#1a5ff0;color:#fff;font-weight:600;text-align:center}.chat-pic.drop-pic>.joined{align-self:center;text-align:center}
 .guest-note{margin:14px 0 0;font-size:14px;color:var(--text2)}
-/* ═══ Like the app: large titles, solid icons, quiet surfaces ═══ */
-.nav-connect,.nav-connect:hover{background:var(--accent);color:#fff;box-shadow:none}.nav-connect:hover{filter:brightness(1.1)}
-.hero-text{max-width:680px;margin-bottom:0}.hero-title{font-size:clamp(44px,8vw,80px);letter-spacing:-.045em;line-height:1}.hero-title .gradient{background:linear-gradient(100deg,#3b78ff,#1a5ff0 45%,#7a4fe0);-webkit-background-clip:text;background-clip:text;animation:none}.hero-sub{max-width:580px;margin:0 auto}.hero-badge{border:0}
-.blob-1{background:rgba(26,95,240,.1)}.blob-2{background:var(--pink-glow)}
+/* ═══ Like the app: large titles, quiet surfaces ═══ */
+.hero-text{max-width:680px;margin-bottom:0}.hero-title{font-size:clamp(44px,8vw,80px);letter-spacing:-.045em;line-height:1}.hero-sub{max-width:580px;margin:0 auto}
 .tools{list-style:none;display:grid;grid-template-columns:repeat(7,1fr);gap:8px;width:100%;max-width:860px;margin:44px auto 0;padding:0;position:relative;z-index:2}
 .tools a,.tools .soon{position:relative;display:grid;justify-items:center;align-content:start;gap:10px;height:100%;padding:10px 4px;border-radius:18px;text-align:center;font-size:14px;font-weight:600;line-height:1.25;transition:var(--transition)}.tools a:hover i{transform:translateY(-3px)}
-.tools i{display:grid;place-items:center;width:62px;height:62px;border-radius:17px;color:#fff;transition:transform .25s}.tools svg{width:32px;height:32px}.tools small{position:absolute;top:2px;left:calc(50% + 10px);padding:2px 8px;border-radius:20px;background:#fff;color:#4a4c63;font-size:11px;font-weight:700;box-shadow:0 1px 6px rgb(20 24 60/.18)}
-.t-blue{background:linear-gradient(160deg,#3b78ff,#1a5ff0)}.t-orange{background:linear-gradient(160deg,#e67c22,#c9620a)}.t-green{background:linear-gradient(160deg,#2aa872,#1f8a5b)}.t-gray{background:linear-gradient(160deg,#8b8ea6,#6d7088)}.t-violet{background:linear-gradient(160deg,#9a72f5,#7a4fe0)}.t-pink{background:linear-gradient(160deg,#e65f93,#c63a73)}.t-navy{background:linear-gradient(160deg,#4a5078,#2b3050)}
+.tools i{display:grid;place-items:center;width:62px;height:62px;border-radius:17px;transition:transform .25s}.tools svg{width:32px;height:32px}.tools small{position:absolute;top:2px;left:calc(50% + 10px);padding:2px 8px;border-radius:20px;background:#fff;color:#4a4c63;font-size:11px;font-weight:700;box-shadow:0 1px 6px rgb(20 24 60/.18)}
+.t-g{background:var(--accent-glow);color:var(--accent)}.t-p{background:var(--pink-glow2);color:var(--pink)}.t-b{background:rgba(98,126,234,.1);color:#627eea}
 .phones{display:flex;justify-content:center;align-items:center;width:100%;max-width:1000px;margin:48px auto 0;position:relative;z-index:2}.phones figure{flex:0 1 270px;min-width:0;margin:0 8px;padding:9px;border-radius:46px;background:#15161f;box-shadow:0 24px 60px rgb(20 24 60/.18)}.phones .front{flex-basis:310px;position:relative;z-index:1;border-radius:52px;box-shadow:0 30px 80px rgb(20 24 60/.3)}.phones img{display:block;width:100%;height:auto;border-radius:37px}.phones .front img{border-radius:43px}
 .demo-title{margin:88px 0 24px;font-size:34px;letter-spacing:-.03em;line-height:1.15;text-align:center;position:relative;z-index:2}.features-title{font-size:34px;letter-spacing:-.03em;line-height:1.15}.features{margin-top:64px;scroll-margin-top:88px}.trending-title{font-size:22px}
 .share{padding:48px;border-radius:28px}.share h2{font-size:38px;letter-spacing:-.03em;line-height:1.08}.share>div>p{font-size:17px}.share>div>p.guest-note{font-size:14px}.share li{font-size:15px}.share li b{font-size:16px}
-.feature-icon{width:38px;height:38px;border-radius:10px}.fi-b{background:#1a5ff0;color:#fff}.fi-g{background:#1f8a5b;color:#fff}.fi-p{background:#7a4fe0;color:#fff}.feature-name{font-size:17px}.feature-desc{font-size:15px}.faq-q{font-size:16px}.faq-a{font-size:15px}
-.badge-online{background:#e0f3ea;color:#00694a}.badge-group{color:#5f35c4}.badge-new{background:var(--accent-glow);color:var(--accent)}.card-encrypt-badge{color:#007a52}.stat-label{text-transform:none;letter-spacing:0;font-size:14px}.stat{border-color:#e2e4ef!important}footer{border-color:#e2e4ef}
+.feature-icon{width:38px;height:38px;border-radius:10px}.feature-name{font-size:17px}.feature-desc{font-size:15px}.faq-q{font-size:16px}.faq-a{font-size:15px}
+.stat-label{text-transform:none;letter-spacing:0;font-size:14px}
 .get-btn,.guest-cta{font-weight:600}.share .get-btn{padding:13px 24px;font-size:16px}
 /* Grouped rows in the example pictures */
 .chat-pic.ids-pic,.chat-pic.drop-pic{gap:0;padding:28px 22px}.chat-pic.ids-pic>.bar{padding:0 4px 14px;border-radius:0;background:none;box-shadow:none}.ids-pic .bar b{font-size:24px;letter-spacing:-.02em}
@@ -325,13 +323,13 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
   </div>
   <!-- What SendBloc can do -->
   <ul class="tools" aria-label="What SendBloc can do">
-    <li><a href="#links"><i class="t-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13C10.87 14.16 12.2 14.89 13.65 14.99C15.09 15.1 16.51 14.57 17.54 13.54L20.54 10.54C22.43 8.58 22.41 5.46 20.48 3.53C18.55 1.6 15.43 1.58 13.47 3.47L11.75 5.18M14 11C13.13 9.84 11.8 9.11 10.35 9.01C8.91 8.9 7.49 9.43 6.46 10.46L3.46 13.46C1.57 15.42 1.59 18.54 3.52 20.47C5.45 22.4 8.57 22.42 10.53 20.53L12.24 18.82"/></svg></i><span>Links</span></a></li>
-    <li><a href="#identities"><i class="t-orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2L14 2M12 14L15 11M20 14C20 18.42 16.42 22 12 22C7.58 22 4 18.42 4 14C4 9.58 7.58 6 12 6C16.42 6 20 9.58 20 14"/></svg></i><span>Temporary identity</span></a></li>
-    <li><a href="#links"><i class="t-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3L7 3C7.55 3 8 3.45 8 4L8 7C8 7.55 7.55 8 7 8L4 8C3.45 8 3 7.55 3 7L3 4C3 3.45 3.45 3 4 3ZM17 3L20 3C20.55 3 21 3.45 21 4L21 7C21 7.55 20.55 8 20 8L17 8C16.45 8 16 7.55 16 7L16 4C16 3.45 16.45 3 17 3ZM4 16L7 16C7.55 16 8 16.45 8 17L8 20C8 20.55 7.55 21 7 21L4 21C3.45 21 3 20.55 3 20L3 17C3 16.45 3.45 16 4 16ZM21 16L18 16C16.9 16 16 16.9 16 18L16 21M21 21L21 21.01M12 7L12 10C12 11.1 11.1 12 10 12L7 12M3 12L3.01 12M12 3L12.01 3M12 16L12 16.01M16 12L17 12M21 12L21 12.01M12 21L12 20"/></svg></i><span>Connect</span></a></li>
-    <li><div class="soon"><i class="t-gray"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8L20 6C20 4.9 19.1 4 18 4L5 4C3.34 4 2 5.34 2 7C2 8.66 3.34 10 5 10L20 10C21.1 10 22 10.9 22 12L22 14L18 14C16.9 14 16 14.9 16 16C16 17.1 16.9 18 18 18L22 18L22 20C22 21.1 21.1 22 20 22L5 22C3.34 22 2 20.66 2 19L2 7M22 14L22 18"/></svg></i><span>Pay</span><small>Soon</small></div></li>
-    <li><a href="#drop"><i class="t-violet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2L6 2C4.9 2 4 2.9 4 4L4 20C4 21.1 4.9 22 6 22L18 22C19.1 22 20 21.1 20 20L20 8ZM14 2L14 8L20 8M10 14L14 14C14.55 14 15 14.45 15 15L15 18C15 18.55 14.55 19 14 19L10 19C9.45 19 9 18.55 9 18L9 15C9 14.45 9.45 14 10 14ZM10 14L10 12C10 10.9 10.9 10 12 10C13.1 10 14 10.9 14 12L14 14"/></svg></i><span>Drop</span></a></li>
-    <li><a href="#rooms"><i class="t-pink"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21L16 19C16 16.79 14.21 15 12 15L6 15C3.79 15 2 16.79 2 19L2 21M22 21L22 19C22 17.18 20.76 15.59 19 15.13M16 3.13C17.77 3.58 19.01 5.18 19.01 7C19.01 8.83 17.77 10.43 16 10.88M13 7C13 9.21 11.21 11 9 11C6.79 11 5 9.21 5 7C5 4.79 6.79 3 9 3C11.21 3 13 4.79 13 7"/></svg></i><span>Rooms</span></a></li>
-    <li><a href="#identities"><i class="t-navy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13C20 18 16.5 20.5 12.34 21.95C12.12 22.03 11.88 22.02 11.66 21.94C7.5 20.5 4 18 4 13L4 6C4 5.45 4.45 5 5 5C7 5 9.5 3.8 11.24 2.28C11.68 1.91 12.32 1.91 12.76 2.28C14.51 3.81 17 5 19 5C19.55 5 20 5.45 20 6ZM9 12L11 14L15 10"/></svg></i><span>Alias</span></a></li>
+    <li><a href="#links"><i class="t-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13C10.87 14.16 12.2 14.89 13.65 14.99C15.09 15.1 16.51 14.57 17.54 13.54L20.54 10.54C22.43 8.58 22.41 5.46 20.48 3.53C18.55 1.6 15.43 1.58 13.47 3.47L11.75 5.18M14 11C13.13 9.84 11.8 9.11 10.35 9.01C8.91 8.9 7.49 9.43 6.46 10.46L3.46 13.46C1.57 15.42 1.59 18.54 3.52 20.47C5.45 22.4 8.57 22.42 10.53 20.53L12.24 18.82"/></svg></i><span>Links</span></a></li>
+    <li><a href="#identities"><i class="t-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2L14 2M12 14L15 11M20 14C20 18.42 16.42 22 12 22C7.58 22 4 18.42 4 14C4 9.58 7.58 6 12 6C16.42 6 20 9.58 20 14"/></svg></i><span>Temporary identity</span></a></li>
+    <li><a href="#links"><i class="t-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3L7 3C7.55 3 8 3.45 8 4L8 7C8 7.55 7.55 8 7 8L4 8C3.45 8 3 7.55 3 7L3 4C3 3.45 3.45 3 4 3ZM17 3L20 3C20.55 3 21 3.45 21 4L21 7C21 7.55 20.55 8 20 8L17 8C16.45 8 16 7.55 16 7L16 4C16 3.45 16.45 3 17 3ZM4 16L7 16C7.55 16 8 16.45 8 17L8 20C8 20.55 7.55 21 7 21L4 21C3.45 21 3 20.55 3 20L3 17C3 16.45 3.45 16 4 16ZM21 16L18 16C16.9 16 16 16.9 16 18L16 21M21 21L21 21.01M12 7L12 10C12 11.1 11.1 12 10 12L7 12M3 12L3.01 12M12 3L12.01 3M12 16L12 16.01M16 12L17 12M21 12L21 12.01M12 21L12 20"/></svg></i><span>Connect</span></a></li>
+    <li><div class="soon"><i class="t-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8L20 6C20 4.9 19.1 4 18 4L5 4C3.34 4 2 5.34 2 7C2 8.66 3.34 10 5 10L20 10C21.1 10 22 10.9 22 12L22 14L18 14C16.9 14 16 14.9 16 16C16 17.1 16.9 18 18 18L22 18L22 20C22 21.1 21.1 22 20 22L5 22C3.34 22 2 20.66 2 19L2 7M22 14L22 18"/></svg></i><span>Pay</span><small>Soon</small></div></li>
+    <li><a href="#drop"><i class="t-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2L6 2C4.9 2 4 2.9 4 4L4 20C4 21.1 4.9 22 6 22L18 22C19.1 22 20 21.1 20 20L20 8ZM14 2L14 8L20 8M10 14L14 14C14.55 14 15 14.45 15 15L15 18C15 18.55 14.55 19 14 19L10 19C9.45 19 9 18.55 9 18L9 15C9 14.45 9.45 14 10 14ZM10 14L10 12C10 10.9 10.9 10 12 10C13.1 10 14 10.9 14 12L14 14"/></svg></i><span>Drop</span></a></li>
+    <li><a href="#rooms"><i class="t-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21L16 19C16 16.79 14.21 15 12 15L6 15C3.79 15 2 16.79 2 19L2 21M22 21L22 19C22 17.18 20.76 15.59 19 15.13M16 3.13C17.77 3.58 19.01 5.18 19.01 7C19.01 8.83 17.77 10.43 16 10.88M13 7C13 9.21 11.21 11 9 11C6.79 11 5 9.21 5 7C5 4.79 6.79 3 9 3C11.21 3 13 4.79 13 7"/></svg></i><span>Rooms</span></a></li>
+    <li><a href="#identities"><i class="t-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13C20 18 16.5 20.5 12.34 21.95C12.12 22.03 11.88 22.02 11.66 21.94C7.5 20.5 4 18 4 13L4 6C4 5.45 4.45 5 5 5C7 5 9.5 3.8 11.24 2.28C11.68 1.91 12.32 1.91 12.76 2.28C14.51 3.81 17 5 19 5C19.55 5 20 5.45 20 6ZM9 12L11 14L15 10"/></svg></i><span>Alias</span></a></li>
   </ul>
   <!-- The real app -->
   <div class="phones">
@@ -425,7 +423,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
         <span class="trending-badge badge-online">Contact</span>
       </div>
       <div class="trending-card">
-        <div class="trending-avatar" style="background:linear-gradient(135deg,#00a874,#007a52)">LE</div>
+        <div class="trending-avatar" style="background:linear-gradient(135deg,#00d68f,#00a86e)">LE</div>
         <div class="trending-info">
           <div class="trending-name">Leo</div>
           <div class="trending-addr">sb1q8z...9c3v</div>
@@ -433,7 +431,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
         <span class="trending-badge badge-online">Contact</span>
       </div>
       <div class="trending-card">
-        <div class="trending-avatar" style="background:linear-gradient(135deg,#9a72f5,#6a3fd4)">DC</div>
+        <div class="trending-avatar" style="background:linear-gradient(135deg,#fc72ff,#ff2df1)">DC</div>
         <div class="trending-info">
           <div class="trending-name">DeFi Devs</div>
           <div class="trending-addr">12 members</div>

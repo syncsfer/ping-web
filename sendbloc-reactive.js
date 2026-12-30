@@ -10,7 +10,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ── TOAST ──
 function toast(msg, type='info') {
   document.querySelectorAll('.sb-toast').forEach(t => t.remove());
-  const c = { success:'#1f8a5b', error:'#e74c3c', info:'#627eea' };
+  const c = { success:'#00d68f', error:'#e74c3c', info:'#627eea' };
   const el = document.createElement('div');
   el.className = 'sb-toast';
   el.style.cssText = `position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--surface,#fff);border:1px solid var(--border,#eee);border-radius:14px;padding:12px 20px;box-shadow:0 8px 30px rgba(0,0,0,.12);z-index:999;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;animation:fadeUp .3s ease`;
@@ -27,7 +27,7 @@ document.addEventListener('keydown', e => {
 });
 const contacts = [
   { n:'Maya', a:'sb1q4k...5f8a', c:'#627eea,#3b5998' },
-  { n:'Leo', a:'sb1q8z...9c3v', c:'#00a874,#007a52' },
+  { n:'Leo', a:'sb1q8z...9c3v', c:'#00d68f,#00a86e' },
   { n:'Nora', a:'sb1q3e...7d6x', c:'#f7931a,#e2820e' },
   { n:'Sam', a:'sb1q5c...7l2e', c:'#0052ff,#003dcf' },
 ];
@@ -218,9 +218,9 @@ function cRow(c) {
 function showGroups() {
   hideFields();
   const groups = [
-    { n:'DeFi Devs', m:12, c:'#9a72f5,#6a3fd4' },
+    { n:'DeFi Devs', m:12, c:'#fc72ff,#ff2df1' },
     { n:'DAO Governance', m:8, c:'#627eea,#3b5998' },
-    { n:'Privacy Research', m:5, c:'#00a874,#007a52' },
+    { n:'Privacy Research', m:5, c:'#00d68f,#00a86e' },
   ];
   injectCustom(`<div style="padding:12px;display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto">
     ${groups.map(g => `<div class="sb-edge" style="display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border);cursor:pointer;transition:border-color .15s">

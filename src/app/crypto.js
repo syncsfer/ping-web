@@ -108,10 +108,10 @@ export async function seal(me, to, box, { id, ts, body }) {
   inner.sig = me.sign(digest(to, epk, inner));
   return envelope(ePriv, epk, box, await encrypt(messageKey(ePriv, to, epk, to), pad(utf8ToBytes(JSON.stringify(inner))), hexToBytes(epk)));
 }
-function envelope(ePriv, epk, box, ct) {
+function envelope(ePriv, epk, box, ct, days = 30) {
   const now = Math.floor(Date.now() / 1000), blur = new DataView(randomBytes(4).buffer).getUint32(0) % 86400;
   // The public timestamp is moved back by up to a day. Relays that support it delete the event after 30 days.
-  const ev = { pubkey: epk, created_at: now - blur, kind: GIFT_WRAP, tags: [['p', box], ['expiration', String(now - blur + 30 * 86400)]], content: b64(concatBytes(new Uint8Array([2]), ct)) };
+  const ev = { pubkey: epk, created_at: now - blur, kind: GIFT_WRAP, tags: [['p', box], ['expiration', String(now - blur + days * 86400)]], content: b64(concatBytes(new Uint8Array([2]), ct)) };
   const h = eventHash(ev);
   return { id: bytesToHex(h), ...ev, sig: bytesToHex(schnorr.sign(h, ePriv)) };
 }
@@ -155,6 +155,21 @@ export const showInvite = ({ u, tag }) => `${u}.${tag.slice(0, 5)}-${tag.slice(5
 export async function inviteFor(pub, u) {
   const b = await stretch(pub, utf8ToBytes('sendbloc/tag/v1/' + u), 256);
   return { u, tag: Array.from({ length: 10 }, (_, i) => ABC[((b[i * 5 >> 3] << 8 | b[(i * 5 >> 3) + 1]) >> (11 - i * 5 % 8)) & 31]).join('') };
+}
+// Quick login: the 12 words, encrypted under a secret that only the user's passkey can produce, in a mailbox only that
+// secret can find. The same copy is stored again now and then, because relays may drop it.
+export async function quickCopy(secret, phrase) {
+  return { box: label(secret, 'sendbloc/quick/box/v1'), copy: b64(await encrypt(hkdf(sha256, secret, undefined, 'sendbloc/quick/key/v1', 32), pad(utf8ToBytes(cleanPhrase(phrase))))) };
+}
+export function sealQuick({ box, copy }) {
+  const ePriv = secp256k1.utils.randomPrivateKey();
+  return envelope(ePriv, bytesToHex(schnorr.getPublicKey(ePriv)), box, unb64(copy), 365);
+}
+export const quickBox = secret => label(secret, 'sendbloc/quick/box/v1');
+export async function openQuick(secret, ev) {
+  const p = new TextDecoder().decode(unpad(await decrypt(hkdf(sha256, secret, undefined, 'sendbloc/quick/key/v1', 32), unb64(ev.content).slice(1))));
+  if (!validPhrase(p)) throw new Error('Not a phrase');
+  return p;
 }
 export async function inviteKeys({ u, tag }) {
   const b = await stretch(u + '.' + tag, utf8ToBytes('sendbloc/invite/v1'), 512);

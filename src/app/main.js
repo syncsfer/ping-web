@@ -1,8 +1,8 @@
 import QR from 'qrcode';
 import * as C from './crypto.js';
-import { Chat, MAX_GROUP } from './chat.js';
+import { Chat, findOnce, MAX_GROUP } from './chat.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
-import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault } from './vault.js';
+import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
 import { blocAvatar, COLORS, photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
 import { BLOCS, blocUrl, HUES, namedBloc } from './blocs.js';
@@ -63,6 +63,8 @@ function form(fields, label, submit) {
 }
 const field = (label, props, hint) => h('label', { class: 'field' }, h('span', {}, label), h(props.rows ? 'textarea' : 'input', props), hint && h('small', {}, hint));
 let passkeys = false;
+const canQuick = () => passkeys && !isExtension; // an extension can’t use the website’s passkeys
+const quickName = isApple ? 'Face ID or Touch ID' : 'fingerprint, face or screen lock';
 const faceName = isApple ? 'Face ID or Touch ID' : 'Fingerprint, face or screen lock';
 // How SendBloc opens on this device. Only the password choice shows the password fields.
 function howToOpen(current = 'device') {
@@ -95,8 +97,8 @@ function welcome() {
   card(h('h1', {}, join ? `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}` : link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Private messages, wallet to wallet'),
     h('p', {}, link ? 'Your messages are end-to-end encrypted. You don’t need an account, a phone number or an email.' : 'Your wallet address is your identity. No phone number and no email.'),
     link && [guest, h('hr'), h('p', { class: 'muted' }, 'Or use your own account:')],
-    needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create your wallet inside it.'),
-    btn('Create a new wallet', createWallet, link ? '' : 'primary'), btn('I have a recovery phrase', restore), !link && guest);
+    needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create your account or log in there.'),
+    btn('Create account', createWallet, link ? '' : 'primary'), btn('Log in', restore), !link && guest);
 }
 const invited = () => location.hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
 // A guest is an ordinary identity made without showing the 12 words, so replies and encryption work as usual.
@@ -134,7 +136,7 @@ function installScreen() {
   const mobile = isApple || /Android/.test(navigator.userAgent), steps = list => h('ol', { class: 'steps' }, list.map(s => h('li', {}, s)));
   const skip = btn(mobile ? 'Use it in the browser instead' : 'Open SendBloc in this browser', () => { history.replaceState(null, '', location.pathname); location.reload(); });
   if (isApple) return card(h('h1', {}, 'Get SendBloc on your iPhone or iPad'), steps(['Open this page in Safari, if it isn’t already.', 'Tap the Share button. If you don’t see it, tap ⋯ first.', 'Tap “Add to Home Screen”, then “Add”.', 'Open SendBloc from your Home Screen.']),
-    h('p', { class: 'muted' }, hasVault() ? 'The installed app starts empty. To use this account there, first save your 12 words, then choose “I have a recovery phrase”.' : 'Create your account in the installed app, because it doesn’t share data with Safari.'), skip);
+    h('p', { class: 'muted' }, hasVault() ? 'The installed app starts empty. To use this account there, first save your 12 words, then choose “Log in”.' : 'Create your account in the installed app, because it doesn’t share data with Safari.'), skip);
   const place = h('div', { class: 'plain' }), manual = [h('p', {}, 'If there’s no Install button here:'), steps(['Open this page in Chrome.', 'Tap the ⋮ menu.', 'Tap “Install app” or “Add to Home screen”.', 'Open SendBloc from your home screen.'])];
   const done = () => place.replaceChildren(h('p', { role: 'status' }, 'SendBloc is installing. You can then open it from your home screen or app list.'));
   const offer = onPrompt = () => place.replaceChildren(btn('Install SendBloc', async () => {
@@ -171,9 +173,22 @@ function createWalletAgain(phrase) {
   card(h('h1', {}, 'Your 12 words'), h('ol', { class: 'phrase' }, phrase.split(' ').map(w => h('li', {}, w))), btn('Continue', () => confirmPhrase(phrase), 'primary'));
 }
 function restore() {
-  card(h('h1', {}, 'Use your recovery phrase'), h('p', {}, 'Enter the 12 words from SendBloc. Please don’t use the phrase of a wallet that holds money.'), form([
+  const err = h('p', { class: 'error', role: 'alert' });
+  const quick = btn(`Log in with ${quickName}`, async () => {
+    err.textContent = ''; quick.disabled = true;
+    try {
+      const phrase = await quickLogin(async (box, check) => {
+        const { found, online } = await findOnce(box, check);
+        if (!found) throw new Error(online ? 'Your saved login wasn’t found. Use your 12 words instead.' : 'No connection. Try again in a moment.');
+        return found;
+      });
+      await finish(phrase, 'device');
+    } catch (e) { err.textContent = e.message; quick.disabled = false; }
+  }, 'primary');
+  card(h('h1', {}, 'Log in'), canQuick() && [quick, err, h('p', { class: 'muted' }, 'This works if you turned on quick login before.'), h('hr')],
+    h('p', {}, (canQuick() ? 'Or enter' : 'Enter') + ' the 12 words you wrote down when you created your account. Please don’t use the phrase of a wallet that holds money.'), form([
     field('Recovery phrase', { name: 'phrase', rows: 3, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }), howToOpen(),
-  ], 'Continue', async f => {
+  ], 'Log in', async f => {
     if (!C.validPhrase(f.get('phrase'))) throw new Error('That phrase isn’t valid. Check the spelling and order.');
     await finish(C.cleanPhrase(f.get('phrase')), ...readHow(f));
   }), btn('Back', () => hasVault() ? lockScreen() : welcome()));
@@ -183,6 +198,24 @@ function restore() {
 async function firstPicture(more = {}) {
   await chat.setProfile({ ...more, b: 'Bloc/' + parseInt(chat.me.pub.slice(-6), 16) % HUES.length });
 }
+function quickSheet() {
+  return { title: 'Log back in faster?', body: [h('p', {}, `Use ${quickName} to log in again, here or on your other devices, without typing your 12 words.`),
+    btn('Turn on quick login', async () => {
+      try {
+        await turnOnQuick(vaultMode() === 'device' ? await openVault() : await unlocked.get());
+        const saved = await chat.keepQuick(); closeSheet(); toast(saved ? 'Quick login is on' : 'Quick login will be ready once you’re connected');
+      } catch (e) { toast(e.message); }
+    }, 'primary'), btn('Not now', closeSheet),
+    h('p', { class: 'muted' }, 'This makes a passkey, which Apple, Google or your password manager can sync between your devices. Your 12 words are stored on the relays, encrypted so that only your passkey can open them. Anyone who can use your passkeys can log in as you.'),
+    h('p', { class: 'muted' }, 'Keep your 12 words too. You’ll need them if you lose the passkey.')] };
+}
+// Offered once.
+function offerQuick() {
+  if (!canQuick() || isGuest() || quickOn() || localStorage.quickAsked || sheet?.open) return;
+  localStorage.quickAsked = 1; openSheet(quickSheet);
+}
+const quickSettings = () => canQuick() && !isGuest() && [h('h3', {}, 'Logging back in'), h('div', { class: 'line' }, h('span', { class: 'grow' }, quickOn() ? 'Quick login is on' : 'Quick login is off', h('small', {}, `Uses ${quickName}`)),
+  quickOn() ? btn('Turn off', async () => { if (!confirm('Turn off quick login? You’ll need your 12 words to log in again.')) return; await turnOffQuick(); openSheet(settings); toast('Off. If your device still lists a SendBloc passkey, delete it there too.'); }) : btn('Turn on', () => openSheet(quickSheet)))];
 async function finish(phrase, how, pw) {
   await saveVault(how, phrase, pw);
   localStorage.offered = 1;
@@ -230,6 +263,7 @@ async function begin(phrase) {
   chat = new Chat(phrase, render); chat.onNew = onNew;
   await chat.start();
   render(); followLink();
+  if (localStorage.offered) offerQuick();
 }
 async function lock() { chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
 
@@ -450,7 +484,7 @@ function settings() {
     h('div', { class: 'line' }, avatar(chat.me.pub), h('span', { class: 'grow' }, handle(chat.me.pub) || 'Your profile', h('small', {}, chat.username ? 'Username and picture' : 'Add a username and picture')), btn('Change', () => openSheet(picture))),
     h('p', { class: 'addr' }, address(chat.me.pub)), btn('Share my code', () => openSheet(share), 'primary'),
     h('h3', {}, 'Opening SendBloc'), h('div', { class: 'line' }, h('span', { class: 'grow' }, { device: 'Stays signed in', passkey: faceName, password: 'Password' }[vaultMode()]), btn('Change how it opens', () => openSheet(() => changeOpening()))),
-    notifications(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there and enter your 12 words. Messages from the last 30 days sync across. Names you gave people and blocks don’t.'),
+    quickSettings(), notifications(), h('h3', {}, 'Use another device'), h('p', { class: 'muted' }, 'Open SendBloc there, choose “Log in”, and use quick login or your 12 words. Messages from the last 30 days sync across. Names you gave people and blocks don’t.'),
     form([vaultMode() === 'password' && field('Password', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })], 'Show my 12 words', async f => {
       const p = await openVault(f.get('pw')); reveal.replaceChildren(h('ol', { class: 'phrase' }, p.split(' ').map(w => h('li', {}, w))));
     }), reveal,
@@ -471,7 +505,7 @@ function settings() {
     h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn(isGuest() ? 'End guest session and erase chats' : 'Remove account from this device', removeAccount, 'danger')] };
 }
 async function removeAccount() {
-  if (!confirm(isGuest() ? 'Erase this guest identity and its chats? They can’t be recovered.' : 'Erase your wallet and message history from this device? You need your 12 words to get back in.')) return;
+  if (!confirm(isGuest() ? 'Erase this guest identity and its chats? They can’t be recovered.' : `Erase your account and message history from this device? You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`)) return;
   await chat.erase();
   await clearVault(); await shareWithBackground(null); await unlocked.clear(); location.hash = ''; location.reload();
 }

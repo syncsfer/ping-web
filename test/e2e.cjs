@@ -8,7 +8,7 @@ const step = s => console.log('ok  ' + s);
 const relayLog = async () => (await fetch(SITE + '/relay-log')).json();
 
 async function create(page) {
-  await page.getByRole('button', { name: 'Create a new wallet' }).click();
+  await page.getByRole('button', { name: 'Create account' }).click();
   const words = await page.locator('.phrase li').allTextContents(); assert.equal(words.length, 12);
   await page.getByRole('button', { name: 'I wrote them down' }).click();
   for (const i of [2, 6, 10]) await page.getByLabel(`Word ${i + 1}`, { exact: true }).fill(words[i]);
@@ -53,8 +53,8 @@ const shot = (page, n) => OUT && page.screenshot({ path: `${OUT}/${n}.png` });
     await phone.locator('.msg', { hasText: 'Hi Bob' }).getByText('Sent').waitFor(); await shot(phone, 'iphone-chat'); await shot(desk, 'extension-chat');
 
     const padCtx = await browser.newContext(devices['iPad Pro 11']); const pad = await padCtx.newPage(); watch(pad, 'ipad'); await pad.goto(SITE + '/app/');
-    await pad.getByRole('button', { name: 'I have a recovery phrase' }).click(); await pad.getByLabel('Recovery phrase').fill(alice.words);
-    await pad.getByRole('radio', { name: /^Password/ }).check(); await pad.getByLabel(/^Password for/).fill(PW); await pad.getByLabel('Repeat password').fill(PW); await pad.getByRole('button', { name: 'Continue' }).click();
+    await pad.getByRole('button', { name: 'Log in' }).click(); await pad.getByLabel('Recovery phrase').fill(alice.words);
+    await pad.getByRole('radio', { name: /^Password/ }).check(); await pad.getByLabel(/^Password for/).fill(PW); await pad.getByLabel('Repeat password').fill(PW); await pad.getByRole('button', { name: 'Log in' }).click();
     await pad.locator('.conv').click({ timeout: 20000 }); await sees(pad, 'Hi Bob'); await sees(pad, 'Hello from Chrome');
     await say(pad, 'Now from my iPad'); await sees(desk, 'Now from my iPad'); await sees(phone, 'Now from my iPad'); step('iPad: same account restored, history and new messages sync'); await shot(pad, 'ipad-chat');
 
@@ -101,7 +101,7 @@ const shot = (page, n) => OUT && page.screenshot({ path: `${OUT}/${n}.png` });
     await phone.getByRole('button', { name: 'Back' }).click(); await phone.locator('.conv', { hasText: 'Weekend' }).click(); await say(phone, 'Two relays are down'); await sees(carolP, 'Two relays are down'); step('still delivers with 2 of 3 relays down');
 
     await phone.getByRole('button', { name: 'Back' }).click(); await phone.getByRole('button', { name: 'Settings' }).click(); await shot(phone, 'relays'); await phone.getByRole('button', { name: 'Remove account' }).click();
-    await phone.getByRole('button', { name: 'Create a new wallet' }).waitFor(); assert.equal(await phone.evaluate(async () => localStorage.length + (await indexedDB.databases()).length), 0); step('removing the account erases the device');
+    await phone.getByRole('button', { name: 'Create account' }).waitFor(); assert.equal(await phone.evaluate(async () => localStorage.length + (await indexedDB.databases()).length), 0); step('removing the account erases the device');
     assert.deepEqual(errors, []); step('no page errors or CSP violations'); console.log('\nALL PASSED');
   } catch (e) { console.error(e, errors); process.exitCode = 1; }
   finally { await browser?.close(); await ext?.close(); srv.kill(); }

@@ -3,7 +3,7 @@ const { chromium } = require('playwright'); const { spawn } = require('node:chil
 const PORT = 3970, SITE = 'http://localhost:' + PORT, PW = 'correct horse 9', shots = {};
 const btn = (p, name) => p.getByRole('button', { name, exact: true }).click();
 async function create(p) {
-  await btn(p, 'Create a new wallet'); const w = await p.locator('.phrase li').allTextContents(); await btn(p, 'I wrote them down');
+  await btn(p, 'Create account'); const w = await p.locator('.phrase li').allTextContents(); await btn(p, 'I wrote them down');
   for (const i of [2, 6, 10]) await p.getByLabel(`Word ${i + 1}`, { exact: true }).fill(w[i]);
   await btn(p, 'Finish');
   await btn(p, 'Share my code'); const code = await p.locator('.sheet .addr').textContent(); await btn(p, 'Close'); return code;

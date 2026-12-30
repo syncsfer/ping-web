@@ -7,7 +7,7 @@ const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
   const b = await chromium.launch(); const deadline = setTimeout(() => { console.log('timed out'); process.exit(1); }, 75000);
   const make = async d => { const p = await (await b.newContext(d)).newPage(); p.on('console', m => m.type() === 'error' && console.log('  console:', m.text().slice(0, 160)));
     p.on('websocket', w => { const h = new URL(w.url()).host; w.on('framereceived', f => { const m = String(f.payload); if (/^\["(OK|CLOSED|NOTICE|AUTH)"/.test(m)) console.log('  ', h, m.slice(0, 14).replace(/"[^"]*$/, ''), m.replace(/^\["OK","\w+"/, '').slice(0, 110)); }); });
-    await p.goto('http://localhost:3700/app/'); await p.getByRole('button', { name: 'Create a new wallet' }).click(); const w = await p.locator('.phrase li').allTextContents(); await p.getByRole('button', { name: 'I wrote them down' }).click();
+    await p.goto('http://localhost:3700/app/'); await p.getByRole('button', { name: 'Create account' }).click(); const w = await p.locator('.phrase li').allTextContents(); await p.getByRole('button', { name: 'I wrote them down' }).click();
     for (const i of [2, 6, 10]) await p.getByLabel(`Word ${i + 1}`, { exact: true }).fill(w[i]); await p.getByRole('button', { name: 'Finish' }).click();
     await p.getByRole('button', { name: 'Share my code' }).click(); const code = await p.locator('.sheet .addr').textContent(); await p.getByRole('button', { name: 'Close' }).click(); return { p, code }; };
   const [x, y] = await Promise.all([make(devices['iPhone 14']), make({})]);

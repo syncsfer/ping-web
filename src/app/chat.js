@@ -10,6 +10,12 @@ const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
 const now = () => Math.floor(Date.now() / 1000);
 
 // State and protocol logic, no UI. Conversation ids are a public key or "g:<group id>".
+// For looking something up before anyone is signed in.
+export async function findOnce(box, check) {
+  const pool = new Pool({ filters: () => [], onStatus() {}, onSynced() {}, onEvent() {} });
+  pool.open(allRelays());
+  try { return { found: await pool.find({ kinds: [1059], '#p': [box] }, check), online: pool.up > 0 }; } finally { pool.close(); }
+}
 export class Chat {
   constructor(phrase, onChange) {
     this.me = C.identity(phrase); this.onChange = onChange;
@@ -40,7 +46,7 @@ export class Chat {
     for (const list of Object.values(this.msgs)) list.sort((a, b) => a.ts - b.ts);
     this.watchPeople();
     this.pool = new Pool({
-      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepInvite(); this.flush(); },
+      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepInvite(); this.keepQuick(); this.flush(); },
       onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
@@ -205,6 +211,15 @@ export class Chat {
     } catch {} // tried again when a relay next connects
     this.inviting = false;
     if (this.username !== u) this.keepInvite();
+  }
+  // Stores the quick login copy again every 5 days, since relays may drop it. True once a relay has it.
+  async keepQuick() {
+    const q = JSON.parse(localStorage.quick || 'null');
+    if (!q || !this.online) return false;
+    if (q.at > now() - 5 * DAY) return true;
+    try { await this.pool.publish(C.sealQuick(q)); } catch { return false; }
+    if (localStorage.quick) localStorage.quick = JSON.stringify({ ...q, at: now() });
+    return true;
   }
   // Turns whatever someone pasted into a public key.
   async resolve(text) {

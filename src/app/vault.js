@@ -23,23 +23,49 @@ export async function canPasskey() {
   } catch { return false; }
 }
 const secretOf = cred => cred.getClientExtensionResults().prf?.results?.first;
-async function askPasskey(id, salt) {
+// The same for everyone, so a passkey gives the same secret on each of its owner's devices.
+const SALT = new TextEncoder().encode('sendbloc/passkey/v1');
+async function askPasskey(id, salt) { return (await getPasskey([{ type: 'public-key', id, transports: ['internal'] }], salt)).key; }
+async function getPasskey(allowCredentials, salt) {
   let cred;
-  try { cred = await navigator.credentials.get({ publicKey: { challenge: bytes(32), allowCredentials: [{ type: 'public-key', id, transports: ['internal'] }], userVerification: 'required', extensions: { prf: { eval: { first: salt } } } } }); }
+  try { cred = await navigator.credentials.get({ publicKey: { challenge: bytes(32), allowCredentials, userVerification: 'required', extensions: { prf: { eval: { first: salt } } } } }); }
   catch { throw new Error('That didn’t work. Try again, or use your 12 words.'); }
   const s = secretOf(cred); if (!s) throw new Error('This device can’t open SendBloc that way. Use your 12 words, then choose another option.');
-  return new Uint8Array(s);
+  return { id: C.b64(new Uint8Array(cred.rawId)), key: new Uint8Array(s) };
 }
 async function newPasskey(phrase) {
-  const salt = bytes(32), a = C.address(C.identity(phrase).pub), name = `SendBloc ${a.slice(0, 6)}…${a.slice(-4)}`;
+  const salt = SALT, a = C.address(C.identity(phrase).pub), name = `SendBloc ${a.slice(0, 6)}…${a.slice(-4)}`;
   let cred;
   try {
     cred = await navigator.credentials.create({ publicKey: { rp: { name: 'SendBloc' }, user: { id: bytes(16), name, displayName: name }, challenge: bytes(32), pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-      authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' }, extensions: { prf: { eval: { first: salt } } } } });
+      authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' }, extensions: { prf: { eval: { first: salt } } } } });
   } catch { throw new Error('Nothing was set up. Try again or choose another option.'); }
   if (!cred.getClientExtensionResults().prf?.enabled && !secretOf(cred)) throw new Error('This device doesn’t support that yet. Choose another option.');
   const id = new Uint8Array(cred.rawId), s = secretOf(cred);
   return { salt, id, key: s ? new Uint8Array(s) : await askPasskey(id, salt) };
+}
+
+// One passkey per account on this device, shared by quick login and by opening with a fingerprint.
+async function myPasskey(phrase) {
+  const had = localStorage.passkey;
+  if (had) return { id: C.unb64(had), salt: SALT, key: await askPasskey(C.unb64(had), SALT) };
+  const p = await newPasskey(phrase);
+  localStorage.passkey = C.b64(p.id);
+  return p;
+}
+export const quickOn = () => !!localStorage.quick;
+export async function turnOnQuick(phrase) { localStorage.quick = JSON.stringify({ ...await C.quickCopy((await myPasskey(phrase)).key, phrase), at: 0 }); }
+export async function turnOffQuick() {
+  localStorage.removeItem('quick');
+  if (vaultMode() === 'passkey') return;
+  const id = localStorage.passkey; localStorage.removeItem('passkey');
+  try { await PublicKeyCredential.signalUnknownCredential({ rpId: location.hostname, credentialId: id.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }); } catch {} // not every browser can delete it
+}
+// Asks for any SendBloc passkey, then fetches the words it protects. find(box, check) searches the relays.
+export async function quickLogin(find) {
+  const { id, key } = await getPasskey([], SALT), phrase = await find(C.quickBox(key), ev => C.openQuick(key, ev));
+  localStorage.passkey = id; localStorage.quick = JSON.stringify({ ...await C.quickCopy(key, phrase), at: 0 });
+  return phrase;
 }
 
 export async function saveVault(mode, phrase, password) {
@@ -51,7 +77,7 @@ export async function saveVault(mode, phrase, password) {
     await keys('readwrite', s => s.put(key, 'key'));
     v = { mode, iv: C.b64(iv), box: C.b64(box) };
   } else if (mode === 'passkey') {
-    const p = await newPasskey(phrase);
+    const p = await myPasskey(phrase);
     v = { mode, id: C.b64(p.id), salt: C.b64(p.salt), box: C.b64(await C.encrypt(p.key, plain)) };
   } else v = { mode: 'password', ...await C.lockPhrase(phrase, password) };
   localStorage.vault = JSON.stringify(v);
@@ -65,4 +91,4 @@ export async function openVault(password) {
   catch { throw new Error('This device’s key is missing. Sign in with your 12 words.'); }
 }
 const dropKey = () => wrap(indexedDB.deleteDatabase(KEYS)).catch(() => {});
-export async function clearVault() { localStorage.removeItem('vault'); localStorage.removeItem('offered'); for (const k of ['guest', 'receipts', 'told', 'alerts', 'alertNames', 'alertsAsked']) localStorage.removeItem(k); await dropKey(); }
+export async function clearVault() { localStorage.removeItem('vault'); localStorage.removeItem('offered'); for (const k of ['guest', 'receipts', 'told', 'alerts', 'alertNames', 'alertsAsked', 'quick', 'quickAsked', 'passkey']) localStorage.removeItem(k); await dropKey(); }

@@ -21,6 +21,9 @@ export const BLOCS = {
   Courier: [['p', '14,62 114,20 82,104 58,78', .96], ['e2', '58,78 114,20 48,72 50,100'], ['p', '50,100 58,78 68,88', .7], ['d', 66, 54, 7, 11, 1, 3], ['d', 80, 60, 7, 11, 1, 3]],
   Keeper: [['ring'], ['b', 28, 50, 72, 54, .96, 10], ...eyes(44, 75, 62, 9, 13), ['K', 59, 78, 10, 9], ['K', 62, 84, 4, 11]],
 };
+// A default picture is sent as a short name such as 'Bloc/1' and drawn by whoever receives it. An image would make
+// first messages bigger than others, which relays could notice.
+export function namedBloc(b) { const [, name, hue] = /^([A-Z][a-z]{2,9})\/([0-5])$/.exec(b) || []; return Object.hasOwn(BLOCS, name || '') ? blocUrl(name, +hue) : ''; }
 export function blocSvg(name, hue = 0) {
   const [, a, b, dark, pop] = HUES[hue], rect = (x, y, w, h, fill, o, r) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" opacity="${o}"/>`, poly = (pts, fill, o = 1) => `<polygon points="${pts}" fill="${fill}" stroke="${fill}" stroke-width="4" stroke-linejoin="round" opacity="${o}"/>`;
   const draw = { b: ([x, y, w, h, o, r = 4]) => rect(x, y, w, h, '#fff', o, r), p: ([pts, o]) => poly(pts, '#fff', o), d: ([x, y, w, h, o, r]) => rect(x, y, w, h, dark, o, r), e: ([pts]) => poly(pts, dark), e2: ([pts]) => poly(pts, dark, .28),

@@ -15,7 +15,7 @@ const say = async (p, t) => { await p.getByLabel('Message', { exact: true }).fil
     const a = await page(plain), c = await page(b, devices['iPhone 14']); const [alice, bob] = await Promise.all([create(a), create(c)]);
     // Alice's picture, from a large photo
     await btn(a, 'Settings').click(); await btn(a, 'Change').click(); let [fc] = await Promise.all([a.waitForEvent('filechooser'), btn(a, 'Choose a photo').click()]); await fc.setFiles('store/screenshot-1-chat.png');
-    await a.locator('img.avatar.big').waitFor(); const pic = await a.locator('img.avatar.big').getAttribute('src'); assert(pic.length <= 7000); step(`photo becomes a ${pic.length} character picture`);
+    await a.locator('img.avatar.big[src^="data:image/jpeg"]').waitFor(); const pic = await a.locator('img.avatar.big[src^="data:image/jpeg"]').getAttribute('src'); assert(pic.length <= 7000); step(`photo becomes a ${pic.length} character picture`);
     [fc] = await Promise.all([a.waitForEvent('filechooser'), btn(a, 'Choose a photo').click()]); await fc.setFiles('package.json'); await a.getByText('couldn’t be opened').waitFor(); await btn(a, 'Close').click(); step('a file that is not a picture is refused');
 
     // Bob scans: a foreign code is refused, then Alice's works
@@ -24,7 +24,7 @@ const say = async (p, t) => { await p.getByLabel('Message', { exact: true }).fil
     await btn(c, 'Scan a QR code').click(); await c.getByText('isn’t a SendBloc code').waitFor(); if (process.env.SHOTS) await c.screenshot({ path: process.env.SHOTS + '/scan.png' }); await btn(c, 'Close').click(); await off(); step('camera rejects a foreign code and turns off when closed');
     await film(`https://www.sendbloc.com/app/#add=${alice.code}`); await btn(c, 'New conversation').click(); await btn(c, 'Scan a QR code').click(); await c.getByText('Code scanned').waitFor(); assert((await c.getByLabel('Contact code or invite link').inputValue()).endsWith(alice.code)); await off();
     await c.getByLabel(/^Name/).fill('Alice'); await btn(c, 'Start chat').click(); step('camera scan adds the right person and turns off');
-    await btn(c, 'Back').click(); await btn(c, 'Settings').click(); await btn(c, 'Change').click(); await btn(c, 'Fox').click(); await c.locator('img.avatar.big').waitFor(); if (process.env.SHOTS) await c.screenshot({ path: process.env.SHOTS + '/picture.png' }); await btn(c, 'Close').click();
+    await btn(c, 'Back').click(); await btn(c, 'Settings').click(); await btn(c, 'Change').click(); await btn(c, 'Fox').click(); await c.locator('img.avatar.big[src^="data:image/jpeg"]').waitFor(); if (process.env.SHOTS) await c.screenshot({ path: process.env.SHOTS + '/picture.png' }); await btn(c, 'Close').click();
     await c.locator('.conv').click(); await say(c, 'Scanned you');
 
     await a.locator('.conv').click(); await a.getByText('Scanned you').last().waitFor(); assert.equal(await a.locator('.conv img, .chat header img').count(), 0); step('a stranger’s picture stays hidden');

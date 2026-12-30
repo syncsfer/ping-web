@@ -5,7 +5,7 @@ import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE 
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
 import { blocAvatar, COLORS, photoAvatar, presetAvatar, PRESETS, qrFromFile, scanCamera } from './images.js';
-import { BLOCS, blocUrl, HUES } from './blocs.js';
+import { BLOCS, blocUrl, HUES, namedBloc } from './blocs.js';
 import { alertAbout, alertsOn, canAlert, clearAlerts, onAlertClick, turnOnAlerts } from './notify.js';
 
 const root = document.getElementById('app');
@@ -35,7 +35,7 @@ const convName = id => id.startsWith('g:') ? chat.convs[id].name : personName(id
 const time = ts => { const d = new Date(ts), t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
 function avatar(id) {
   // Pictures from people you haven't accepted stay hidden.
-  const pic = (id === chat.me.pub || chat.convs[id]?.state === 'ok') && chat.avatars[id]?.d;
+  const pic = (id === chat.me.pub || chat.convs[id]?.state === 'ok') && (chat.avatars[id]?.d || namedBloc(chat.avatars[id]?.b));
   if (pic) return h('img', { class: 'avatar', src: pic, alt: '' });
   const hue = parseInt((id.startsWith('g:') ? id : address(id)).slice(2, 6), 16) % 360;
   const el = h('span', { class: 'avatar', 'aria-hidden': 'true' }, id.startsWith('g:') ? '#' : (chat.convs[id]?.name || chat.avatars[id]?.u || address(id).slice(2)).slice(0, 2).toUpperCase());
@@ -105,7 +105,7 @@ async function startGuest(link) { // link: a contact code, or a parsed group lin
   await saveVault('device', phrase); localStorage.guest = 1; localStorage.offered = 1;
   if (link) history.replaceState(null, '', location.pathname);
   await begin(phrase);
-  await chat.setProfile({ g: 1 });
+  await firstPicture({ g: 1 });
   if (!link) return;
   if (link.admin) { await go(await chat.joinGroup(link)); return; }
   toast('Finding them…');
@@ -164,6 +164,7 @@ function confirmPhrase(phrase) {
   ], 'Finish', async f => {
     for (const i of ask) if (f.get('w' + i).trim().toLowerCase() !== words[i]) throw new Error(`Word ${i + 1} doesn't match.`);
     await finish(phrase, ...readHow(f));
+    await firstPicture();
   }), btn('Show the words again', () => createWalletAgain(phrase)));
 }
 function createWalletAgain(phrase) {
@@ -176,6 +177,11 @@ function restore() {
     if (!C.validPhrase(f.get('phrase'))) throw new Error('That phrase isn’t valid. Check the spelling and order.');
     await finish(C.cleanPhrase(f.get('phrase')), ...readHow(f));
   }), btn('Back', () => hasVault() ? lockScreen() : welcome()));
+}
+// New accounts start as Bloc, in a color that comes from their key so people are easier to tell apart.
+// Not used when restoring: that would replace the picture the account already has.
+async function firstPicture(more = {}) {
+  await chat.setProfile({ ...more, b: 'Bloc/' + parseInt(chat.me.pub.slice(-6), 16) % HUES.length });
 }
 async function finish(phrase, how, pw) {
   await saveVault(how, phrase, pw);
@@ -375,7 +381,7 @@ async function scan() {
 let hue = -1;  // color of the Blocs; -1 means a different one each
 let tint = ''; // background for ready-made pictures; empty means a different one each
 function picture() {
-  const set = async make => { try { await chat.setProfile({ d: await make() }); openSheet(picture); } catch (e) { toast(e.message); } };
+  const set = async make => { try { await chat.setProfile({ d: await make(), b: '' }); openSheet(picture); } catch (e) { toast(e.message); } };
   const mine = avatar(chat.me.pub); mine.classList.add('big');
   const blocs = Object.keys(BLOCS).map((name, i) => { const img = h('img', { alt: '' }), own = () => hue < 0 ? i % HUES.length : hue; return { show: () => { img.src = blocUrl(name, own()); }, el: h('button', { type: 'button', 'aria-label': 'SendBloc ' + name, title: name, onclick: () => set(() => blocAvatar(name, own())) }, img) }; });
   const showBlocs = () => blocs.forEach(b => b.show());
@@ -394,7 +400,7 @@ function picture() {
     h('div', { class: 'presets blocs' }, blocs.map(b => b.el)),
     h('fieldset', { class: 'plain colors' }, h('legend', {}, 'Emoji. Background:'), [['Mixed colors', ''], ...COLORS].map(([n, c]) => h('label', { title: n, style: c ? `--c:${c}` : '' }, h('input', { type: 'radio', name: 'tint', 'aria-label': n, checked: c === tint, onchange: () => { tint = c; paint(); } })))),
     faces.map(([group, list]) => [h('h4', {}, group), h('div', { class: 'presets' }, list.map(f => f.el))]),
-    chat.avatars[chat.me.pub]?.d && btn('Remove picture', () => set(() => '')),
+    (chat.avatars[chat.me.pub]?.d || chat.avatars[chat.me.pub]?.b) && btn('Remove picture', () => set(() => '')),
     h('p', { class: 'muted' }, 'Your username and picture are encrypted. People and groups you write to get them with your next message. Someone new sees your picture after they accept you.')] };
 }
 function joinSheet(join) {

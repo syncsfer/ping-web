@@ -3,6 +3,7 @@ import { openDb } from './db.js';
 import { Pool, allRelays } from './relays.js';
 import { shareWithBackground } from './platform.js';
 import { validAvatar } from './images.js';
+import { namedBloc } from './blocs.js';
 
 export const MAX_GROUP = C.MAX_GROUP;
 const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
@@ -176,7 +177,7 @@ export class Chat {
   async takeAvatar(from, av) {
     if (!av || !Number.isFinite(av.t) || !validAvatar(av.d) || (av.u && !C.validName(av.u)) || this.avatars[from]?.t >= av.t) return;
     if (!this.avatars[from] && Object.keys(this.avatars).length > 1000) return; // strangers can't fill the disk
-    this.avatars[from] = { t: av.t, d: av.d, u: av.u || '', g: !!av.g };
+    this.avatars[from] = { t: av.t, d: av.d, u: av.u || '', g: !!av.g, b: namedBloc(av.b) ? av.b : '' };
     await this.db.put('av:' + from, this.avatars[from]);
     this.onChange();
     if (from === this.me.pub) this.keepInvite();

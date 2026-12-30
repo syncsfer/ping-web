@@ -16,7 +16,9 @@ After changing `src/app` or `extension`, run `npm run build:app` and commit `app
 
 ## Security model
 - Identity: secp256k1 wallet from a 12 word phrase. A contact code (`sb1...`) is the public key with a checksum, so there is no user directory.
-- Messages are Nostr kind 1059 events signed by a one-time key. Content is ECDH, HKDF-SHA256 and AES-256-GCM, padded to at least 2 KB. The sender and their wallet signature are inside.
+- Messages are Nostr kind 1059 events signed by a one-time key. Content is AES-256-GCM, padded to at least 2 KB. The key is HKDF-SHA256 over both a secp256k1 ECDH secret and an ML-KEM-768 secret, so an attacker has to break both. The sender and their wallet signature are inside.
+- The ML-KEM key pair comes from the seed, not the wallet key, and is the same on all of someone's devices. Its public half is published on the relays every 5 days as a "key card" signed by the wallet, under a label and key derived from the contact code. Once seen it is kept, so it can't later be taken away. If no card is found, a message is sent with the classical lock only; the contact's details say which applies. Relays that all withhold a card from the start can cause that.
+- Not post-quantum: wallet signatures, mailbox labels (derived from static ECDH), call media (WebRTC DTLS) and messages to versions without a key card, including extension 1.7.0. There is no forward secrecy: someone who gets the 12 words can read messages still on relays.
 - A guest is an ordinary wallet whose 12 words haven't been shown yet. It is marked as a guest inside encrypted messages; that mark is self-reported.
 - Groups have one admin, at first the creator. Each copy of a group carries the admin's signature over its version, name and members, plus the chain of handovers, so members can check every change without a server. Join links hold a secret derived from the admin's key; the admin's app must be open to let people in. Removing someone or a departure cancels old links.
 - Read receipts and group changes use a second set of weekly mailboxes, so the extension's worker, which can't decrypt, only counts messages. A receipt says how far one author's messages have been read and goes only to that author. Turning receipts off is mutual.
@@ -29,5 +31,7 @@ After changing `src/app` or `extension`, run `npm run build:app` and commit `app
 - Mailboxes change weekly. The first-contact mailbox can be computed by anyone with the contact code. After a reply, a mailbox only the two people can compute is used.
 - Relays can see IP addresses, connection and arrival times, and which mailboxes one connection asks for. VPN or Tor hides the IP address.
 - Pictures are small JPEGs sent inside encrypted messages. They make that one message larger, which relays can notice. QR scanning runs on the device.
-- The phrase is encrypted on the device with a non-exportable browser key (stay signed in), a WebAuthn PRF secret (fingerprint or face), or PBKDF2 (password). Staying signed in relies on the device's own lock.
+- The phrase is encrypted on the device with a non-exportable browser key (stay signed in), a WebAuthn PRF secret (fingerprint or face), or PBKDF2 (password). Staying signed in relies on the device's own lock. On the web the unlocked phrase is only ever in the page's memory, so a reload asks to unlock again.
+- On the device, history records are encrypted and their names are HMACs, so stored files don't show contacts.
+- `test/attacks.cjs` replays the attacks found in the last internal review. There has been no independent audit.
 - No forward secrecy: someone who obtains a recovery phrase can read messages still held by relays. Relays may ignore the 30 day expiry. Not independently audited.

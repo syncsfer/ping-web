@@ -59,13 +59,13 @@ function searchFilter(q) {
   const ql = q.toLowerCase();
   const hits = contacts.filter(c => c.n.toLowerCase().includes(ql) || c.a.includes(ql));
   if (hits.length) {
-    box.innerHTML = hits.map(c => `<div class="sb-sr" data-n="${c.n}" data-a="${c.a}" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;cursor:pointer;transition:background .15s" onmouseover="this.style.background='var(--bg-input)'" onmouseout="this.style.background=''">
+    box.innerHTML = hits.map(c => `<div class="sb-sr sb-hover" data-n="${c.n}" data-a="${c.a}" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;cursor:pointer;transition:background .15s">
       <div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,${c.c});display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff;font-weight:700">${c.n.slice(0,2).toUpperCase()}</div>
       <div style="flex:1"><div style="font-size:14px;font-weight:600">${c.n}</div><div style="font-size:12px;color:var(--text3);font-family:var(--mono)">${c.a}</div></div>
     </div>`).join('');
     box.querySelectorAll('.sb-sr').forEach(r => r.addEventListener('click', () => { selectContact(r.dataset.n, r.dataset.a); closeSearch(); }));
   } else if (/^sb1[0-9a-z]+$/i.test(q)) {
-    box.innerHTML = `<div class="sb-sr" data-n="Unknown" data-a="${q.slice(0,10)}..." style="display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;cursor:pointer" onmouseover="this.style.background='var(--bg-input)'" onmouseout="this.style.background=''">
+    box.innerHTML = `<div class="sb-sr sb-hover" data-n="Unknown" data-a="${q.slice(0,10)}..." style="display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;cursor:pointer">
       <div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-dark));display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff">?</div>
       <div style="flex:1"><div style="font-size:14px;font-weight:600">New contact</div><div style="font-size:12px;color:var(--text3);font-family:var(--mono)">${q.length>14?q.slice(0,6)+'...'+q.slice(-4):q}</div></div>
     </div>`;
@@ -86,7 +86,7 @@ function toggleContactPicker() {
   const p = document.createElement('div');
   p.id = 'sbCP';
   p.style.cssText = 'position:absolute;top:calc(100% + 4px);left:0;right:0;background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.12);z-index:50;padding:8px;animation:fadeUp .15s ease;max-height:220px;overflow-y:auto';
-  p.innerHTML = contacts.map(c => `<div class="sb-cp-row" data-n="${c.n}" data-a="${c.a}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;cursor:pointer;transition:background .15s" onmouseover="this.style.background='var(--bg-input)'" onmouseout="this.style.background=''">
+  p.innerHTML = contacts.map(c => `<div class="sb-cp-row sb-hover" data-n="${c.n}" data-a="${c.a}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;cursor:pointer;transition:background .15s">
     <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,${c.c});display:flex;align-items:center;justify-content:center;font-size:10px;color:#fff;font-weight:700">${c.n.slice(0,2).toUpperCase()}</div>
     <div style="flex:1"><div style="font-size:13px;font-weight:600">${c.n}</div></div>
   </div>`).join('');
@@ -98,7 +98,6 @@ function closeContactPicker() { cpOpen = false; $('#sbCP')?.remove(); document.r
 function cpOutside(e) { if (!e.target.closest('#sbCP') && !e.target.closest('.card-selector')) closeContactPicker(); }
 // ── 6. CARD TABS (Send / Group / QR Code) ──
 $$('.card-tab').forEach(t => {
-  t.removeAttribute('onclick'); // remove old inline handler
   t.addEventListener('click', () => {
     $$('.card-tab').forEach(x => x.classList.remove('active'));
     t.classList.add('active');
@@ -120,7 +119,7 @@ function showGroup() {
       <input id="sbGrpName" placeholder="Group name..." style="width:100%;font-size:15px;padding:12px 16px;background:var(--bg-input);border:1px solid var(--border);border-radius:12px;margin-bottom:12px;font-family:var(--font);color:var(--text);outline:none"/>
       <div style="font-size:13px;color:var(--text3);margin-bottom:8px;font-weight:500">Select members</div>
       <div style="display:flex;flex-direction:column;gap:6px;max-height:200px;overflow-y:auto">
-        ${contacts.map(c => `<label style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--bg-input);border:1px solid var(--border);border-radius:10px;cursor:pointer;transition:border-color .15s" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'">
+        ${contacts.map(c => `<label class="sb-edge" style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--bg-input);border:1px solid var(--border);border-radius:10px;cursor:pointer;transition:border-color .15s">
           <input type="checkbox" class="sb-gc" style="accent-color:var(--accent);width:16px;height:16px"/>
           <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,${c.c});display:flex;align-items:center;justify-content:center;font-size:10px;color:#fff;font-weight:700">${c.n.slice(0,2).toUpperCase()}</div>
           <div style="flex:1"><div style="font-size:13px;font-weight:600">${c.n}</div><div style="font-size:11px;color:var(--text3);font-family:var(--mono)">${c.a}</div></div>
@@ -230,7 +229,7 @@ function showContacts() {
   const cta = $('#cardCta'); cta.className = 'card-cta card-cta-connect'; cta.textContent = '+ Add New Contact'; cta.onclick = () => { toast('In the app, paste a contact code or open an invite link', 'info'); };
 }
 function cRow(c) {
-  return `<div class="sb-crow" data-n="${c.n}" data-a="${c.a}" style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;transition:background .15s" onmouseover="this.style.background='var(--bg-input)'" onmouseout="this.style.background=''">
+  return `<div class="sb-crow sb-hover" data-n="${c.n}" data-a="${c.a}" style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;transition:background .15s">
     <div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,${c.c});display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff;font-weight:700">${c.n.slice(0,2).toUpperCase()}</div>
     <div style="flex:1"><div style="font-size:14px;font-weight:600">${c.n}</div><div style="font-size:11px;color:var(--text3);font-family:var(--mono)">${c.a}</div></div>
   </div>`;
@@ -243,7 +242,7 @@ function showGroups() {
     { n:'Privacy Research', m:5, c:'#00d68f,#00a86e' },
   ];
   injectCustom(`<div style="padding:12px;display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto">
-    ${groups.map(g => `<div style="display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border);cursor:pointer;transition:border-color .15s" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'">
+    ${groups.map(g => `<div class="sb-edge" style="display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg-input);border:1px solid var(--border);cursor:pointer;transition:border-color .15s">
       <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,${g.c});display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff;font-weight:700">${g.n.slice(0,2).toUpperCase()}</div>
       <div style="flex:1"><div style="font-size:14px;font-weight:600">${g.n}</div><div style="font-size:12px;color:var(--text3)">${g.m} members · Encrypted</div></div>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>

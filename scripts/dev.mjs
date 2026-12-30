@@ -36,4 +36,4 @@ http.createServer((q, r) => {
   let f = path.join(process.cwd(), p.startsWith('/app') ? 'dist/test-web' + (process.env.PORT || '') : '', p); if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f += '/index.html';
   if (!fs.existsSync(f)) { r.statusCode = 404; return r.end('Not found'); }
   r.setHeader('Content-Type', TYPES[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(r);
-}).listen(PORT, () => console.log(SITE + '/app/'));
+}).listen(PORT, '127.0.0.1', () => console.log(SITE + '/app/'));

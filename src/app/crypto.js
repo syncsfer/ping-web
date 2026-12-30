@@ -3,10 +3,12 @@ import { bech32 } from '@scure/base';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { sha256 } from '@noble/hashes/sha2';
 import { hkdf } from '@noble/hashes/hkdf';
+import { hmac } from '@noble/hashes/hmac';
 import { bytesToHex, hexToBytes, utf8ToBytes, concatBytes, randomBytes } from '@noble/hashes/utils';
 import { generateMnemonic, validateMnemonic, mnemonicToSeedSync } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english';
 import { HDKey } from '@scure/bip32';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 
 const WEEK = 7 * 86400;
 const GIFT_WRAP = 1059; // the event kind Nostr apps use for sealed messages, so ours look the same
@@ -18,7 +20,16 @@ export const cleanPhrase = p => p.trim().toLowerCase().split(/\s+/).join(' ');
 export const validPhrase = p => validateMnemonic(cleanPhrase(p), wordlist);
 
 // People are identified by their compressed wallet public key; the 0x address is derived from it for display.
-export const isPub = p => typeof p === 'string' && /^0[23][0-9a-f]{64}$/.test(p);
+// It has to be a real point on the curve: a well-formed key that isn't would make every later calculation with it fail.
+const points = new Set();
+export function isPub(p) {
+  if (typeof p !== 'string' || !/^0[23][0-9a-f]{64}$/.test(p)) return false;
+  if (points.has(p)) return true;
+  try { secp256k1.ProjectivePoint.fromHex(p); } catch { return false; }
+  if (points.size > 5000) points.clear();
+  points.add(p);
+  return true;
+}
 export function address(pub) {
   const a = bytesToHex(keccak_256(secp256k1.ProjectivePoint.fromHex(pub).toRawBytes(false).slice(1)).slice(12));
   const h = bytesToHex(keccak_256(utf8ToBytes(a)));
@@ -52,15 +63,19 @@ function signedBy(pub, message, sig) {
 
 // Everything is derived from the 12 word phrase, so the same phrase gives the same identity on every device.
 export function identity(phrase) {
-  const priv = HDKey.fromMasterSeed(mnemonicToSeedSync(cleanPhrase(phrase))).derive("m/44'/60'/0'/0/0").privateKey;
+  const seed = mnemonicToSeedSync(cleanPhrase(phrase)), priv = HDKey.fromMasterSeed(seed).derive("m/44'/60'/0'/0/0").privateKey;
   const pairs = {};
   return {
     pub: bytesToHex(secp256k1.getPublicKey(priv)), priv,
+    // Made from the words, not from the wallet key: a quantum computer could work out that one from the public key.
+    kem: ml_kem768.keygen(hkdf(sha256, seed, undefined, 'sendbloc/kem/v1', 64)),
     localKey: hkdf(sha256, priv, undefined, 'sendbloc/local/v1', 32),
     sign: m => sign(priv, m),
     pairSecret: peer => pairs[peer] ||= hkdf(sha256, secp256k1.getSharedSecret(priv, peer).slice(1), undefined, 'sendbloc/pair/v2', 32),
   };
 }
+
+export const recordName = (me, key) => bytesToHex(hmac(sha256, me.localKey, utf8ToBytes('sendbloc/record/v1/' + key))).slice(0, 40);
 
 // Mailboxes are random-looking labels that change every week.
 // intro: computable by anyone holding the contact code, used until the other side has replied.
@@ -100,27 +115,80 @@ const unpad = b => b.slice(4, 4 + new DataView(b.buffer, b.byteOffset).getUint32
 const digest = (to, epk, m) => 'SendBloc message v2\n' + bytesToHex(sha256(utf8ToBytes(JSON.stringify([to, epk, m.id, m.from, m.ts, m.body]))));
 const messageKey = (priv, pub, epk, to) => hkdf(sha256, secp256k1.getSharedSecret(priv, pub).slice(1), hexToBytes(epk + to), 'sendbloc/message/v2', 32);
 
+// Post-quantum protection. Messages have two locks, and the key needs both: the wallet key exchange (secp256k1) and
+// ML-KEM-768 (FIPS 203). Someone recording messages now to open them with a future quantum computer is stopped by the
+// second, and a flaw in the newer one still leaves the first. Signatures are still secp256k1 only.
+const KEM = 1088; // bytes of ML-KEM ciphertext in every event
+// Everything that isn't a message carries one for a throwaway key, so it looks the same.
+const filler = () => ml_kem768.encapsulate(ml_kem768.keygen().publicKey).cipherText;
+const hybridKey = (ecdh, shared, epk, to, kemPub, ct) => hkdf(sha256, concatBytes(ecdh, shared), sha256(concatBytes(hexToBytes(epk + to), kemPub, ct)), 'sendbloc/message/v3', 32);
+export const isKem = k => { try { ml_kem768.encapsulate(k); return k.length === 1184; } catch { return false; } };
+
+// A key card publishes someone's ML-KEM key, signed by their wallet, where only people with their contact code can look.
+const cardText = kemPub => 'SendBloc quantum-safe key v1\n' + bytesToHex(kemPub);
+const cardKey = pub => hkdf(sha256, hexToBytes(pub), undefined, 'sendbloc/card/key/v1', 32);
+export const cardBox = pub => label(hexToBytes(pub), 'sendbloc/card/box/v1');
+export async function sealCard(me) {
+  const k = me.kem.publicKey;
+  return sealed(cardBox(me.pub), cardKey(me.pub), concatBytes(hexToBytes(me.sign(cardText(k)).slice(2)), k));
+}
+export async function openCard(pub, ev) {
+  const b = await unsealed(cardKey(pub), ev), k = b.slice(65);
+  if (b.length !== 65 + 1184 || !signedBy(pub, cardText(k), '0x' + bytesToHex(b.slice(0, 65))) || !isKem(k)) throw new Error('Not their key');
+  return k;
+}
+// Notes that aren't messages: key cards, invite codes and quick login.
+async function sealed(box, key, bytes, days) {
+  const ePriv = secp256k1.utils.randomPrivateKey(), epk = bytesToHex(schnorr.getPublicKey(ePriv));
+  return envelope(ePriv, epk, box, concatBytes(filler(), await encrypt(key, pad(bytes), hexToBytes(epk))), days, 3);
+}
+async function unsealed(key, ev) {
+  const raw = unb64(ev.content);
+  if (raw[0] === 3) return unpad(await decrypt(key, raw.slice(1 + KEM), hexToBytes(ev.pubkey)));
+  return unpad(await decrypt(key, raw.slice(1), hexToBytes(ev.pubkey))); // made before version 3
+}
+
 // Each event is signed by a key used once and thrown away. The real sender and their wallet
 // signature are inside the ciphertext.
-export async function seal(me, to, box, { id, ts, body }) {
+// kemPub is missing only for people whose app is too old to have published one.
+export async function seal(me, to, box, { id, ts, body }, kemPub) {
   const ePriv = secp256k1.utils.randomPrivateKey(), epk = bytesToHex(schnorr.getPublicKey(ePriv));
   const inner = { id, from: me.pub, ts, body };
   inner.sig = me.sign(digest(to, epk, inner));
-  return envelope(ePriv, epk, box, await encrypt(messageKey(ePriv, to, epk, to), pad(utf8ToBytes(JSON.stringify(inner))), hexToBytes(epk)));
+  const plain = pad(utf8ToBytes(JSON.stringify(inner))), aad = hexToBytes(epk);
+  if (!kemPub) return envelope(ePriv, epk, box, await encrypt(messageKey(ePriv, to, epk, to), plain, aad), 30, 2);
+  const { cipherText, sharedSecret } = ml_kem768.encapsulate(kemPub);
+  const key = hybridKey(secp256k1.getSharedSecret(ePriv, to).slice(1), sharedSecret, epk, to, kemPub, cipherText);
+  return envelope(ePriv, epk, box, concatBytes(cipherText, await encrypt(key, plain, aad)), 30, 3);
 }
-function envelope(ePriv, epk, box, ct, days = 30) {
+function envelope(ePriv, epk, box, ct, days = 30, version) {
   const now = Math.floor(Date.now() / 1000), blur = new DataView(randomBytes(4).buffer).getUint32(0) % 86400;
   // The public timestamp is moved back by up to a day. Relays that support it delete the event after 30 days.
-  const ev = { pubkey: epk, created_at: now - blur, kind: GIFT_WRAP, tags: [['p', box], ['expiration', String(now - blur + days * 86400)]], content: b64(concatBytes(new Uint8Array([2]), ct)) };
+  const ev = { pubkey: epk, created_at: now - blur, kind: GIFT_WRAP, tags: [['p', box], ['expiration', String(now - blur + days * 86400)]], content: b64(concatBytes(new Uint8Array([version]), ct)) };
   const h = eventHash(ev);
   return { id: bytesToHex(h), ...ev, sig: bytesToHex(schnorr.sign(h, ePriv)) };
 }
 const eventHash = e => sha256(utf8ToBytes(JSON.stringify([0, e.pubkey, e.created_at, e.kind, e.tags, e.content])));
+// Whether an event is what its id says. Checked before an id is remembered, or a relay could send junk under a real
+// message's id and have the real one ignored.
+const genuine = new WeakSet();
+export function isEvent(ev) {
+  try {
+    if (genuine.has(ev)) return true;
+    if (typeof ev.content !== 'string' || ev.content.length > 100000 || bytesToHex(eventHash(ev)) !== ev.id || !schnorr.verify(ev.sig, ev.id, ev.pubkey)) return false;
+    genuine.add(ev); return true;
+  } catch { return false; }
+}
+export const isHybrid = ev => typeof ev.content === 'string' && /^A[w-z0-9+/]/.test(ev.content); // first byte is 3
 export async function open(me, ev) {
-  if (bytesToHex(eventHash(ev)) !== ev.id || !schnorr.verify(ev.sig, ev.id, ev.pubkey)) throw new Error('Bad event');
+  if (!isEvent(ev)) throw new Error('Bad event');
   const raw = unb64(ev.content);
-  if (raw[0] !== 2) throw new Error('Unknown message version');
-  const plain = await decrypt(messageKey(me.priv, '02' + ev.pubkey, ev.pubkey, me.pub), raw.slice(1), hexToBytes(ev.pubkey));
+  let plain;
+  if (raw[0] === 3) {
+    const ct = raw.slice(1, 1 + KEM), key = hybridKey(secp256k1.getSharedSecret(me.priv, '02' + ev.pubkey).slice(1), ml_kem768.decapsulate(ct, me.kem.secretKey), ev.pubkey, me.pub, me.kem.publicKey, ct);
+    plain = await decrypt(key, raw.slice(1 + KEM), hexToBytes(ev.pubkey));
+  } else if (raw[0] === 2) plain = await decrypt(messageKey(me.priv, '02' + ev.pubkey, ev.pubkey, me.pub), raw.slice(1), hexToBytes(ev.pubkey));
+  else throw new Error('Unknown message version');
   const m = JSON.parse(new TextDecoder().decode(unpad(plain)));
   if (!isPub(m.from) || !signedBy(m.from, digest(me.pub, ev.pubkey, m), m.sig)) throw new Error('Bad sender signature');
   return m;
@@ -145,7 +213,11 @@ export async function unlockPhrase(v, password) {
 // owner's public key, so a code can only ever lead to the person who made it, whatever relays or others publish.
 // Relays hold a sealed note under a label that can only be worked out from the full code.
 const ABC = '0123456789abcdefghjkmnpqrstvwxyz'; // no i, l, o or u
-export const validName = u => typeof u === 'string' && /^[a-z][a-z0-9_]{2,19}$/.test(u);
+// Names that could be used to pose as us aren't allowed.
+const RESERVED = /^(send_?bloc.*|support|admin|administrator|official|security|system|you)$/;
+export const validName = u => typeof u === 'string' && /^[a-z][a-z0-9_]{2,19}$/.test(u) && !RESERVED.test(u);
+// Without invisible characters that can turn text around and make a name read as something else.
+export const cleanName = s => String(s).replace(/[\p{Cc}\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, '').slice(0, 60);
 export function parseInvite(s) {
   const m = s.trim().replace(/^.*#add=/, '').replace(/&.*$/, '').toLowerCase().match(/^@?([a-z][a-z0-9_]{2,19})\.([0-9a-z]{5})[- ]?([0-9a-z]{5})$/);
   const tag = m && (m[2] + m[3]).replace(/o/g, '0').replace(/[il]/g, '1');
@@ -161,13 +233,20 @@ export async function inviteFor(pub, u) {
 export async function quickCopy(secret, phrase) {
   return { box: label(secret, 'sendbloc/quick/box/v1'), copy: b64(await encrypt(hkdf(sha256, secret, undefined, 'sendbloc/quick/key/v1', 32), pad(utf8ToBytes(cleanPhrase(phrase))))) };
 }
-export function sealQuick({ box, copy }) {
-  const ePriv = secp256k1.utils.randomPrivateKey();
-  return envelope(ePriv, bytesToHex(schnorr.getPublicKey(ePriv)), box, unb64(copy), 365);
+// k signs the copies and can do nothing else. It is kept so that turning quick login off can ask relays to delete them.
+export const newSigner = () => bytesToHex(secp256k1.utils.randomPrivateKey());
+export const signerPub = k => bytesToHex(schnorr.getPublicKey(k));
+export function eraseEvent(k, ids) {
+  const ev = { pubkey: signerPub(k), created_at: Math.floor(Date.now() / 1000), kind: 5, tags: [...ids.map(id => ['e', id]), ['k', String(GIFT_WRAP)]], content: '' }, h = eventHash(ev);
+  return { id: bytesToHex(h), ...ev, sig: bytesToHex(schnorr.sign(h, k)) };
+}
+export function sealQuick({ box, copy, k }) {
+  const ePriv = k ? hexToBytes(k) : secp256k1.utils.randomPrivateKey();
+  return envelope(ePriv, bytesToHex(schnorr.getPublicKey(ePriv)), box, concatBytes(filler(), unb64(copy)), 365, 3);
 }
 export const quickBox = secret => label(secret, 'sendbloc/quick/box/v1');
 export async function openQuick(secret, ev) {
-  const p = new TextDecoder().decode(unpad(await decrypt(hkdf(sha256, secret, undefined, 'sendbloc/quick/key/v1', 32), unb64(ev.content).slice(1))));
+  const raw = unb64(ev.content), p = new TextDecoder().decode(unpad(await decrypt(hkdf(sha256, secret, undefined, 'sendbloc/quick/key/v1', 32), raw.slice(raw[0] === 3 ? 1 + KEM : 1))));
   if (!validPhrase(p)) throw new Error('Not a phrase');
   return p;
 }
@@ -175,12 +254,9 @@ export async function inviteKeys({ u, tag }) {
   const b = await stretch(u + '.' + tag, utf8ToBytes('sendbloc/invite/v1'), 512);
   return { box: label(b.slice(0, 32), 'sendbloc/invite/v1'), key: b.slice(32) };
 }
-export async function sealInvite({ box, key }, pub) {
-  const ePriv = secp256k1.utils.randomPrivateKey(), epk = bytesToHex(schnorr.getPublicKey(ePriv));
-  return envelope(ePriv, epk, box, await encrypt(key, pad(utf8ToBytes(JSON.stringify({ pub }))), hexToBytes(epk)));
-}
+export const sealInvite = ({ box, key }, pub) => sealed(box, key, utf8ToBytes(JSON.stringify({ pub })));
 export async function openInvite(invite, key, ev) {
-  const { pub } = JSON.parse(new TextDecoder().decode(unpad(await decrypt(key, unb64(ev.content).slice(1), hexToBytes(ev.pubkey)))));
+  const { pub } = JSON.parse(new TextDecoder().decode(await unsealed(key, ev)));
   if (!isPub(pub) || (await inviteFor(pub, invite.u)).tag !== invite.tag) throw new Error('Not the owner of this code');
   return pub;
 }
@@ -203,7 +279,7 @@ export const adminOf = g => g.h.length ? g.h.at(-1).to : g.c;
 const checked = new Set();
 function groupOk(g) {
   const n = g.members.length, count = x => Number.isSafeInteger(x) && x > 0;
-  if (!/^[0-9a-f]{32}$/.test(g.s) || !isPub(g.c) || groupId(g.c, g.s) !== g.id || !count(g.v) || !count(g.j) || g.h.length > 40) return false;
+  if (!/^[0-9a-f]{32}$/.test(g.s) || !isPub(g.c) || groupId(g.c, g.s) !== g.id || !count(g.v) || !count(g.j) || g.v > 1e6 || g.j > 1e6 || g.h.length > 40) return false;
   if (typeof g.name !== 'string' || !g.name || g.name.length > 60 || !n || n > MAX_GROUP || new Set(g.members).size !== n || !g.members.every(isPub) || g.w.length !== n || !g.w.every(count) || !g.members.includes(adminOf(g))) return false;
   const key = g.z + groupText(g) + JSON.stringify(g.h); // everything the signatures cover
   if (checked.has(key)) return true;
@@ -233,6 +309,6 @@ export const joinLink = (me, g) => `join=${toCode(me.pub)}.${g.id}.${joinKey(me,
 export function parseJoin(s) {
   const m = s.trim().match(/#join=(sb1[0-9a-z]+)\.([0-9a-f]{32})\.([0-9a-z]{16})(?:&n=([^&\s]*))?$/), admin = m && fromCode(m[1]);
   if (!admin) return null;
-  let name = ''; try { name = decodeURIComponent(m[4] || '').slice(0, 60); } catch {}
+  let name = ''; try { name = cleanName(decodeURIComponent(m[4] || '')); } catch {}
   return { admin, id: m[2], k: m[3], name };
 }

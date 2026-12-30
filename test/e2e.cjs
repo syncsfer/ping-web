@@ -69,7 +69,7 @@ const shot = (page, n) => OUT && page.screenshot({ path: `${OUT}/${n}.png` });
     assert.equal(await carolP.locator('.conv', { hasText: 'Weekend' }).evaluate(e => { e.click(); return document.querySelector('.chat header strong')?.textContent; }), 'Weekend'); await carolP.getByRole('button', { name: 'Accept' }).click(); await say(carolP, 'Carol here');
     await sees(phone, 'Carol here'); await sees(desk, 'Carol here'); step('three-person encrypted group works');
 
-    await phone.reload(); await phone.locator('.conv', { hasText: 'Weekend' }).click(); await sees(phone, 'Carol here'); step('history survives reload');
+    await phone.reload(); await phone.getByLabel('Password').fill(PW); await phone.getByRole('button', { name: 'Unlock' }).click(); await phone.locator('.conv', { hasText: 'Weekend' }).click(); await sees(phone, 'Carol here'); step('history survives reload');
     await phone.getByRole('button', { name: 'Back' }).click(); await phone.getByRole('button', { name: 'Settings' }).click(); await shot(phone, 'iphone-settings'); await phone.getByRole('button', { name: 'Lock SendBloc' }).click();
     await phone.getByLabel('Password').fill('wrong pass'); await phone.getByRole('button', { name: 'Unlock' }).click(); await phone.getByText('Wrong password.').waitFor();
     await phone.getByLabel('Password').fill(PW); await phone.getByRole('button', { name: 'Unlock' }).click(); await phone.locator('.conv').first().waitFor(); step('lock, wrong password rejected, unlock');

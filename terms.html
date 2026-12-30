@@ -6,8 +6,8 @@
 <title>Terms of Service | SendBloc</title>
 <link rel="icon" type="image/png" href="sendbloc-icon.png">
 <link rel="apple-touch-icon" href="sendbloc-icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
 <style>
+@font-face{font-family:Outfit;src:url(/app/outfit.woff2) format('woff2');font-weight:100 900;font-display:swap}
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
   --bg:#f5f6fc;--bg2:#ffffff;--surface:#ffffff;
@@ -18,7 +18,7 @@
   --radius:24px;--radius-md:16px;--radius-sm:12px;--radius-xs:8px;
   --shadow-card:0 4px 32px rgba(34,34,56,.06);
   --font:'Outfit',system-ui,-apple-system,sans-serif;
-  --mono:'Fira Code',monospace;
+  --mono:ui-monospace,Menlo,Consolas,monospace;
   --transition:all .25s cubic-bezier(.4,0,.2,1);
 }
 html{scroll-behavior:smooth}
@@ -89,7 +89,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <ul>
       <li>Wallet-to-wallet encrypted messaging</li>
       <li>Message delivery through independent public relays that SendBloc does not operate</li>
-      <li>End-to-end encryption (AES-256-GCM)</li>
+      <li>End-to-end encryption (AES-256-GCM), with post-quantum protection (ML-KEM-768) for messages between up-to-date versions</li>
       <li>Group messaging capabilities</li>
       <li>Voice and video calls between users and in small groups, directly between their devices</li>
       <li>Contact sharing by code, QR code, or invite link</li>

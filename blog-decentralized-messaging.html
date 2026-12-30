@@ -7,8 +7,8 @@
 <meta name="description" content="Every major messaging app has the same problem: a company sits between you and the people you talk to. Decentralized messaging changes the architecture entirely.">
 <link rel="icon" type="image/png" href="sendbloc-icon.png">
 <link rel="apple-touch-icon" href="sendbloc-icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
 <style>
+@font-face{font-family:Outfit;src:url(/app/outfit.woff2) format('woff2');font-weight:100 900;font-display:swap}
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
   --bg:#f5f6fc;--bg2:#ffffff;--surface:#ffffff;
@@ -20,7 +20,7 @@
   --radius:24px;--radius-md:16px;--radius-sm:12px;--radius-xs:8px;
   --shadow-card:0 4px 32px rgba(34,34,56,.06);--shadow-hover:0 8px 40px rgba(34,34,56,.1);
   --font:'Outfit',system-ui,-apple-system,sans-serif;
-  --mono:'Fira Code',monospace;
+  --mono:ui-monospace,Menlo,Consolas,monospace;
   --transition:all .25s cubic-bezier(.4,0,.2,1);
 }
 html{scroll-behavior:smooth}
@@ -97,14 +97,14 @@ footer{max-width:720px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
 
     <p>Traditional messaging works like the postal service: your letter goes to a central sorting facility (the company's server), gets processed, and is delivered to the recipient. The sorting facility sees everything: who sent it, who received it, when, and how often.</p>
 
-    <p>Decentralized messaging works more like a mesh network. Your encrypted message is relayed across independent nodes until it reaches the recipient. No single node sees the full picture. No single point of failure exists. No company can be served a subpoena for data it never had.</p>
+    <p>Decentralized messaging works more like a mesh network. Your encrypted message is relayed across independent nodes until it reaches the recipient. No single node can read your messages. No single point of failure exists. No company can be served a subpoena for data it never had.</p>
 
     <p>Three things define truly decentralized messaging:</p>
 
     <ul>
       <li><strong>No central server dependency.</strong> Messages relay through a peer-to-peer or distributed protocol, not a company's data center. If one node goes down, the network routes around it.</li>
       <li><strong>Wallet-based identity instead of phone numbers.</strong> Your cryptographic wallet address is your identity, not a phone number that links to your real name, bank account, and physical address. You can generate a new identity anytime without asking anyone's permission.</li>
-      <li><strong>Less metadata.</strong> The protocol itself is designed so that no single party can see who is messaging whom. Some traces remain: the nodes you connect to can still see your IP address and when you connect.</li>
+      <li><strong>Less metadata.</strong> The protocol itself is designed so that messages carry no names, numbers, or wallet addresses. Some traces remain: the nodes you connect to can still see IP addresses and connection times, and could use them to work out who is talking.</li>
     </ul>
 
     <h2>The Metadata Problem Nobody Talks About</h2>
@@ -115,7 +115,7 @@ footer{max-width:720px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
 
     <p>End-to-end encryption solves the content problem. It does nothing for the metadata problem. A centralized server that processes your messages still knows that you messaged a particular person at a particular time, even if it can't read what you said.</p>
 
-    <p>Decentralized protocols address both. When messages relay through distributed nodes using cryptographic identities rather than phone numbers, the metadata surface shrinks dramatically. No single party can construct the full picture of who is talking to whom.</p>
+    <p>Decentralized protocols address both. When messages relay through distributed nodes using cryptographic identities rather than phone numbers, the metadata surface shrinks dramatically. No phone company or single provider holds a record tied to your real name.</p>
 
     <h2>How the Waku Protocol Powers Decentralized Messaging</h2>
 
@@ -123,7 +123,7 @@ footer{max-width:720px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
 
     <p>Waku relay nodes pass encrypted messages without being able to read them. The protocol supports offline message retrieval, so you don't need to be online at the same time as your contact. And because Waku is designed for resource-constrained environments, it works on mobile devices without draining your battery.</p>
 
-    <p>SendBloc applies the same idea using independent public relays on the Nostr network, combined with AES-256-GCM encryption and secp256k1 ECDH key exchange. Messages are encrypted on your device before they ever touch the network. Relays see only encrypted payloads they cannot decrypt, sent under one-time keys to mailboxes that change every week. They never see either person's wallet address.</p>
+    <p>SendBloc applies the same idea using independent public relays on the Nostr network, combined with AES-256-GCM encryption, secp256k1 ECDH key exchange, and ML-KEM-768 for protection against future quantum computers. Messages are encrypted on your device before they ever touch the network. Relays see only encrypted payloads they cannot decrypt, sent under one-time keys to mailboxes that change every week. They never see either person's wallet address.</p>
 
     <h2>The Shift Is Already Happening</h2>
 
@@ -131,7 +131,7 @@ footer{max-width:720px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
 
     <p>The pattern is clear: the next generation of messaging is moving away from centralized servers and phone-number-based identity toward cryptographic identity and distributed infrastructure.</p>
 
-    <p>SendBloc takes this further by building messaging natively around wallet addresses, the identity system that millions of people already use for DeFi, NFTs, and on-chain activity. If you have a wallet, you already have a SendBloc identity. No signup, no phone number, no email, no personal data handed over.</p>
+    <p>SendBloc takes this further by building messaging natively around wallet addresses, the identity system that millions of people already use for DeFi, NFTs, and on-chain activity. SendBloc creates a separate wallet for you, and that is your identity. No signup, no phone number, no email, no personal data handed over.</p>
 
     <h2>What to Look For in a Decentralized Messenger</h2>
 
@@ -152,7 +152,7 @@ footer{max-width:720px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>The infrastructure for truly private communication now exists. The question is whether you'll keep trusting companies with your conversations, or start trusting the math instead.</p>
 
     <div class="article-cta">
-      <p><strong>SendBloc</strong> is a wallet-to-wallet encrypted messaging protocol.<br>No phone number. No email. No central servers.</p>
+      <p><strong>SendBloc</strong> is a wallet-to-wallet encrypted messaging protocol.<br>No phone number. No email. No central message server.</p>
       <a href="index.html" class="article-cta-btn">Learn more at sendbloc.com <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></a>
     </div>
   </div>

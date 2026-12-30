@@ -35,7 +35,8 @@ const chat = (p, t) => p.locator('.conv', { hasText: t }).click(), shot = (p, n)
     await c2.context().close();
 
     const C = await import(pathToFileURL(process.cwd() + '/src/app/crypto.js')), x = C.identity(C.newPhrase()), T = C.fromCode(c.code), week = C.weekOf(Date.now() / 1000), ws = new WebSocket(`ws://localhost:${PORT + 1}`); await new Promise(r => { ws.onopen = r; });
-    const send = async body => { ws.send(JSON.stringify(['EVENT', await C.seal(x, T, C.introBox(T, week), { id: C.newId(), ts: Date.now(), body })])); await wait(700); };
+    const kem = await C.openCard(T, (await (await fetch(SITE + '/relay-log')).json()).find(m => m[0] === 'EVENT' && m[1].tags[0][1] === C.cardBox(T))[1]);
+    const send = async body => { ws.send(JSON.stringify(['EVENT', await C.seal(x, T, C.introBox(T, week), { id: C.newId(), ts: Date.now(), body }, kem)])); await wait(700); };
     await send({ call: { id: C.newId(), k: 'ring' } }); await send({ text: 'Stranger', peer: T }); await c.locator('.conv', { hasText: 'Message request' }).waitFor(); await send({ call: { id: C.newId(), k: 'ring' } }); assert.equal(await c.locator('#call').isVisible(), false); ws.close(); step('strangers can’t ring you');
     await btn(c, 'Settings').click(); await c.getByLabel(/Allow voice and video/).click(); await btn(c, 'Close').click(); assert.equal(await btn(c, 'Call').count(), 0); await btn(a, 'Call').click(); await bar(a, 'Calling…'); await wait(1200); assert.equal(await c.locator('#call').isVisible(), false); await btn(a, 'End call').click(); step('calls can be turned off');
 

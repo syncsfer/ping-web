@@ -7,6 +7,7 @@ import { namedBloc } from './blocs.js';
 
 export const MAX_GROUP = C.MAX_GROUP;
 const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
+const MAX_REQUESTS = 200; // from strangers, waiting to be accepted
 const now = () => Math.floor(Date.now() / 1000);
 
 // State and protocol logic, no UI. Conversation ids are a public key or "g:<group id>".
@@ -27,7 +28,12 @@ export class Chat {
     this.reads = {};    // conversation -> person -> time of the newest message of ours they've read
     this.told = {};     // the same for what we've read of theirs
     this.wiped = {};    // sender + message id -> when it was deleted, in case the message itself turns up later
+    this.kems = {};     // person -> their quantum-safe key, which never changes
+    this.kemAsked = {}; // person -> when we last looked for it, and that search
+    this.card = 0;      // when relays were last given ours
     this.rooms = {};    // group call id -> who we've heard is in it
+    this.watching = new Set(); // mailboxes we've asked for; a relay can't send anything else
+    this.stuck = 0;     // failed tries for the first thing in the outbox
     this.outbox = [];   // group changes still to be delivered
     this.early = [];    // requests to join a group this device hasn't heard about yet
     this.invite = {};   // our short code, and when relays were last given it
@@ -39,10 +45,14 @@ export class Chat {
     this.db = await openDb(this.me);
     const all = await this.db.all(), meta = all.get('meta');
     if (meta) Object.assign(this, meta);
+    // Entries that could never work, from before keys were checked properly
+    for (const [id, c] of Object.entries(this.convs)) if (!(c.members || [id]).every(C.isPub)) delete this.convs[id];
+    this.outbox = this.outbox.filter(o => C.isPub(o.to)); this.early = this.early.filter(e => e.at > now() - 7 * DAY);
     for (const id in this.events) if (this.events[id] < now() - KEEP - 3 * DAY) delete this.events[id];
     for (const k in this.rooms) if (!Object.values(this.rooms[k].who).some(p => p.t > Date.now() - DAY * 1000)) delete this.rooms[k];
     for (const k in this.wiped) if (this.wiped[k] < now() - KEEP - 3 * DAY) delete this.wiped[k];
-    for (const [k, v] of all) if (k.startsWith('av:')) this.avatars[k.slice(3)] = v;
+    for (const [k, v] of all) if (k.startsWith('kem:')) this.kems[k.slice(4)] = C.unb64(v);
+    for (const [k, v] of all) if (k.startsWith('av:') && (!v.d || validAvatar(v.d))) this.avatars[k.slice(3)] = v;
     for (const [k, m] of all) if (k.startsWith('m:')) {
       if (m.status === 'sending') m.status = 'failed'; // the app closed mid-send
       if (this.convs[m.conv]) this.index(m); // otherwise it is collected again from the relays
@@ -50,12 +60,15 @@ export class Chat {
     for (const list of Object.values(this.msgs)) list.sort((a, b) => a.ts - b.ts);
     this.watchPeople();
     this.pool = new Pool({
-      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepInvite(); this.keepQuick(); this.flush(); },
+      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepInvite(); this.keepQuick(); this.flush(); },
       onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
-        if (this.events[id]) return;
-        this.events[id] = now();
+        // An old event could be a relay replaying something that has since been deleted here.
+        // Named apart, so messages an earlier version saw but couldn't open are read after it updates.
+        const seen = C.isHybrid(ev) ? 'q' + id : id;
+        if (this.events[seen] || !(ev.created_at > now() - KEEP - 2 * DAY && ev.created_at < now() + DAY) || !this.watching.has(ev.tags?.find(t => t[0] === 'p')?.[1]) || !C.isEvent(ev)) return;
+        this.events[seen] = now();
         this.queue = this.queue.then(() => this.receive(ev)).catch(() => {}).then(() => this.saveSoon());
       },
     });
@@ -67,17 +80,21 @@ export class Chat {
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
   async save() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card });
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
-    await shareWithBackground({ relays: allRelays(), boxes, seen: Object.keys(this.events).filter(e => this.events[e] > now() - 3 * DAY), since: now() - DAY, silent: localStorage.alerts === 'off' });
+    await shareWithBackground({ relays: allRelays(), boxes, seen: Object.keys(this.events).filter(e => this.events[e] > now() - 3 * DAY).map(e => e.replace('q', '')), since: now() - DAY, silent: localStorage.alerts === 'off' });
   }
   index(m) { this.seen.add(m.from + m.id); (this.msgs[m.conv] ||= []).push(m); }
 
+  // Whose private mailboxes we watch. Requests count too, as we may have accepted them on another device, but only from the
+  // 30 most recent senders, so that strangers can't make this grow.
   people() {
     const s = new Set();
-    for (const [id, c] of Object.entries(this.convs)) if (c.state !== 'blocked') for (const p of c.members || [id]) if (p !== this.me.pub && this.convs[p]?.state !== 'blocked') s.add(p);
+    for (const [id, c] of Object.entries(this.convs)) if (c.state !== 'blocked' && c.state !== 'request') for (const p of c.members || [id]) if (p !== this.me.pub && this.convs[p]?.state !== 'blocked') s.add(p);
+    const last = id => this.msgs[id]?.at(-1)?.ts || 0;
+    for (const [id, c] of Object.entries(this.convs).filter(([, c]) => c.state === 'request').sort((a, b) => last(b[0]) - last(a[0])).slice(0, 30)) if (C.isPub(c.by || id)) s.add(c.by || id);
     return [...s];
   }
   watchPeople() {
@@ -89,7 +106,7 @@ export class Chat {
   filters(url) {
     const t = now(), oldest = t - KEEP - DAY, last = this.synced[url] || 0, resume = Math.max(oldest, last - 2 * DAY);
     const old = [], fresh = [];
-    const add = (list, since, box) => { for (let w = C.weekOf(since); w <= C.weekOf(t) + 1; w++) list.push(box(w)); };
+    const add = (list, since, box) => { for (let w = C.weekOf(since); w <= C.weekOf(t) + 1; w++) { const b = box(w); list.push(b); this.watching.add(b); } };
     add(old, resume, w => C.introBox(this.me.pub, w));
     for (const p of [this.me.pub, ...this.people()]) {
       const isNew = (this.listening[p] || t) >= last;
@@ -106,6 +123,7 @@ export class Chat {
     const b = m.body, mine = m.from === this.me.pub;
     if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b) return;
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
+    if (!mine && this.listening[m.from] && this.people().includes(m.from)) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
     if (b.read) return this.takeRead(m, mine);
     if (b.del) return this.takeDelete(m, mine);
     if (b.call) return this.onCall?.(m, mine);
@@ -124,15 +142,18 @@ export class Chat {
       const known = this.convs[conv];
       if (known?.g || known?.state === 'left') return;
       if (!(known ? known.members : b.g.members).includes(m.from)) return;
-      if (!known) this.convs[conv] = { name: b.g.name.slice(0, 60), members: b.g.members, unread: 0, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
+      if (!known && !mine && this.crowded(m.from)) return;
+      if (!known) this.convs[conv] = { name: C.cleanName(b.g.name) || 'Group', members: b.g.members, unread: 0, by: m.from, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
     } else {
       conv = mine ? b.peer : m.from;
       if (!C.isPub(conv)) return;
+      if (!this.convs[conv] && !mine && this.crowded(m.from)) return;
       this.convs[conv] ||= { name: '', unread: 0, state: 'request' };
     }
     const c = this.convs[conv];
     if (c.state === 'blocked' || (!mine && this.convs[m.from]?.state === 'blocked')) return;
     if (mine) c.state = 'ok';
+    if (c.state === 'request' && this.msgs[conv]?.length >= 100) return;
     const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Math.min(m.ts, Date.now()), status: 'sent' };
     if (m.ts > msg.ts) msg.at = m.ts; // their clock is ahead of ours; receipts use their time
     this.index(msg);
@@ -144,6 +165,7 @@ export class Chat {
     this.watchPeople();
     this.onChange();
   }
+  crowded(from) { return this.convs[from]?.state !== 'ok' && Object.values(this.convs).filter(c => c.state === 'request').length >= MAX_REQUESTS; }
   // Duplicates and junk are recorded too, so they aren't counted as new later.
   saveSoon() { this.saveTimer ||= setTimeout(() => { this.saveTimer = 0; this.save().catch(() => {}); }, 300); }
 
@@ -164,7 +186,9 @@ export class Chat {
     await this.save();
   }
   async takeRead(m, mine) {
-    const r = m.body.read, group = String(r.c).startsWith('g:');
+    const r = m.body.read;
+    if (typeof r.c !== 'string' || (r.c && !C.isPub(r.c) && !/^g:[0-9a-f]{32}$/.test(r.c))) return;
+    const group = r.c.startsWith('g:');
     if (mine) {
       if (typeof r.c !== 'string' || r.c.length > 70 || !r.all) return;
       const told = this.told[r.c] ||= {};
@@ -175,6 +199,7 @@ export class Chat {
       if (!Number.isFinite(r.t) || !this.people().includes(m.from) || conv.length > 70) return;
       const known = this.convs[conv];
       if (group && known && !known.members.includes(m.from)) return;
+      if (!this.reads[conv] && Object.keys(this.reads).length > 2000) return;
       const reads = this.reads[conv] ||= {};
       reads[m.from] = Math.max(reads[m.from] || 0, r.t);
     }
@@ -195,7 +220,12 @@ export class Chat {
   }
   async takeDelete(m, mine) {
     const { id, of } = m.body.del;
-    if (typeof id !== 'string' || id.length > 64 || Object.keys(this.wiped).length > 20000) return;
+    if (typeof id !== 'string' || id.length > 64) return;
+    if (!mine) {
+      // Limits, so that one person, or many strangers, can't fill the list and stop others from deleting.
+      const known = this.convs[m.from]?.state === 'ok', all = Object.keys(this.wiped);
+      if (all.filter(k => k.startsWith(m.from)).length >= (known ? 5000 : 200) || (!known && all.filter(k => this.convs[k.slice(0, 66)]?.state !== 'ok').length >= 5000)) return;
+    }
     if (of === undefined) await this.wipe(m.from, id, true);
     else if (mine && (C.isPub(of) || of === 'notice')) await this.wipe(of, id, false);
   }
@@ -223,9 +253,11 @@ export class Chat {
   // Pictures travel inside encrypted messages, so relays never see them.
   async takeAvatar(from, av) {
     if (!av || !Number.isFinite(av.t) || !validAvatar(av.d) || (av.u && !C.validName(av.u)) || this.avatars[from]?.t >= av.t) return;
-    if (!this.avatars[from] && Object.keys(this.avatars).length > 1000) return; // strangers can't fill the disk
+    if (!this.avatars[from] && this.convs[from]?.state !== 'ok' && Object.keys(this.avatars).length > 1000) return; // strangers can't fill the disk
+    const was = this.avatars[from]?.u;
     this.avatars[from] = { t: av.t, d: av.d, u: av.u || '', g: !!av.g, b: namedBloc(av.b) ? av.b : '' };
     await this.db.put('av:' + from, this.avatars[from]);
+    if (was && av.u !== was && this.convs[from]?.state === 'ok') await this.notice(from, 'handle', [from], was);
     this.onChange();
     if (from === this.me.pub) this.keepInvite();
   }
@@ -234,7 +266,7 @@ export class Chat {
     await this.db.put('av:' + me, av);
     this.onChange(); this.keepInvite();
     // Our other devices get it now. If that fails, it goes along with the next message.
-    C.seal(this.me, me, this.boxFor(me), { id: C.newId(), ts: Date.now(), body: { av } }).then(ev => this.pool.publish(ev)).catch(() => {});
+    this.seal(me, this.boxFor(me), { id: C.newId(), ts: Date.now(), body: { av } }).then(ev => this.pool.publish(ev)).catch(() => {});
   }
   get username() { return this.avatars[this.me.pub]?.u || ''; }
   // Works out our short code and renews it on the relays every 5 days, since they drop it after 30.
@@ -253,6 +285,32 @@ export class Chat {
     this.inviting = false;
     if (this.username !== u) this.keepInvite();
   }
+  // Asks relays to delete the login backups. Those that ignore it still can't read them.
+  async dropQuick(q) {
+    if (!q?.k) return;
+    const ids = new Set();
+    await this.pool.find({ kinds: [1059], '#p': [q.box], authors: [C.signerPub(q.k)] }, async ev => { ids.add(ev.id); }).catch(() => {});
+    if (ids.size) await this.pool.publish(C.eraseEvent(q.k, [...ids].slice(0, 100))).catch(() => {});
+  }
+  async keepCard() {
+    if (this.carding || !this.online || this.card > now() - 5 * DAY) return;
+    this.carding = true;
+    try { await this.pool.publish(await C.sealCard(this.me)); this.card = now(); await this.save(); } catch {} // tried again when a relay next connects
+    this.carding = false;
+  }
+  // Someone's quantum-safe key. Once found it is kept, so nobody can later make us stop using it.
+  async kemFor(p) {
+    if (p === this.me.pub) return this.me.kem.publicKey;
+    if (this.kems[p]) return this.kems[p];
+    let ask = this.kemAsked[p];
+    if (!ask || ask.at < now() - 300) {
+      ask = this.kemAsked[p] = { at: now() };
+      ask.search = this.pool.find({ kinds: [1059], '#p': [C.cardBox(p)] }, ev => C.openCard(p, ev)).then(async k => { if (k) { this.kems[p] = k; await this.db.put('kem:' + p, C.b64(k)); this.onChange(); } else if (!this.online) delete this.kemAsked[p]; }).catch(() => {});
+    }
+    await Promise.race([ask.search, new Promise(r => setTimeout(r, 5000))]);
+    return this.kems[p];
+  }
+  async seal(to, box, m) { return C.seal(this.me, to, box, m, await this.kemFor(to)); }
   // Stores the quick login copy again every 5 days, since relays may drop it. True once a relay has it.
   async keepQuick() {
     const q = JSON.parse(localStorage.quick || 'null');
@@ -294,7 +352,7 @@ export class Chat {
   }
   async addGroup(name, others) {
     const g = C.newGroup(this.me, name, others), conv = 'g:' + g.id;
-    this.convs[conv] = { name, members: g.members, g, gone: [], unread: 0, state: 'ok' };
+    this.convs[conv] = { name, members: g.members, g, gone: [], unread: 0, state: 'ok', accepted: 1 };
     this.watchPeople(); await this.save();
     this.send(conv, `Created the group "${name}"`);
     return conv;
@@ -306,8 +364,8 @@ export class Chat {
     let c = this.convs[conv];
     if (c?.state === 'blocked') return false;
     if (!c) {
-      if (!inside) return false;
-      c = this.convs[conv] = { name: g.name, members: g.members, g, gone: [], unread: 0, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
+      if (!inside || this.convs[m.from]?.state === 'blocked' || (!mine && this.crowded(m.from))) return false;
+      c = this.convs[conv] = { name: C.cleanName(g.name) || 'Group', members: g.members, g, gone: [], unread: 0, by: m.from, state: mine || this.convs[m.from]?.state === 'ok' ? 'ok' : 'request' };
       this.watchPeople();
       if (!m.body.text && !mine && !m.body.leave) { await this.notice(conv, 'add', [this.me.pub]); if (this.active !== conv) c.unread++; }
     } else if (!c.g || C.newerGroup(c.g, g)) await this.applyGroup(conv, g);
@@ -317,12 +375,13 @@ export class Chat {
     if (waiting.length) { this.early = this.early.filter(e => !waiting.includes(e)); for (const e of waiting) await this.takeJoin(e, false); }
     const joined = c.g.w[c.members.indexOf(m.from)];
     if (m.body.leave && (mine ? !(joined > g.v) : g.v >= joined)) { await this.someoneLeft(conv, m, mine); return false; }
+    if (c.gone.includes(m.from) && m.ts > (c.goneAt?.[m.from] || Infinity)) return false; // written after leaving
     return !!joined && c.state !== 'left' && c.state !== 'joining'; // removed people can't write any more
   }
   async applyGroup(conv, g) {
     const c = this.convs[conv], old = c.g, before = c.members, went = c.gone || [], me = this.me.pub, was = c.state, out0 = was === 'left' || was === 'joining';
     const since = (x, p) => x?.w[x.members.indexOf(p)] || 0;
-    Object.assign(c, { g, name: g.name, members: g.members, gone: went.filter(p => since(g, p) && since(g, p) === since(old, p)) });
+    Object.assign(c, { g, name: C.cleanName(g.name) || 'Group', members: g.members, gone: went.filter(p => since(g, p) && since(g, p) === since(old, p)) });
     if (!since(g, me)) { if (!out0) { c.state = 'left'; await this.notice(conv, 'remove', [me]); } return; }
     if (out0) {
       if (since(g, me) <= (c.leftAt || 0)) return; // signed before they knew we had left
@@ -332,7 +391,7 @@ export class Chat {
       const out = before.filter(p => !g.members.includes(p) && !went.includes(p)), added = g.members.filter(p => !before.includes(p));
       if (added.length) await this.notice(conv, 'add', added);
       if (out.length) await this.notice(conv, 'remove', out);
-      if (old.name !== g.name) await this.notice(conv, 'name', [], g.name);
+      if (old.name !== g.name) await this.notice(conv, 'name', [], C.cleanName(g.name));
       if (C.adminOf(old) !== C.adminOf(g)) await this.notice(conv, 'admin', [C.adminOf(g)]);
     }
     this.watchPeople();
@@ -369,9 +428,11 @@ export class Chat {
     if (mine && c.state === 'joining' && c.asked >= m.body.g.v) { c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); return; }
     if (mine) { await this.clear(conv); c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); c.state = 'left'; c.unread = 0; return; }
     if (c.state === 'left' || c.state === 'joining') return;
-    if (!c.gone.includes(who)) { c.gone.push(who); await this.notice(conv, 'leave', [who]); }
+    if (!c.gone.includes(who)) { c.gone.push(who); (c.goneAt ||= {})[who] = m.ts; await this.notice(conv, 'leave', [who]); }
     const pass = m.body.hand, was = C.adminOf(c.g);
     const stay = c.members.filter(p => !c.gone.includes(p));
+    // Until we accept the group nothing is sent, because an answer would show a stranger that we're here.
+    if (c.state !== 'ok') { if (who === was && pass?.to === this.me.pub) c.pass = { to: pass.to, z: String(pass.z) }; return; }
     if (this.isAdmin(conv)) await this.changeGroup(conv, { members: stay });
     else if (who === was && pass?.to === this.me.pub) await this.changeGroup(conv, { members: stay, h: [...c.g.h, { to: pass.to, z: String(pass.z) }] });
   }
@@ -392,7 +453,7 @@ export class Chat {
   async joinGroup({ admin, id, k, name }) {
     const conv = 'g:' + id, c = this.convs[conv];
     if (c && !['left', 'joining', 'blocked'].includes(c.state)) return conv;
-    this.convs[conv] = { gone: [], unread: 0, ...c, name: c?.name || name || 'Group', members: c?.members || [this.me.pub, admin], state: 'joining', refused: '', asked: c?.leftAt || 0 };
+    this.convs[conv] = { gone: [], unread: 0, ...c, name: c?.name || name || 'Group', members: c?.members || [this.me.pub, admin], state: 'joining', accepted: 1, refused: '', asked: c?.leftAt || 0 };
     if (!this.convs[conv].members.includes(admin)) this.convs[conv].members = [...this.convs[conv].members, admin];
     this.watchPeople();
     this.post([admin, this.me.pub], { join: { id, k, n: name, left: c?.leftAt || 0 } });
@@ -404,11 +465,14 @@ export class Chat {
     if (nojoin) { if (c?.state === 'joining' && c.members.includes(m.from)) { c.refused = nojoin.why === 'full' ? 'full' : 'old'; this.onChange(); } return; }
     if (mine) { if (c?.state === 'left' && c.leftAt && join.left >= c.leftAt) { c.state = 'joining'; c.asked = join.left; this.onChange(); } else if (!c && /^[0-9a-f]{32}$/.test(id)) { this.convs[conv] = { asked: +join.left || 0, name: String(join.n || 'Group').slice(0, 60), members: [this.me.pub], gone: [], unread: 0, state: 'joining' }; this.onChange(); } return; }
     if (this.convs[m.from]?.state === 'blocked') return;
-    if (!c?.g) { if (this.early.length < 100) this.early.push({ from: m.from, body: { join: { id, k: String(join.k), left: +join.left || 0 } } }); return; }
+    if (!c?.g) { this.early = this.early.filter(e => e.at > now() - 7 * DAY); if (this.early.length < 100 && this.early.filter(e => e.from === m.from).length < 5) this.early.push({ at: now(), from: m.from, body: { join: { id, k: String(join.k).slice(0, 16), left: +join.left || 0 } } }); return; }
     // Only people holding a link we really made get any answer, so nobody can probe whether we're online.
-    let j = c.g.j; while (j > 0 && join.k !== C.joinKey(this.me, { ...c.g, j })) j--;
-    if (!j) return;
-    const no = why => this.post([m.from], { nojoin: { id, why } });
+    if (c.g.c !== this.me.pub && !c.g.h.some(p => p.to === this.me.pub)) return; // we never made any
+    const first = Math.max(0, c.g.j - 50);
+    let j = c.g.j; while (j > first && join.k !== C.joinKey(this.me, { ...c.g, j })) j--;
+    if (j === first) return;
+    // One refusal each, so an old link can't be used to check again and again whether we're online.
+    const no = why => { if ((this.refusals ||= new Set()).has(m.from + id)) return; this.refusals.add(m.from + id); this.post([m.from], { nojoin: { id, why } }); };
     if (!this.isAdmin(conv) || c.state !== 'ok' || j !== c.g.j) return no('old');
     const at = c.g.w[c.members.indexOf(m.from)];
     if (at > join.left) return this.post([m.from], { g: C.packGroup(c.g) });
@@ -425,7 +489,7 @@ export class Chat {
   // For group calls: to everyone at once, and not kept for later, because it would be out of date.
   async signal(people, body) {
     const id = C.newId(), ts = Date.now();
-    await Promise.all(people.map(async to => { try { await this.pool.publish(await C.seal(this.me, to, this.boxFor(to, true), { id, ts, body })); } catch {} }));
+    await Promise.all(people.map(async to => { try { await this.pool.publish(await this.seal(to, this.boxFor(to, true), { id, ts, body })); } catch {} }));
   }
   async flush() {
     if (this.flushing || !this.online) return;
@@ -433,17 +497,18 @@ export class Chat {
     try {
       while (this.outbox.length) {
         const { to, id, ts, body } = this.outbox[0], av = body.join && to !== this.me.pub ? this.avatarFor(to) : null;
-        await this.pool.publish(await C.seal(this.me, to, this.boxFor(to, !body.join, !!body.read), { id, ts, body: av ? { ...body, av } : body }));
+        await this.pool.publish(await this.seal(to, this.boxFor(to, !body.join, !!body.read), { id, ts, body: av ? { ...body, av } : body }));
         if (av) this.avSent[to] = { t: av.t, at: now() };
-        this.outbox.shift(); this.saveSoon();
+        this.outbox.shift(); this.stuck = 0; this.saveSoon();
       }
-    } catch {} // continues when a relay next connects
+    } catch (e) { if (this.outbox[0] && e.message !== 'No connection.' && ++this.stuck > 20) { this.outbox.shift(); this.stuck = 0; } } // continues when a relay next connects
     this.flushing = false;
   }
 
   async send(conv, text) {
     if (text.length > MAX_TEXT) throw new Error(`Messages can be up to ${MAX_TEXT} characters.`);
     const m = { id: C.newId(), conv, from: this.me.pub, text, ts: Date.now(), status: 'sending', done: [] };
+    if (this.convs[conv]) this.convs[conv].accepted = 1;
     this.index(m);
     await this.deliver(m);
   }
@@ -460,12 +525,14 @@ export class Chat {
     const body = c.g ? { text: m.text, g: C.packGroup(c.g) } : group ? { text: m.text, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, peer: m.conv };
     const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [m.conv];
     try {
+      await Promise.all(others.map(p => this.kemFor(p)));
       // The last copy goes to our own mailbox so our other devices show the message too.
-      for (const to of [...others, this.me.pub]) {
+      // In a different order each time, so relays can't recognise a group by its sequence of mailboxes.
+      for (const to of [...others.map(p => [Math.random(), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]), this.me.pub]) {
         if (m.deleted) break; // deleted while it was still going out
         if (m.done.includes(to)) continue;
         const av = this.avatarFor(to);
-        await this.pool.publish(await C.seal(this.me, to, this.boxFor(to), { id: m.id, ts: m.ts, body: av ? { ...body, av } : body }));
+        await this.pool.publish(await this.seal(to, this.boxFor(to), { id: m.id, ts: m.ts, body: av ? { ...body, av } : body }));
         if (av) { this.avSent[to] = { t: av.t, at: now() }; this.saveSoon(); }
         m.done.push(to);
       }
@@ -479,7 +546,10 @@ export class Chat {
     this.active = conv; this.readSoon();
     if (conv && this.convs[conv].unread) { this.convs[conv].unread = 0; await this.save(); }
   }
-  async update(conv, patch) { Object.assign(this.convs[conv], patch); if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); }
+  async update(conv, patch) {
+    const c = Object.assign(this.convs[conv], patch), pass = c.pass;
+    if (patch.state === 'ok') { c.accepted = 1; delete c.pass; if (pass && c.g) await this.changeGroup(conv, { members: c.members.filter(p => !c.gone.includes(p)), h: [...c.g.h, pass] }); }
+    if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); }
   async clear(conv) {
     for (const m of this.msgs[conv] || []) await this.db.del('m:' + m.from + m.id);
     delete this.msgs[conv];

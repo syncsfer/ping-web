@@ -6,8 +6,8 @@
 <title>Privacy Policy | SendBloc</title>
 <link rel="icon" type="image/png" href="sendbloc-icon.png">
 <link rel="apple-touch-icon" href="sendbloc-icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
 <style>
+@font-face{font-family:Outfit;src:url(/app/outfit.woff2) format('woff2');font-weight:100 900;font-display:swap}
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
   --bg:#f5f6fc;--bg2:#ffffff;--surface:#ffffff;
@@ -18,7 +18,7 @@
   --radius:24px;--radius-md:16px;--radius-sm:12px;--radius-xs:8px;
   --shadow-card:0 4px 32px rgba(34,34,56,.06);
   --font:'Outfit',system-ui,-apple-system,sans-serif;
-  --mono:'Fira Code',monospace;
+  --mono:ui-monospace,Menlo,Consolas,monospace;
   --transition:all .25s cubic-bezier(.4,0,.2,1);
 }
 html{scroll-behavior:smooth}
@@ -79,7 +79,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <h1 class="page-title">Privacy Policy</h1>
     <p class="page-subtitle">How SendBloc protects your data and respects your privacy.<br>No phone number or email needed to send messages.</p>
     <div class="page-meta">
-      <span>Version 1.13</span>
+      <span>Version 1.14</span>
       <span>Updated: December 29, 2026</span>
       <span><span class="badge-active">Active</span></span>
     </div>
@@ -93,9 +93,9 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <h2>2. Information We Do Not Collect</h2>
     <p>When you use the messenger, SendBloc does not receive:</p>
     <ul>
-      <li><strong>Message content:</strong> Messages are end-to-end encrypted using AES-256-GCM.</li>
+      <li><strong>Message content:</strong> Messages are end-to-end encrypted using AES-256-GCM. When both people have an up-to-date SendBloc, a second, post-quantum lock (ML-KEM-768) is added. It does not cover calls.</li>
       <li><strong>Contacts:</strong> Your contacts, the names you give them, and your block list are stored encrypted on your device.</li>
-      <li><strong>Recovery phrase, private keys, or password:</strong> These never leave your device. We cannot recover them for you.</li>
+      <li><strong>Recovery phrase, private keys, or password:</strong> We never receive these, and we cannot recover them for you. If you turn on quick login, an encrypted copy of your recovery phrase is stored on relays (section 5.1).</li>
       <li><strong>Phone number or email address:</strong> The messenger does not ask for either. An earlier website waitlist, now closed, is described in section 3.4.</li>
       <li><strong>Who you talk to and when:</strong> We do not operate the relays that deliver messages, and we receive no record of senders, recipients, or message times.</li>
       <li><strong>Browsing history:</strong> The Chrome extension cannot read the pages you visit or your browsing history.</li>
@@ -105,7 +105,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <h2>3. Information That Is Handled</h2>
 
     <h3>3.1 Wallet and Contact Code</h3>
-    <p>Your wallet is created on your device. Your public key and wallet address are not published in any public directory and are not visible to relays. They are included in the contact code you choose to share, and the people you message can see them. Members of a group can see the wallet addresses of the other members. Anyone who has your contact code can see how many first messages arrive for you, but not who sent them.</p>
+    <p>Your wallet is created on your device. Your public key and wallet address are not published in any public directory and are not visible to relays. They are included in the contact code you choose to share, and the people you message can see them. Members of a group can see the wallet addresses of the other members. Anyone who has your contact code can see how many messages arrive for you from people who have not heard from you in the last two weeks, but not who sent them. So that messages to you can have post-quantum protection, your app also stores a second public key on relays, encrypted so that only people with your contact code can find it.</p>
     <p>Members of a group can see the group's name and the wallet address of every other member, along with any username and picture. The group's admin can add and remove members, rename the group, and share an invite link; anyone with a working link can join. When you join, leave, or are removed, the other members are told. This information is sent end-to-end encrypted, and neither we nor the relays can see it. People who leave or are removed keep the messages they already received.</p>
     <p>When you read a message in a conversation you have accepted, the person who sent it is told that you have read it, unless you turn off read receipts in Settings. Read receipts are sent end-to-end encrypted, and neither we nor the relays can see them.</p>
     <p>You can delete a message you sent for everyone in the conversation, or delete any message only for yourself. Deleting for everyone sends an end-to-end encrypted request to the other people's apps, which remove the message the next time they connect. We cannot guarantee removal: someone may have already read or copied it, or may use a version of SendBloc that does not support deletion. The encrypted copy on relays remains until they delete it.</p>
@@ -118,7 +118,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>Messages are delivered through independent public relays on the Nostr network, which SendBloc does not operate. Relays store the encrypted message, a one-time sender key, a mailbox label that changes weekly, and an approximate date. Each message asks relays to delete it after 30 days, but we cannot guarantee that every relay does.</p>
 
     <h3>3.3 Connection Information Seen by Relays</h3>
-    <p>As with any internet service, relay operators can see the IP address of your device, when it connects or sends, and which mailbox labels it checks. A VPN or Tor Browser can hide your IP address from them. SendBloc does not receive this information from relays.</p>
+    <p>As with any internet service, relay operators can see the IP address of your device, when it connects or sends, and which mailbox labels it uses. They could combine this to work out which connections are talking to each other. A VPN or Tor Browser can hide your IP address from them, but not the times. While Chrome is running, the extension also connects to the relays about once a minute to check for messages, even when SendBloc is closed. Notes for invite codes and quick login use a label that stays the same, so relays can recognise them each time they are renewed. The relays used by default are relay.damus.io, nos.lol, relay.primal.net, offchain.pub, and nostr.mom. SendBloc does not receive this information from relays.</p>
 
     <h3>3.4 Earlier Waitlist</h3>
     <p>Our website used to have a waitlist, which is now closed. If you joined it, we hold the email address you entered and the time you signed up. They were sent to our inbox by our email provider and may also have appeared in our hosting provider's logs. They are not connected to any wallet or messages. We no longer collect email addresses on our website.</p>
@@ -129,7 +129,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>During a group call, members' apps tell the rest of the group, end-to-end encrypted, who joins and leaves. The encrypted messages that set up a call stay on relays like other messages, until they are deleted. A list of your calls is kept in your encrypted message history on your device.</p>
 
     <h3>3.6 Website Visits</h3>
-    <p>Our hosting provider processes the IP address and basic request details of devices that load our website or web app, in order to deliver the pages and keep them secure. Our website pages, but not the messenger, load fonts from Google, which receives your IP address when they do.</p>
+    <p>Our hosting provider processes the IP address and basic request details of devices that load our website or web app, in order to deliver the pages and keep them secure.</p>
 
     <h2>4. How Information Is Used</h2>
     <ul>
@@ -143,7 +143,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <h2>5. Data Storage &amp; Security</h2>
 
     <h3>5.1 On Your Device</h3>
-    <p>Your recovery phrase is stored encrypted. You choose how it is opened: with a key kept by your browser, so that you stay signed in; with your fingerprint, face, or screen lock; or with a password. If you stay signed in, anyone who can use your device can open SendBloc. We never receive your fingerprint or face data; your device checks it and only tells SendBloc whether to open. Your messages and contacts are stored encrypted with a key derived from your wallet. If you use a fingerprint, face, screen lock, or password, your recovery phrase is also held in temporary browser session storage while SendBloc is unlocked, so that you are not asked again on every page load. It is removed when you lock SendBloc or when the browser session ends.</p>
+    <p>Your recovery phrase is stored encrypted. You choose how it is opened: with a key kept by your browser, so that you stay signed in; with your fingerprint, face, or screen lock; or with a password. If you stay signed in, anyone who can use your device can open SendBloc. We never receive your fingerprint or face data; your device checks it and only tells SendBloc whether to open. Your messages and contacts are stored encrypted with a key derived from your wallet. If you use a fingerprint, face, screen lock, or password, your recovery phrase is otherwise only in memory while SendBloc is unlocked. On the web it is gone when you reload or close the page, and SendBloc asks you to unlock again.</p>
     <p>The Chrome extension also stores relay addresses, mailbox labels, and the identifiers of messages already received, so that it can check for new messages in the background. These cannot be used to decrypt messages.</p>
 
     <p>If you turn on quick login, your device creates a passkey, which Apple, Google, or your password manager may sync between your devices under their own terms. An encrypted copy of your recovery phrase is stored on relays, which are asked to keep it for up to a year, and is stored again while you use SendBloc. Only your passkey can find and open it. Relays cannot read it or link it to your wallet, and we never receive it. Anyone who can use your passkeys can log in to your account. If you turn quick login off, the encrypted copy may remain on relays, but it cannot be opened once the passkey is deleted.</p>
@@ -160,12 +160,11 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
       <li><strong>Cloudflare:</strong> Tells a device its own public IP address when a call is answered.</li>
       <li><strong>Vercel:</strong> Hosts our website and web app.</li>
       <li><strong>Resend:</strong> Delivered signups from the earlier waitlist to our inbox.</li>
-      <li><strong>Google Fonts:</strong> Supplies fonts for our website pages.</li>
     </ul>
 
     <h2>7. Your Choices</h2>
     <ul>
-      <li><strong>Remove your account from a device:</strong> Use "Remove account from this device" in Settings to erase your wallet, contacts, and message history from it. This does not remove encrypted messages that relays still hold, or copies on other people's devices.</li>
+      <li><strong>Remove your account from a device:</strong> Use "Remove account from this device" in Settings to erase your wallet, contacts, and message history from it. This does not remove your SendBloc passkey, which you can delete in your device's password settings, encrypted messages or login backups that relays still hold, or copies on other people's devices.</li>
       <li><strong>If you joined the waitlist:</strong> Email us at the address in section 11 to have your email address deleted.</li>
       <li><strong>Use a new identity:</strong> You can create a new wallet at any time. We do not link it to a previous one.</li>
       <li><strong>Block people:</strong> Messages from people you block are not shown. Block lists stay on your device.</li>

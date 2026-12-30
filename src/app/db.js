@@ -1,25 +1,42 @@
-import { encrypt, decrypt, address } from './crypto.js';
-// Local history. Every value is encrypted with a key derived from the wallet.
+import { encrypt, decrypt, address, recordName } from './crypto.js';
+// Local history. Every value is encrypted with a key derived from the wallet. Record names are scrambled with the same
+// key, so someone looking through this browser's files can't see who you talk to, and each value is tied to its name.
 const wrap = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-export async function openDb(me) {
-  const name = 'sendbloc2-' + address(me.pub);
+const done = tx => new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error); });
+const text = v => new TextEncoder().encode(JSON.stringify(v)), parse = b => JSON.parse(new TextDecoder().decode(b));
+async function openRaw(name) {
   const q = indexedDB.open(name, 1);
   q.onupgradeneeded = () => q.result.createObjectStore('rec');
   const db = await wrap(q);
-  const store = mode => db.transaction('rec', mode).objectStore('rec');
+  db.onversionchange = () => db.close(); // another window is erasing the account
+  return db;
+}
+async function read(db) {
+  const s = db.transaction('rec', 'readonly').objectStore('rec');
+  const [keys, vals] = await Promise.all([wrap(s.getAllKeys()), wrap(s.getAll())]);
+  return keys.map((k, i) => [k, vals[i]]);
+}
+export async function openDb(me) {
+  const name = 'sendbloc3-' + recordName(me, 'database').slice(0, 24), db = await openRaw(name);
+  const lock = async (key, value) => { const id = recordName(me, key); return [id, await encrypt(me.localKey, text([key, value]), text(id))]; };
+  const write = async records => { const tx = db.transaction('rec', 'readwrite'); for (const [id, box] of records) tx.objectStore('rec').put(box, id); await done(tx); };
+  // History from before names were scrambled. The old copy is deleted only once the new one is safely stored.
+  const old = 'sendbloc2-' + address(me.pub);
+  if (!localStorage.db3) {
+    const from = await openRaw(old), moved = [];
+    for (const [k, v] of await read(from)) try { moved.push(await lock(k, parse(await decrypt(me.localKey, v)))); } catch {}
+    await write(moved);
+    from.close(); localStorage.db3 = 'moved';
+  }
+  // Not waited for: a window still running an earlier version can hold this up. If so, it's tried again next time.
+  if (localStorage.db3 === 'moved') wrap(indexedDB.deleteDatabase(old)).then(() => { if (localStorage.db3) localStorage.db3 = 'done'; }).catch(() => {});
   return {
-    async put(key, value) {
-      const box = await encrypt(me.localKey, new TextEncoder().encode(JSON.stringify(value)));
-      const tx = db.transaction('rec', 'readwrite');
-      tx.objectStore('rec').put(box, key);
-      await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error); });
-    },
-    del: key => wrap(store('readwrite').delete(key)),
+    async put(key, value) { await write([await lock(key, value)]); },
+    del: key => wrap(db.transaction('rec', 'readwrite').objectStore('rec').delete(recordName(me, key))),
     async all() {
-      const s = store('readonly');
-      const [keys, vals] = await Promise.all([wrap(s.getAllKeys()), wrap(s.getAll())]);
       const out = new Map();
-      for (let i = 0; i < keys.length; i++) out.set(keys[i], JSON.parse(new TextDecoder().decode(await decrypt(me.localKey, vals[i]))));
+      // One damaged record shouldn't keep the app from opening.
+      for (const [id, box] of await read(db)) try { const [k, v] = parse(await decrypt(me.localKey, box, text(id))); out.set(k, v); } catch {}
       return out;
     },
     destroy() { db.close(); return wrap(indexedDB.deleteDatabase(name)); },

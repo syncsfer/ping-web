@@ -13,7 +13,7 @@ function ask(url, bg, found) {
     ws.onopen = () => { for (let i = 0; i < bg.boxes.length; i += 100) { left++; ws.send(JSON.stringify(['REQ', 'c' + i, { kinds: [1059], '#p': bg.boxes.slice(i, i + 100), since: bg.since }])); } };
     ws.onmessage = e => {
       const [type, , ev] = JSON.parse(e.data);
-      if (type === 'EVENT') { const id = String(ev.id).slice(0, 20); if (!bg.seen.includes(id)) found.add(id); }
+      if (type === 'EVENT' && ev?.kind === 1059 && found.size < 1000 && ev.tags?.some(t => t[0] === 'p' && bg.boxes.includes(t[1]))) { const id = String(ev.id).slice(0, 20); if (!bg.seen.includes(id)) found.add(id); }
       if ((type === 'EOSE' || type === 'CLOSED') && --left <= 0) ws.close();
     };
   });

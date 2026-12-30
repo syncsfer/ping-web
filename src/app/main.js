@@ -30,7 +30,9 @@ const show = (...kids) => root.replaceChildren(...kids);
 const addr = {}, address = p => addr[p] ||= C.address(p);
 const short = p => { const c = address(p); return c.slice(0, 6) + '…' + c.slice(-4); };
 const handle = a => chat.avatars[a]?.u ? '@' + chat.avatars[a].u : '';
-const personName = a => a === chat.me.pub ? 'You' : chat.convs[a]?.name || handle(a) || (chat.avatars[a]?.g ? 'Guest ' : '') + short(a);
+// Usernames aren't unique, so when two people here share one, part of the address tells them apart.
+const shared = a => { const u = chat.avatars[a]?.u; return u && Object.entries(chat.avatars).some(([p, v]) => p !== a && v.u === u); };
+const personName = a => a === chat.me.pub ? 'You' : chat.convs[a]?.name || (shared(a) ? `${handle(a)} (${short(a)})` : handle(a)) || (chat.avatars[a]?.g ? 'Guest ' : '') + short(a);
 const about = a => [chat.convs[a]?.name && handle(a), short(a)].filter(Boolean).join(' · ');
 const convName = id => id.startsWith('g:') ? chat.convs[id].name : personName(id);
 const time = ts => { const d = new Date(ts), t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
@@ -248,7 +250,7 @@ function offerQuick() {
   localStorage.quickAsked = 1; openSheet(quickSheet);
 }
 const quickSettings = () => canQuick() && !isGuest() && [h('h3', {}, 'Logging back in'), h('div', { class: 'line' }, h('span', { class: 'grow' }, quickOn() ? 'Quick login is on' : 'Quick login is off', h('small', {}, `Uses ${quickName}`)),
-  quickOn() ? btn('Turn off', async () => { if (!confirm('Turn off quick login? You’ll need your 12 words to log in again.')) return; await turnOffQuick(); openSheet(settings); toast('Off. If your device still lists a SendBloc passkey, delete it there too.'); }) : btn('Turn on', () => openSheet(quickSheet)))];
+  quickOn() ? btn('Turn off', async () => { if (!confirm('Turn off quick login? You’ll need your 12 words to log in again.')) return; const q = JSON.parse(localStorage.quick || 'null'); await turnOffQuick(); chat.dropQuick(q); openSheet(settings); toast('Off. If your device still lists a SendBloc passkey, delete it there too.'); }) : btn('Turn on', () => openSheet(quickSheet)))];
 async function finish(phrase, how, pw) {
   await saveVault(how, phrase, pw);
   localStorage.offered = 1;
@@ -361,7 +363,7 @@ const people = c => c.members.filter(p => !c.gone?.includes(p)).length;
 function noticeText({ kind, who, name, r, sec, v }) {
   if (kind === 'call') return { ok: (v ? 'Video' : 'Voice') + ' call · ' + clock(sec), missed: v ? 'Missed video call' : 'Missed call',  no: 'Call not answered', declined: 'You declined a call', failed: 'Call didn’t connect' }[r] || 'Call';
   const me = chat.me.pub, names = who.map(p => p === me ? 'You' : personName(p)).join(', '), was = who.length > 1 || who[0] === me ? 'were' : 'was';
-  return { add: `${names} joined`, remove: `${names} ${was} removed`, leave: `${names} left`, name: `The group is now called “${name}”`, admin: who[0] === me ? 'You’re now the admin' : `${names} is now the admin` }[kind] || '';
+  return { add: `${names} joined`, remove: `${names} ${was} removed`, leave: `${names} left`, name: `The group is now called “${name}”`, handle: `@${name} changed their username${handle(who[0]) ? ' to ' + handle(who[0]) : ''}`, admin: who[0] === me ? 'You’re now the admin' : `${names} is now the admin` }[kind] || '';
 }
 const clock = s => (s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
 const PHONE = 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z', CAMERA = 'M4 6h10a2 2 0 0 1 2 2v2.2l4.4-2.9a.7.7 0 0 1 1.1.6v8.2a.7.7 0 0 1-1.1.6L16 13.800V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z';
@@ -471,7 +473,7 @@ function conversation() {
 // Sheets
 function openSheet(build) {
   sheet?.remove();
-  sheet = h('dialog', { class: 'sheet', onclick: e => { if (e.target === sheet) sheet.close(); } });
+  const own = sheet = h('dialog', { class: 'sheet', onclick: e => { if (e.target === own) own.close(); }, onclose: () => own.remove() }); // removed so the 12 words don't linger in the page
   const content = build();
   sheet.append(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', {}, content.title), icon('Close', '×', () => sheet.close())), content.body));
   document.body.append(sheet); sheet.showModal();
@@ -508,7 +510,7 @@ function share() {
     u && ready && !chat.invite.at && h('p', { class: 'muted' }, 'Sending your code to the relays. It works once that’s done.'),
     !u && btn('Get a shorter code', () => openSheet(picture), 'primary'),
     navigator.share && btn('Share invite', invite, u ? 'primary' : ''), btn('Copy invite link', () => copy(link, 'Link'), u && !navigator.share ? 'primary' : ''), btn('Copy code', () => copy(code, 'Code')),
-    h('p', { class: 'muted' }, 'Give this to people you want to hear from. Nobody can find you without it, not even by your username.' + (u ? ' The short code stops working if you don’t open SendBloc for about 30 days. The QR code always works.' : '')),
+    h('p', { class: 'muted' }, 'Give this to people you want to hear from. Apart from people you write to and members of your groups, nobody can find you without it, not even by your username.' + (u ? ' The short code stops working if you don’t open SendBloc for about 30 days. The QR code always works.' : '')),
     btn('Scan someone else’s code', scan),
     u && h('details', {}, h('summary', {}, 'Permanent code'), h('p', { class: 'muted' }, 'Longer, but never expires.'), permanent, btn('Copy permanent code', () => copy(long, 'Code')))] };
 }
@@ -564,7 +566,7 @@ function picture() {
     h('p', { class: 'muted' }, 'Your username and picture are encrypted. People and groups you write to get them with your next message. Someone new sees your picture after they accept you.')] };
 }
 function joinSheet(join) {
-  return { title: 'Join a group', body: [h('p', {}, `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}.`), h('p', { class: 'muted' }, 'Members can see your wallet address, and your username and picture if you have them.'),
+  return { title: 'Join a group', body: [h('p', {}, `You’re invited to ${join.name ? `“${join.name}”` : 'a group'}.`), h('p', { class: 'muted' }, 'Members can see your wallet address, and your username and picture if you have them. The group’s name was chosen by whoever made it.'),
     btn('Join group', async () => { await go(await chat.joinGroup(join)); closeSheet(); }, 'primary'), btn('Not now', closeSheet)] };
 }
 function groupLink(id) {
@@ -596,9 +598,10 @@ function groupDetails(id) {
 }
 function details(id) {
   if (id.startsWith('g:')) return groupDetails(id);
-  const c = chat.convs[id];
+  const c = chat.convs[id], safe = h('p', { class: 'muted', role: 'status' }, 'Checking quantum-safe encryption…');
+  chat.kemFor(id).then(k => { safe.textContent = k ? 'Messages you send are quantum-safe.' : 'Messages are encrypted, but not quantum-safe yet. That starts once they open an up-to-date SendBloc.'; });
   return { title: convName(id), body: [
-    [h('p', { class: 'addr' }, address(id)), btn('Copy contact code', () => copy(C.toCode(id), 'Code')),
+    [h('p', { class: 'addr' }, address(id)), safe, btn('Copy contact code', () => copy(C.toCode(id), 'Code')),
       form([field('Name (only you see this)', { name: 'n', maxlength: 60, value: c.name, autocomplete: 'off' })], 'Save name', async f => { await chat.update(id, { name: f.get('n').trim() }); closeSheet(); })],
     btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
     btn('Block', async () => { if (confirm('Block this conversation and clear its messages here?')) { await chat.block(id); view = null; closeSheet(); render(); } }, 'danger')] };
@@ -625,19 +628,20 @@ function settings() {
       if (allRelays().some(x => new URL(x).href === u.href)) throw new Error('That relay is already in the list.');
       localStorage.relays = JSON.stringify([...customRelays(), u.href]); location.reload();
     }),
-    h('h3', {}, 'What stays private'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. Each one is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name, who you’re writing to or what you wrote.'),
-    h('p', { class: 'muted' }, 'Relays can see your IP address and when you connect or send, as with any internet service. To hide that too, use a VPN or Tor Browser. Anyone with your contact code can see how many first messages arrive for you, but not who sent them.'),
+    h('h3', {}, 'What stays private'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. A second lock, ML-KEM-768, protects them from future quantum computers when both people have an up-to-date SendBloc. It covers messages, not calls. Each message is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name or what you wrote.'),
+    h('p', { class: 'muted' }, 'Relays can see your IP address, when you connect or send, and which mailboxes you use, and could work out from that which connections are talking. A VPN or Tor Browser hides your IP address, but not the times. Anyone with your contact code can see how many messages arrive from people who haven’t heard from you in the last two weeks, but not who sent them.'),
     h('p', { class: 'muted' }, 'If someone gets your 12 words, they can read messages still stored on relays. Relays are asked to delete after 30 days but may not. This is beta software and has not had an independent security audit.'),
     h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn(isGuest() ? 'End guest session and erase chats' : 'Remove account from this device', removeAccount, 'danger')] };
 }
 async function removeAccount() {
   if (!confirm(isGuest() ? 'Erase this guest identity and its chats? They can’t be recovered.' : `Erase your account and message history from this device? You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`)) return;
-  await calls.leave(); await chat.erase();
-  await clearVault(); await shareWithBackground(null); await unlocked.clear(); location.hash = ''; location.reload();
+  // Signing out comes first, so that nothing can leave the account behind on a shared computer.
+  await calls.leave(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
+  await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; location.reload();
 }
 const choice = (label, note, on, change) => h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: on, onchange: e => change(e.target) }), h('span', {}, label, h('small', { class: 'muted' }, note)));
 const notifications = () => [h('h3', {}, 'Notifications'),
-  canAlert && choice('Alert me about new messages', isExtension ? 'Chrome also checks once a minute while SendBloc is closed.' : 'Works while SendBloc is open in a tab or window, even in the background.', alertsOn(), async box => {
+  canAlert && choice('Alert me about new messages', isExtension ? 'Chrome also checks once a minute while SendBloc is closed, even with alerts off.' : 'Works while SendBloc is open in a tab or window, even in the background.', alertsOn(), async box => {
     if (!box.checked) localStorage.alerts = 'off';
     else if (!await turnOnAlerts()) { box.checked = false; toast('Notifications are blocked. Allow them for this site in your browser’s settings.'); return; }
     await chat.save(); openSheet(settings);

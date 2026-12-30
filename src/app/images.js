@@ -2,7 +2,22 @@ import jsQR from 'jsqr';
 import { blocUrl } from './blocs.js';
 const AVATAR = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/, MAX_AVATAR = 7000;
 // Pictures from other people must be small JPEGs. '' means the picture was removed.
-export const validAvatar = d => typeof d === 'string' && (d === '' || (d.length <= MAX_AVATAR && AVATAR.test(d)));
+export const validAvatar = d => typeof d === 'string' && (d === '' || (d.length <= MAX_AVATAR && AVATAR.test(d) && smallJpeg(d)));
+// A tiny file can claim to be an enormous picture and use up the device's memory, so its size is read before it's shown.
+function smallJpeg(d) {
+  let b; try { b = Uint8Array.from(atob(d.slice(23)), c => c.charCodeAt(0)); } catch { return false; }
+  if (b[0] !== 0xff || b[1] !== 0xd8) return false;
+  let sizes = 0;
+  for (let i = 2; i + 9 < b.length;) {
+    if (b[i] !== 0xff) return false;
+    const t = b[i + 1];
+    if (t === 0xff) { i++; continue; }
+    if (t >= 0xc0 && t <= 0xcf && t !== 0xc4 && t !== 0xc8 && t !== 0xcc) { const h = b[i + 5] * 256 + b[i + 6], w = b[i + 7] * 256 + b[i + 8]; if (!h || !w || h > 256 || w > 256) return false; sizes++; }
+    if (t === 0xda) return sizes === 1;
+    i += 2 + b[i + 2] * 256 + b[i + 3];
+  }
+  return false;
+}
 
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; }
 function toAvatar(c) {

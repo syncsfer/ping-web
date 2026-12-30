@@ -1,3 +1,4 @@
+import { isEvent } from './crypto.js';
 // Independent public Nostr relays. None is run by SendBloc and any one of them is enough to deliver.
 export const DEFAULT_RELAYS = __RELAYS__;
 export const customRelays = () => { try { return JSON.parse(localStorage.relays || '[]'); } catch { return []; } };
@@ -81,10 +82,12 @@ export class Pool {
   }
   // Passes each different event to check() and resolves with its first non-null answer.
   async find(filter, check) {
+    // Each relay has its own limit, and only real events count, so one bad relay can't crowd out the others.
     const seen = new Set(), jobs = [];
     return new Promise(ok => {
-      const sink = ev => { if (seen.has(ev?.id) || seen.size >= 100) return; seen.add(ev.id); jobs.push(check(ev).then(r => r && ok(r)).catch(() => {})); };
-      Promise.all(this.relays.map(r => r.ask(filter, sink))).then(() => Promise.all(jobs)).then(() => ok(null));
+      const from = () => { let n = 0; return ev => { if (n++ < 300) sink(ev); }; };
+      const sink = ev => { if (seen.has(ev?.id) || !isEvent(ev)) return; seen.add(ev.id); jobs.push(check(ev).then(r => r && ok(r)).catch(() => {})); };
+      Promise.all(this.relays.map(r => r.ask(filter, from()))).then(() => Promise.all(jobs)).then(() => ok(null));
     });
   }
   close() { this.relays?.forEach(r => r.close()); }

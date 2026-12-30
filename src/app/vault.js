@@ -55,7 +55,7 @@ async function myPasskey(phrase) {
 }
 export const forgetQuick = () => { for (const k of ['quick', 'passkey', 'quickAsked']) localStorage.removeItem(k); };
 export const quickOn = () => !!localStorage.quick;
-export async function turnOnQuick(phrase) { localStorage.quick = JSON.stringify({ ...await C.quickCopy((await myPasskey(phrase)).key, phrase), at: 0 }); }
+export async function turnOnQuick(phrase) { localStorage.quick = JSON.stringify({ ...await C.quickCopy((await myPasskey(phrase)).key, phrase), k: C.newSigner(), at: 0 }); }
 export async function turnOffQuick() {
   localStorage.removeItem('quick');
   if (vaultMode() === 'passkey') return;
@@ -65,7 +65,7 @@ export async function turnOffQuick() {
 // Asks for any SendBloc passkey, then fetches the words it protects. find(box, check) searches the relays.
 export async function quickLogin(find) {
   const { id, key } = await getPasskey([], SALT), phrase = await find(C.quickBox(key), ev => C.openQuick(key, ev));
-  localStorage.passkey = id; localStorage.quick = JSON.stringify({ ...await C.quickCopy(key, phrase), at: 0 });
+  localStorage.passkey = id; localStorage.quick = JSON.stringify({ ...await C.quickCopy(key, phrase), k: C.newSigner(), at: 0 });
   return phrase;
 }
 
@@ -92,4 +92,4 @@ export async function openVault(password) {
   catch { throw new Error('This device’s key is missing. Sign in with your 12 words.'); }
 }
 const dropKey = () => wrap(indexedDB.deleteDatabase(KEYS)).catch(() => {});
-export async function clearVault() { localStorage.removeItem('vault'); localStorage.removeItem('offered'); for (const k of ['guest', 'receipts', 'told', 'alerts', 'alertNames', 'alertsAsked', 'quick', 'quickAsked', 'passkey', 'calls', 'callsTold', 'groupCallsTold']) localStorage.removeItem(k); await dropKey(); }
+export async function clearVault() { localStorage.removeItem('vault'); localStorage.removeItem('offered'); for (const k of ['guest', 'receipts', 'told', 'alerts', 'alertNames', 'alertsAsked', 'quick', 'quickAsked', 'passkey', 'calls', 'callsTold', 'groupCallsTold', 'db3', 'relays']) localStorage.removeItem(k); await dropKey(); }

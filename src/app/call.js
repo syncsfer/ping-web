@@ -46,6 +46,7 @@ export class Calls {
     return true;
   }
   async start(peer, video = false) {
+    if (this.cur?.state === 'ringing' && this.cur.peer === peer) return this.answer(video); // they were a moment faster
     if (this.cur) throw new Error('You’re already in a call.');
     if (!this.chat.online) throw new Error('No connection. Try again in a moment.');
     const c = this.cur = { id: C.newId(), peer, video, out: true, state: 'asking' };
@@ -233,6 +234,7 @@ export class Calls {
   }
   inside(c) { return !!c?.group && ['calling', 'connecting', 'on'].includes(c.state); }
   async startGroup(conv, video = false) {
+    if (this.cur?.state === 'ringing' && this.cur.peer === conv) return this.answer(video);
     if (this.cur) throw new Error('You’re already in a call.');
     if (!this.chat.online) throw new Error('No connection. Try again in a moment.');
     const c = this.cur = Calls.group(C.newId(), conv, { video, out: true, state: 'asking' });
@@ -314,6 +316,8 @@ export class Calls {
     }
     if (chat.convs[conv]?.state !== 'ok' || !this.mates(conv).includes(from) || !callsOn()) return;
     if (['ring', 'here', 'bye'].includes(k) && m.ts > Date.now() - ROOM) {
+      const ids = Object.keys(chat.rooms), seen = x => Math.max(...Object.values(chat.rooms[x].who).map(p => p.t), 0);
+      if (!chat.rooms[id] && ids.length >= 100) delete chat.rooms[ids.sort((x, y) => seen(x) - seen(y))[0]];
       const room = chat.rooms[id] ||= { conv, who: {} };
       if (room.conv !== conv) return;
       if (v) room.v = 1;
@@ -324,11 +328,14 @@ export class Calls {
     if (k === 'ring') {
       if (chat.wiped['notice' + id] || here) return;
       if (Date.now() - m.ts > RING + 15000 || !this.room(conv)) return this.missed(conv, id, m.ts, !!v);
+      // A contact can add us to a group with strangers. Those can't ring us until we've accepted it or taken part.
+      if (chat.convs[from]?.state !== 'ok' && !chat.convs[conv].accepted) return;
       if (!canCallHere) { setTimeout(() => this.missed(conv, id, m.ts, !!v), RING); return; } // removed again if another device answers
       if (c?.conv === conv && c.state === 'asking') return; // we'll join theirs
-      if (c?.conv === conv && this.inside(c)) {
+      if (c?.conv === conv && c.group && c.state !== 'ringing') {
         // Two people started one at the same moment. Everybody ends up in the one with the lower id.
-        if (id > c.id) return;
+        // Only before anybody has joined, or one member could pull people out of a call that is going on.
+        if (id > c.id || c.state !== 'calling' || c.peers.size) return;
         this.say(c, this.mates(conv), { k: 'bye' });
         c.peers.forEach(x => this.unplug(x)); c.peers.clear();
         c.id = id; c.s = C.newId().slice(0, 8); c.out = false;
@@ -346,7 +353,7 @@ export class Calls {
       return;
     }
     if (!here || !this.inside(c)) return;
-    if (k === 'full' && r === c.s) { this.ui.say(`This call is full. Up to ${MAX_CALL} people can be in one.`); return this.quit(c); }
+    if (k === 'full' && r === c.s && c.state === 'connecting' && !c.peers.size) { this.ui.say(`This call is full. Up to ${MAX_CALL} people can be in one.`); return this.quit(c); }
     if (k === 'here') {
       if (q?.s === s) return;
       if (!q && c.peers.size >= MAX_CALL - 1) return void this.say(c, [from], { k: 'full', r: s });
@@ -365,7 +372,8 @@ export class Calls {
   // After any change to a group: people who are no longer in it leave the call too.
   check() {
     const c = this.cur;
-    if (!c?.group) return;
+    if (!c) return;
+    if (!c.group) { if (this.chat.convs[c.peer]?.state !== 'ok') this.hangUp(); return; }
     if (this.chat.convs[c.conv]?.state !== 'ok') return this.quit(c);
     const mates = this.mates(c.conv);
     for (const q of [...c.peers.values()]) if (this.cur === c && !mates.includes(q.pub)) this.drop(c, q);

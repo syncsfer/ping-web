@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.html",
   "scripts": {
-    "test": "node test/pq.mjs && node test/secret-unit.mjs && node test/files-unit.mjs && node test/files.cjs && node test/push-unit.mjs && node test/extras.cjs && node test/alerts.cjs && node test/secret.cjs && node test/attacks.cjs && node test/e2e.cjs && node test/restore.cjs && node test/profile.cjs && node test/invite.cjs && node test/signin.cjs && node test/guest.cjs && node test/groups.cjs && node test/receipts.cjs && node test/install.cjs && node test/avatars.cjs && node test/deletes.cjs && node test/calls.cjs && node test/video.cjs && node test/party.cjs",
+    "test": "node test/pq.mjs && node test/secret-unit.mjs && node test/files-unit.mjs && node test/files.cjs && node test/push-unit.mjs && node test/extras.cjs && node test/alerts.cjs && node test/boards-unit.mjs && node test/plans.cjs && node test/secret.cjs && node test/attacks.cjs && node test/e2e.cjs && node test/restore.cjs && node test/profile.cjs && node test/invite.cjs && node test/signin.cjs && node test/guest.cjs && node test/groups.cjs && node test/receipts.cjs && node test/install.cjs && node test/avatars.cjs && node test/deletes.cjs && node test/calls.cjs && node test/video.cjs && node test/party.cjs",
     "dev": "node scripts/dev.mjs",
     "build:app": "node scripts/build.mjs"
   },

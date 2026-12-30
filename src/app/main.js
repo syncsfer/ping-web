@@ -3,6 +3,7 @@ import * as C from './crypto.js';
 import { Chat, findOnce, MAX_GROUP, REACTIONS } from './chat.js';
 import { canPush, stillOn, subscribe, unsubscribe, wake } from './push.js';
 import { makeBackup, restoreBackup } from './backup.js';
+import { makePlans } from './plans.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
 import { allRelays, customRelays } from './relays.js';
@@ -312,15 +313,17 @@ async function begin(phrase) {
 async function lock() { dropVoice(); closeMedia(); await calls.leave(); chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
 
 // Main screen
+let tab = 'chats', shownTab = ''; // what the side shows: chats, calendar or plans
+const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), toast, personName, convName, form, field, saveAs, go, render, avatar });
 let turning = false; // alerts are being turned on
 let drafts = {}, finding = '', focusOn = null; // the message being replied to or edited
 function render() {
   if (!chat) return;
   calls?.check();
   if (view && !chat.convs[view]) view = null;
-  const at = document.activeElement, focused = ['text', 'find'].includes(at?.id) && at.id, sel = focused && [at.selectionStart, at.selectionEnd];
+  const at = document.activeElement, held = !sheet?.open && at?.dataset?.focus, focused = ['text', 'find'].includes(at?.id) && at.id, sel = focused && [at.selectionStart, at.selectionEnd];
   const list = document.querySelector('.messages'), top = list && list.dataset.conv === view && list.scrollHeight - list.scrollTop - list.clientHeight > 80 ? list.scrollTop : null;
-  const sideTop = document.querySelector('.convs')?.scrollTop || 0;
+  const sideTop = shownTab === tab && document.querySelector('.convs')?.scrollTop || 0; shownTab = tab;
   show(h('div', { class: 'shell' + (view ? ' in-chat' : '') }, sidebar(), view ? conversation() : h('main', { class: 'empty' }, h('div', {}, h('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }), h('h2', {}, 'Your messages'), h('p', {}, 'Choose a conversation or start a new one.')))));
   document.querySelector('.convs').scrollTop = sideTop;
   const msgs = document.querySelector('.messages');
@@ -329,6 +332,8 @@ function render() {
   if (box) grow(box);
   const back = focused && document.getElementById(focused); if (back) { back.focus(); back.setSelectionRange(...sel); }
   if (msgs) { jumpable(); nearby(); }
+  if (held) document.querySelector(`[data-focus="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  if (sheet?.open && sheet.build.live && sheet.rev !== chat.boards.rev) openSheet(sheet.build);
   const unread = Object.values(chat.convs).reduce((n, c) => n + (c.state === 'blocked' ? 0 : c.unread), 0);
   document.title = (unread ? `(${unread}) ` : '') + 'SendBloc';
   if (navigator.setAppBadge) (unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
@@ -343,13 +348,20 @@ function sidebar() {
     c.unread > 0 && h('span', { class: 'count', 'aria-label': c.unread + ' unread' }, String(c.unread))); };
   return h('aside', { class: 'side' },
     h('header', {}, h('img', { src: 'icon-192.png', alt: '', width: 32, height: 32 }), h('strong', { class: 'grow' }, 'SendBloc'),
-      icon('My QR code', drawn(ICONS.qr), () => openSheet(share)), icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat())), icon('Settings', drawn(ICONS.gear), () => openSheet(settings))),
-    isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'You’re a guest. Your chats exist only here and can be lost if this browser’s data is cleared.'), btn('Save account', saveAccount)),
+      icon('My QR code', drawn(ICONS.qr), () => openSheet(share)), icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat()))),
+    tab !== 'chats' && h('div', { class: 'convs' }, tab === 'calendar' ? plans.calendarTab() : plans.plansTab()),
+    ...(tab !== 'chats' ? [] : [isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, 'You’re a guest. Your chats exist only here and can be lost if this browser’s data is cleared.'), btn('Save account', saveAccount)),
     canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
       turning ? h('span', { role: 'status' }, 'Turning on…') : btn('Turn on', async () => { turning = true; render(); let on; try { on = await turnOnAlerts(); localStorage.alertsAsked = 1; if (on && canPush) await alertsWhenClosed(true); } catch (e) { return toast(e.message); } finally { turning = false; render(); } localStorage.closedAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), !turning && btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     ids.length > 0 && h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { id: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations', autocomplete: 'off', value: finding, oninput: e => { finding = e.target.value; render(); } })),
-    h('div', { class: 'convs' }, ids.length ? found.length ? found.map(row) : h('p', { class: 'first muted' }, 'Nothing found.') : h('div', { class: 'first' }, h('p', {}, 'No conversations yet. Share your contact code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat())))));
+    h('div', { class: 'convs' }, ids.length ? found.length ? found.map(row) : h('p', { class: 'first muted' }, 'Nothing found.') : h('div', { class: 'first' }, h('p', {}, 'No conversations yet. Share your contact code with someone, or add theirs.'), btn('Share my code', () => openSheet(share), 'primary'), btn('Add someone', () => openSheet(() => newChat()))))]),
+    tabs());
+}
+function tabs() {
+  const unread = Object.values(chat.convs).reduce((n, c) => n + (c.state === 'blocked' ? 0 : c.unread), 0);
+  const one = (id, name, path, act) => h('button', { type: 'button', 'aria-label': name, 'aria-current': tab === id ? 'page' : null, onclick: act || (() => { tab = id; render(); }) }, drawn(path, 24), h('span', {}, name), id === 'chats' && tab !== id && unread > 0 && h('i', { class: 'count' }, String(unread)));
+  return h('nav', { class: 'tabs', 'aria-label': 'Main' }, one('chats', 'Chats', ICONS.chats), one('calendar', 'Calendar', ICONS.calendar), one('plans', 'Plans', ICONS.list), one('settings', 'Settings', ICONS.gear, () => openSheet(settings)));
 }
 // Show the new chat before saving, so nothing typed can go to the previous one.
 async function go(id) {
@@ -391,6 +403,8 @@ const ICONS = { plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', back: 'M15.4 5.4 14 4l
   clip: 'M16.500 6v11.500a4 4 0 0 1-8 0V5a2.500 2.500 0 0 1 5 0v10.500a1 1 0 0 1-2 0V6H10v9.500a2.500 2.500 0 0 0 5 0V5a4 4 0 0 0-8 0v12.500a5.500 5.500 0 0 0 11 0V6z', mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.900V21h2v-3.100A7 7 0 0 0 19 11z',
   play: 'M8 5v14l11-7z', pause: 'M7 5h3.500v14H7zm6.500 0H17v14h-3.500z', bin: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.500l-1-1h-5l-1 1H5v2h14z', file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.500L18.500 9z',
   reply: 'M10 9V5l-7 7 7 7v-4.100c5 0 8.500 1.600 11 5.100-1-5-4-10-11-11z', pen: 'M3 17.250V21h3.750L17.810 9.940l-3.750-3.750zM20.710 7.040a1 1 0 0 0 0-1.410l-2.340-2.340a1 1 0 0 0-1.410 0l-1.830 1.830 3.750 3.750z',
+  chats: 'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H7l-5 4V5a2 2 0 0 1 2-2z', calendar: 'M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14z', list: 'M22 7h-9v2h9zm0 8h-9v2h9zM5.540 11 2 7.460l1.410-1.410 2.120 2.120 4.240-4.240 1.410 1.410zm0 8L2 15.460l1.410-1.410 2.120 2.120 4.240-4.240 1.410 1.410z',
+  poll: 'M5 9h3.500v11H5zm5.250-5h3.500v16h-3.500zM15.500 13H19v7h-3.500z', money: 'M21 7.280V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2.280A2 2 0 0 0 22 15V9a2 2 0 0 0-1-1.720zM20 9v6h-7V9zM5 19V5h14v2h-6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h6v2z',
   tick: 'M9.500 17.600 4 12.100l1.400-1.400 4.100 4.100L18.100 6l1.400 1.400z', ticks: 'M7.500 17.600 2 12.100l1.400-1.400 4.100 4.100L16.100 6l1.400 1.400zm5.500 0-1.700-1.700 1.400-1.400.3.300L21.600 6 23 7.400z' };
 const hour = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 function dayName(ts) { const d = new Date(ts), t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() !== t.getFullYear() && { year: 'numeric' }) }); }
@@ -617,7 +631,7 @@ function conversation() {
     if (m.notice || m.deleted) return [day, h('p', { class: 'notice' }, m.notice ? noticeText(m.notice) : deletedText(m))];
     const mine = m.from === chat.me.pub, next = !fresh && prev.from === m.from && !prev.notice && !prev.deleted && m.ts - prev.ts < 5 * 60000; // follows on from the one above
     return [day, h('div', { class: 'msg' + (mine ? ' mine' : '') + (next ? ' next' : ''), 'data-id': m.from + m.id },
-    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.file ? fileBubble(m) : h('p', {}, m.text), reactions(m),
+    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : m.file ? fileBubble(m) : h('p', {}, m.text), reactions(m),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : [m.x && drawn(ICONS.timer, 13), m.ed && 'Edited · ', hour(m.ts), mine && ticks(receipt(m))], h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, drawn(ICONS.dots, 16))))]; };
   const forget = label => btn(label, async () => { await chat.secrets.remove(id); view = null; render(); }, c.state === 'request' ? 'danger' : '');
   const compose = secret && c.state === 'asking' ? h('div', { class: 'request' }, h('p', { role: 'status' }, `Waiting for ${convName(id)} to accept. They need the latest version of SendBloc. You can start writing once they do.`), forget('Cancel'))
@@ -630,19 +644,19 @@ function conversation() {
       btn('Accept', () => chat.update(id, { state: 'ok' }), 'primary'), btn('Block', async () => { await chat.block(id); view = null; render(); }, 'danger'))
     : rec?.conv === id ? recordingBar()
     : h('form', { class: 'compose' + (drafts[id]?.trim() ? ' typed' : ''), onsubmit: e => { e.preventDefault(); send(); } },
-      icon('Attach a photo or file', drawn(ICONS.clip), () => pick.click(), 'clip'), pick,
+      secret ? icon('Attach a photo or file', drawn(ICONS.clip), () => pick.click(), 'clip') : icon('Add to this chat', drawn(ICONS.plus), () => plans.add(id, () => document.querySelector('.compose input[type=file]')?.click()), 'clip'), pick,
       h('textarea', { id: 'text', rows: 1, maxlength: 8000, placeholder: secret ? 'Secret message' : 'Encrypted message', 'aria-label': 'Message', value: drafts[id] || '',
         oninput: e => { drafts[id] = e.target.value; e.target.form.classList.toggle('typed', !!e.target.value.trim()); grow(e.target); },
         onpaste: e => { const f = e.clipboardData?.files[0]; if (f) { e.preventDefault(); offerFile(id, f); } },
-        onkeydown: e => { if (e.key === 'Escape' && focusOn) return document.querySelector('.on button')?.click(); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
+        onkeydown: e => { if (e.key === 'Escape' && focusOn) return document.querySelector('.replying button')?.click(); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit', 'aria-label': 'Send', title: 'Send' }, drawn(ICONS.send)),
       canRecord && !isExtension && h('button', { class: 'btn primary send talk', type: 'button', 'aria-label': 'Record a voice message', title: 'Record a voice message', onclick: () => startVoice(id) }, drawn(ICONS.mic)));
   if (focusOn?.m.deleted) focusOn = null;
-  const about1 = focusOn && c.state === 'ok' && h('div', { class: 'on' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { if (focusOn.kind === 'edit') drafts[id] = ''; focusOn = null; render(); document.getElementById('text')?.focus(); }));
+  const about1 = focusOn && c.state === 'ok' && h('div', { class: 'replying' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { if (focusOn.kind === 'edit') drafts[id] = ''; focusOn = null; render(); document.getElementById('text')?.focus(); }));
   const canSend = compose.classList.contains('compose');
   return h('main', { class: 'chat' + (secret ? ' secret' : ''), ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
     h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),
-    ongoing(id),
+    ongoing(id), plans.strip(id),
     h('div', { class: 'log' }, h('div', { class: 'messages', 'data-conv': id, role: 'log', onscroll: () => { jumpable(); nearby(); } }, h('p', { class: 'sealed' }, drawn(ICONS.lock, 14), secret ? 'Every message has its own key, deleted once it’s read. Nobody can open old messages with your 12 words.' : 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)),
       icon('Newest messages', drawn(ICONS.down), () => { const l = document.querySelector('.messages'); l.scrollTo({ top: l.scrollHeight, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }, 'jump')), about1, compose);
 }
@@ -659,9 +673,9 @@ function openSheet(build) {
     for (const el of [content.body].flat(9).filter(Boolean)) { if (el.tagName === 'H3') out.push(h('section', { class: 'box' })); out.at(-1).append(el); }
     content.body = out.filter(x => x.childNodes.length);
   }
-  own.build = build; const top = own.scrollTop;
+  own.build = build; own.rev = chat?.boards.rev; const top = own.scrollTop, at = again && document.activeElement, held = at?.dataset?.focus, typed = held && at.type === 'text' && [at.value, at.selectionStart, at.selectionEnd];
   sheet.replaceChildren(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', {}, content.title), icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
-  if (again) own.scrollTop = top; else { document.body.append(sheet); sheet.showModal(); }
+  if (again) { own.scrollTop = top; const el = held && own.querySelector(`[data-focus="${CSS.escape(held)}"]`); if (el) { if (typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); } el.focus({ preventScroll: true }); } } else { document.body.append(sheet); sheet.showModal(); }
 }
 const closeSheet = () => sheet?.close();
 function newChat(preset = '') {

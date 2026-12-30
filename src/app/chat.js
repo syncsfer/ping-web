@@ -7,6 +7,7 @@ import { namedBloc } from './blocs.js';
 import * as F from './files.js';
 import { readToken, wake } from './push.js';
 import { Secrets, isSecret } from './secret.js';
+import { Boards, readKey } from './boards.js';
 
 export const MAX_GROUP = C.MAX_GROUP;
 export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉'], EDIT_FOR = 86400000;
@@ -44,6 +45,7 @@ export class Chat {
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
     this.secrets = new Secrets(this);
+    this.boards = new Boards(this); // shared checklists, polls, events and expenses
     this.later = {};    // reactions and edits that arrived before their message
     this.wakes = {};    // person -> device -> how to alert it while SendBloc is closed there
     this.waker = null;   // the same for this device, if alerts are on
@@ -63,6 +65,7 @@ export class Chat {
     for (const id in this.events) if (this.events[id] < now() - KEEP - 3 * DAY) delete this.events[id];
     for (const k in this.rooms) if (!Object.values(this.rooms[k].who).some(p => p.t > Date.now() - DAY * 1000)) delete this.rooms[k];
     for (const k in this.wiped) if (this.wiped[k] < now() - KEEP - 3 * DAY) delete this.wiped[k];
+    for (const [k, v] of all) if (k.startsWith('board:')) this.boards.load(k.slice(6), v);
     for (const [k, v] of all) if (k.startsWith('sec:')) this.secrets.load(k.slice(4), v);
     for (const [k, v] of all) if (k.startsWith('kem:')) this.kems[k.slice(4)] = C.unb64(v);
     for (const [k, v] of all) if (k.startsWith('av:') && (!v.d || validAvatar(v.d))) this.avatars[k.slice(3)] = v;
@@ -74,7 +77,7 @@ export class Chat {
     this.watchPeople();
     await this.secrets.expire();
     this.pool = new Pool({
-      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepWake(); this.keepInvite(); this.keepQuick(); this.flush(); },
+      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepWake(); this.checkBoards(); this.keepInvite(); this.keepQuick(); this.flush(); },
       onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); for (const k in this.missed) if (this.missed[k] === 'No connection.') delete this.missed[k]; this.collectFiles(); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
@@ -111,7 +114,7 @@ export class Chat {
     for (const [id, c] of Object.entries(this.convs).filter(([id, c]) => c.state === 'request' && !isSecret(id)).sort((a, b) => last(b[0]) - last(a[0])).slice(0, 30)) if (C.isPub(c.by || id)) s.add(c.by || id);
     return [...s];
   }
-  watchPeople() { queueMicrotask(() => this.keepWake());
+  watchPeople() { queueMicrotask(() => { this.keepWake(); this.checkBoards(); });
     let added = false;
     for (const p of [this.me.pub, ...this.people()]) if (!this.listening[p]) { this.listening[p] = now(); added = true; }
     if (added && this.pool) this.pool.resubscribe();
@@ -143,6 +146,7 @@ export class Chat {
     if (b.del) return this.takeDelete(m, mine);
     if (b.react || b.edit) return this.takeChange(m.from, m.ts, b);
     if (b.wake) return this.takeWake(m, mine);
+    if (b.board) return this.boards.take(m, mine);
     if (b.call) return this.onCall?.(m, mine);
     if (b.party) return this.onParty?.(m, mine);
     if (b.join || b.nojoin) return this.takeJoin(m, mine);
@@ -172,7 +176,7 @@ export class Chat {
     if (mine) c.state = 'ok';
     if (c.state === 'request' && this.msgs[conv]?.length >= 100) return;
     const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Math.min(m.ts, Date.now()), status: 'sent' };
-    const file = F.readFile(b.file), re = this.readReply(b.re); if (file) msg.file = file; if (re) msg.re = re;
+    const file = F.readFile(b.file), re = this.readReply(b.re); if (file) msg.file = file; else if (readKey(b.card)?.by === m.from) msg.card = b.card; if (re) msg.re = re;
     if (m.ts > msg.ts) msg.at = m.ts; // their clock is ahead of ours; receipts use their time
     await this.keep(msg, m.ts);
     this.watchPeople();
@@ -269,7 +273,7 @@ export class Chat {
   audience(conv) { const c = this.convs[conv]; return conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [c.peer || conv]; }
   // Reactions and edits. Each is a small message of its own that names the message it changes.
   canChange(m) { return !m.deleted && !m.notice && m.status === 'sent' && this.convs[m.conv]?.state === 'ok'; }
-  canEdit(m) { return this.canChange(m) && m.from === this.me.pub && !m.file && m.ts > Date.now() - EDIT_FOR; }
+  canEdit(m) { return this.canChange(m) && m.from === this.me.pub && !m.file && !m.card && m.ts > Date.now() - EDIT_FOR; }
   async change(m, b) {
     this.applyChange(m, this.me.pub, Date.now(), b); await this.db.put('m:' + m.from + m.id, m); this.onChange();
     if (isSecret(m.conv)) await this.secrets.change(m.conv, b); else this.post([...this.audience(m.conv), this.me.pub], b);
@@ -351,6 +355,7 @@ export class Chat {
     const others = this.audience(m.conv);
     this.post(isSecret(m.conv) ? others : [...others, this.me.pub], { del: { id: m.id } });
     this.eraseFile(m);
+    if (m.card && this.boards.has(m.card, m.conv)) await this.boards.set(m.conv, [[m.card, 'x', 1]]);
     await this.wipe(m.from, m.id, true);
   }
   async deleteForMe(m) {
@@ -566,7 +571,7 @@ export class Chat {
     const c = this.convs[conv], who = m.from;
     // A new device can get our own requests and departures in any order.
     if (mine && c.state === 'joining' && c.asked >= m.body.g.v) { c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); return; }
-    if (mine) { await this.clear(conv); c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); c.state = 'left'; c.unread = 0; return; }
+    if (mine) { await this.clear(conv); await this.boards.drop(conv); c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); c.state = 'left'; c.unread = 0; return; }
     if (c.state === 'left' || c.state === 'joining') return;
     if (!c.gone.includes(who)) { c.gone.push(who); (c.goneAt ||= {})[who] = m.ts; await this.notice(conv, 'leave', [who]); }
     const pass = m.body.hand, was = C.adminOf(c.g);
@@ -584,7 +589,7 @@ export class Chat {
       this.post([...others, me], body);
       c.leftAt = c.g.v;
     }
-    await this.clear(conv);
+    await this.clear(conv); await this.boards.drop(conv);
     c.state = 'left'; c.unread = 0;
     await this.save(); this.onChange();
   }
@@ -686,7 +691,7 @@ export class Chat {
       // Kept apart from the message, because a large file has hundreds of pieces.
       await this.db.putFile('ids:' + m.id, new TextEncoder().encode(JSON.stringify(sent.ids))); m.sent = { k: sent.k, ids: [] }; await this.db.put(key, m);
     }
-    const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }) };
+    const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }), ...(m.card && { card: m.card }) };
     let body; try { if (secret) body = { sec: { id: m.conv.slice(2), k: 'msg', ...await this.secrets.box(m) } }; } catch (e) { m.status = 'failed'; m.error = e.message; return this.onChange(); }
     body ||= c.g ? { text: m.text, ...extra, g: C.packGroup(c.g) } : group ? { text: m.text, ...extra, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, ...extra, peer: m.conv };
     const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [c.peer || m.conv];
@@ -716,11 +721,14 @@ export class Chat {
     const c = Object.assign(this.convs[conv], patch), pass = c.pass;
     if (patch.state === 'ok') { c.accepted = 1; delete c.pass; if (pass && c.g) await this.changeGroup(conv, { members: c.members.filter(p => !c.gone.includes(p)), h: [...c.g.h, pass] }); }
     if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); if (patch.state === 'ok') { this.collectFiles(); this.keepWake(); } }
+  // One at a time, because it runs often.
+  checkBoards() { return this.checking ||= Promise.resolve().then(() => this.boards.check()).catch(() => {}).finally(() => { this.checking = null; }); }
   async clear(conv) {
+    if (this.convs[conv]?.state === 'left') await this.boards.drop(conv);
     for (const m of this.msgs[conv] || []) { await this.db.del('m:' + m.from + m.id); if (m.file) { m.deleted = true; await this.db.delFile(m.from + m.id); } }
     delete this.msgs[conv];
   }
-  async block(conv) { for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id); if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.update(conv, { state: 'blocked', unread: 0 }); if (this.wakeSent[conv]) this.onWakeLeak?.(); }
+  async block(conv) { for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id); if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.boards.drop(conv); await this.update(conv, { state: 'blocked', unread: 0 }); if (this.wakeSent[conv]) this.onWakeLeak?.(); }
   async erase() { this.stop(); await this.queue; await this.db.destroy(); }
 }
 function validGroup(g) {

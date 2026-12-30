@@ -327,7 +327,7 @@ function session(key, item, phrase) {
   const s = { key, item, drafts: {} }, away = () => document.hidden || !document.hasFocus(), named = () => localStorage.alertNames === 'on';
   const c = s.chat = new Chat(phrase, render, !!item); c.covered = !!item; c.onMoved = (m, n) => { if (me === s) showMoved(m, n); };
   c.onNew = conv => onNew(s, conv); c.onRoomEnd = (name, conv) => { if (me === s && view === conv) { dropVoice(); closeMedia(); closeSheet(); focusOn = null; } delete s.drafts[conv]; toast(`The room “${name}” has ended and was erased from this device`); };
-  c.onRemind = (conv, n) => { once(n.id); if (!away()) toast(noticeText(n.notice)); else alertNow(key + '|' + conv, 'Event coming up' + (named() ? ' in ' + as(s, () => convName(conv)) : '')); };
+  c.onRemind = (conv, n) => { once(n.id); if (!away()) toast(noticeText(n.notice)); else alertNow(key + '|' + conv, 'Event coming up' + (named() && conv !== c.me.pub ? ' in ' + as(s, () => convName(conv)) : '')); };
   s.calls = new Calls(c, { say: toast, room: () => render(), change: () => { if (me === s) renderCall(); else if (s.calls.cur) setTimeout(() => ringOn(s)); },
     missed: p => { if (away()) alertNow(key + '|' + p, 'Missed call' + as(s, () => alertName(p))); } });
   sessions.set(key, s); return s;
@@ -1027,7 +1027,7 @@ function onNew(s, conv) {
   });
 }
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'in-use?') e.ports[0]?.postMessage(!chat ? 'locked' : !document.hidden && document.hasFocus() ? 'yes' : 'no'); });
-onAlertClick(to => { const [key, conv] = (to || '').split('|'), s = sessions.get(key); if (!chat || !s?.chat.convs[conv] || s !== me && calls.cur) return; if (s !== me) show1(s); closeSheet(); go(conv); });
+onAlertClick(to => { const [key, conv] = (to || '').split('|'), s = sessions.get(key); if (chat && s && conv === s.chat.me.pub && (s === me || !calls.cur)) { if (s !== me) show1(s); closeSheet(); go(null); tab = 'calendar'; return render(); } if (!chat || !s?.chat.convs[conv] || s !== me && calls.cur) return; if (s !== me) show1(s); closeSheet(); go(conv); });
 addEventListener('focus', clearAlerts);
 if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
 

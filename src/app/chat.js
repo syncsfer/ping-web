@@ -283,7 +283,7 @@ export class Chat {
   readReply(re) { return re && typeof re.id === 'string' && re.id.length <= 64 && C.isPub(re.of) ? { id: re.id, of: re.of } : null; }
   find(from, id) { for (const l of Object.values(this.msgs)) { const m = l.find(x => x.id === id && x.from === from); if (m) return m; } return null; }
   // Everyone else who has the messages of a conversation
-  audience(conv) { const c = this.convs[conv]; return conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [c.peer || conv]; }
+  audience(conv) { if (conv === this.me.pub) return []; const c = this.convs[conv]; return conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [c.peer || conv]; }
   // Reactions and edits. Each is a small message of its own that names the message it changes.
   canChange(m) { return !m.deleted && !m.notice && m.status === 'sent' && this.convs[m.conv]?.state === 'ok'; }
   canEdit(m) { return this.canChange(m) && m.from === this.me.pub && !m.file && !m.card && m.ts > Date.now() - EDIT_FOR; }
@@ -585,6 +585,7 @@ export class Chat {
   canCall(p) { return this.convs[p]?.state === 'ok' && !!(this.heard[p] || this.reads[p]?.[p]); }
   async addReminder(conv, id, { t, d, h, key }) {
     const n = { id, conv, from: 'notice', text: '', notice: { kind: 'remind', who: [], name: t, d, h, key }, ts: Date.now(), status: 'sent' };
+    if (conv === this.me.pub) { this.wiped['notice' + id] = now(); await this.save(); return this.onRemind?.(conv, n); } // our own plans have no chat to note it in
     this.index(n); if (this.active !== conv || !this.visible) this.convs[conv].unread++;
     await this.db.put('m:notice' + id, n); await this.save(); this.onRemind?.(conv, n); this.onChange();
   }

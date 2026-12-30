@@ -46,7 +46,8 @@ export class Boards {
   load(k, v) { if (k === 'late') this.late = v.filter(l => l.at > Date.now() - 30 * DAY); else this.all[k] = v; }
   keep(conv) { return this.chat.db.put('board:' + conv, this.all[conv]); }
   keepLate() { return this.chat.db.put('board:late', this.late); }
-  usable(conv) { return !isSecret(conv) && this.chat.convs[conv]?.state === 'ok'; }
+  // Our own key stands for plans that are only ours. They go to our other devices and nobody else.
+  usable(conv) { return conv === this.chat.me.pub || !isSecret(conv) && this.chat.convs[conv]?.state === 'ok'; }
 
   merge(conv, from, ops) {
     const b = this.board(conv); let changed = false;
@@ -120,7 +121,7 @@ export class Boards {
   async drop(conv) { if (!this.all[conv]) return; delete this.all[conv]; this.rev++; await this.chat.db.del('board:' + conv); }
   async restore(boards) {
     for (const [conv, b] of Object.entries(boards || {})) {
-      if (!this.chat.convs[conv] || isSecret(conv) || !plain(b?.e)) continue;
+      if (conv !== this.chat.me.pub && !this.chat.convs[conv] || isSecret(conv) || !plain(b?.e)) continue;
       for (const [k, e] of Object.entries(b.e)) for (const [f, v] of Object.entries(e)) this.merge(conv, v[2], [[k, f, v[0], v[1]]]);
       await this.keep(conv);
     }
@@ -217,6 +218,11 @@ export function readMoney(s, c) {
   const a = +(whole + part.padEnd(d, '0')); return isMoney(a) ? a : null;
 }
 // A calendar file for one event. Times have no zone: they mean the time at the place of the event.
+// Google Calendar's own link for a new event, filled in. Without a time zone, it uses the person's own.
+export function googleUrl({ t, d, h, w }) {
+  const [y, m, n] = d.split('-').map(Number), flat = x => `${x.getFullYear()}${String(x.getMonth() + 1).padStart(2, '0')}${String(x.getDate()).padStart(2, '0')}`, at = x => `${flat(x)}T${String(x.getHours()).padStart(2, '0')}${String(x.getMinutes()).padStart(2, '0')}00`, [a, b] = (h || '0:0').split(':').map(Number);
+  return 'https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: t, dates: h ? `${at(new Date(y, m - 1, n, a, b))}/${at(new Date(y, m - 1, n, a + 1, b))}` : `${flat(new Date(y, m - 1, n))}/${flat(new Date(y, m - 1, n + 1))}`, ...(w && { location: w }) });
+}
 export function toIcs({ key, t, d, h, w, r }) {
   const esc = s => s.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n'), day = d.replace(/-/g, ''), next = new Date(Date.parse(d + 'T00:00:00Z') + DAY).toISOString().slice(0, 10).replace(/-/g, '');
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SendBloc//EN', 'BEGIN:VEVENT', `UID:${key.slice(-20)}@sendbloc`, `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`,

@@ -1,6 +1,6 @@
 // The screens for shared plans: cards in the chat, the pinned strip above it, their sheets, and the Calendar and Plans tabs.
 // Names people gave their contacts are private, so the text that goes out with a card never contains any.
-import { balances, byDay, debts, decimals, money, newKey, newOption, readKey, readMoney, REMIND, shares, startOf, toIcs } from './boards.js';
+import { balances, byDay, debts, decimals, money, newKey, newOption, readKey, readMoney, REMIND, shares, startOf, googleUrl, toIcs } from './boards.js';
 
 const KINDS = { l: 'Checklist', p: 'Poll', e: 'Event', b: 'Expense', s: 'Payment' };
 const REGION = { GB: 'GBP', CA: 'CAD', AU: 'AUD', NZ: 'NZD', JP: 'JPY', IN: 'INR', CH: 'CHF', BR: 'BRL', MX: 'MXN', NG: 'NGN', ZA: 'ZAR', KE: 'KES', GH: 'GHS', CN: 'CNY', KR: 'KRW', SG: 'SGD', HK: 'HKD', IL: 'ILS', PL: 'PLN', SE: 'SEK', NO: 'NOK', DK: 'DKK', TR: 'TRY', AE: 'AED', PH: 'PHP', ID: 'IDR', TH: 'THB', VN: 'VND', ...Object.fromEntries('DE FR ES IT NL BE AT IE PT FI GR'.split(' ').map(c => [c, 'EUR'])) };
@@ -14,19 +14,21 @@ export function makePlans(ui) {
   const { h, btn, icon, drawn, openSheet, closeSheet, toast, personName, convName, form, field, saveAs, go, render, avatar } = ui;
   const ICONS = new Proxy({}, { get: (_, k) => ui.ICONS[k] }); // drawn later than this is set up
   const me = () => ui.chat.me.pub, board = conv => ui.chat.boards.view(conv), set = (conv, changes) => ui.chat.boards.set(conv, changes).catch(e => toast(e.message)), members = conv => [me(), ...ui.chat.audience(conv)];
+  const alone = conv => conv === me(), nameOf = conv => alone(conv) ? 'Just me' : convName(conv);
   // A sheet that follows changes others make while it's open
   const live = build => { build.live = true; openSheet(build); };
   const gone = { title: 'Removed', body: [h('p', {}, 'This isn’t here any more.')] };
   const find = (conv, key) => { const b = board(conv), k = readKey(key)?.kind; return { l: b.lists, p: b.polls, e: b.events, b: b.bills, s: b.pays }[k]?.find(x => x.key === key); };
   async function create(conv, kind, changes, text) {
     const key = newKey(me(), kind); await ui.chat.boards.set(conv, changes(key));
-    closeSheet(); ui.chat.send(conv, text, { card: key }).catch(e => toast(e.message));
+    closeSheet(); if (alone(conv)) return toast('Saved. Only you can see it.');
+    ui.chat.send(conv, text, { card: key }).catch(e => toast(e.message));
   }
-  const remove = (conv, key, what) => btn(`Delete ${what}`, async () => { if (confirm(`Delete this ${what} for everyone?`)) { closeSheet(); await set(conv, [[key, 'x', 1]]); } }, 'danger');
+  const remove = (conv, key, what) => btn(`Delete ${what}`, async () => { if (confirm(alone(conv) ? `Delete this ${what}?` : `Delete this ${what} for everyone?`)) { closeSheet(); await set(conv, [[key, 'x', 1]]); } }, 'danger');
   const line = (path, title, sub, onclick, more) => h('button', { type: 'button', class: 'plan-row', onclick }, h('i', {}, typeof path === 'string' ? drawn(path, 20) : path), h('span', { class: 'grow' }, h('b', {}, title), h('small', {}, sub)), more);
   const leaf = d => h('span', { class: 'leaf', 'aria-hidden': 'true' }, h('small', {}, dateOf(d).toLocaleDateString([], { month: 'short' })), String(+d.slice(8)));
 
-  const reminder = r => h('label', { class: 'field' }, h('span', {}, 'Remind everyone'), h('select', { name: 'r' }, h('option', { value: '' }, 'No reminder'), REMIND.map((n, i) => h('option', { value: n, selected: n === r }, EARLY[i]))), h('small', {}, 'Without a time, it counts from 9 AM. If SendBloc is closed, a reminder arrives only if alerts are on and someone in the chat has SendBloc open.'));
+  const reminder = (r, own) => h('label', { class: 'field' }, h('span', {}, own ? 'Reminder' : 'Remind everyone'), h('select', { name: 'r' }, h('option', { value: '' }, 'No reminder'), REMIND.map((n, i) => h('option', { value: n, selected: n === r }, EARLY[i]))), h('small', {}, own ? 'Without a time, it counts from 9 AM. SendBloc can miss a reminder while it’s closed. For one you can count on, also add the event to your calendar app.' : 'Without a time, it counts from 9 AM. If SendBloc is closed, a reminder arrives only if alerts are on and someone in the chat has SendBloc open.'));
   const remindText = r => r === undefined ? 'No reminder' : 'Reminder ' + EARLY[REMIND.indexOf(r)].replace('When', 'when');
 
   // Checklists
@@ -37,7 +39,7 @@ export function makePlans(ui) {
     return { title: l.title, cards: 1, body: [
       l.items.length ? h('div', { class: 'todos' }, l.items.map(i => h('div', { class: 'line' }, tick(conv, i), i.done && h('small', { class: 'muted by' }, personName(i.who)), icon(`Remove ${i.text}`, drawn(ICONS.close, 16), () => set(conv, [[i.key, 'x', 1]]))))) : h('p', { class: 'muted' }, 'Nothing on this list yet.'),
       h('form', { class: 'add', onsubmit: e => { e.preventDefault(); const box = e.target.elements.entry, t = box.value.trim(); if (t) { box.value = ''; addItem(conv, key, t); } } }, h('input', { name: 'entry', id: 'entry', 'data-focus': 'item', maxlength: 200, placeholder: 'Add an item', 'aria-label': 'Add an item', autocomplete: 'off', enterkeyhint: 'done' }), h('button', { class: 'btn primary', type: 'submit' }, 'Add')),
-      h('p', { class: 'muted' }, 'Everyone here can add, tick off and remove items.'),
+      h('p', { class: 'muted' }, alone(conv) ? 'Only you can see this list.' : 'Everyone here can add, tick off and remove items.'),
       h('hr'), btn('Rename', () => { const t = prompt('Name of the checklist', l.title)?.trim(); if (t) set(conv, [[key, 't', t.slice(0, 80)]]); }), remove(conv, key, 'checklist')] };
   });
   const newList = conv => openSheet(() => ({ title: 'New checklist', body: [form([field('Name', { name: 't', maxlength: 80, required: true, autocomplete: 'off', placeholder: 'Packing' }), field('Items', { name: 'items', rows: 5, placeholder: 'Tent\nSleeping bags' }, 'One on each line. You can add more later.')], 'Create checklist', async f => {
@@ -73,25 +75,33 @@ export function makePlans(ui) {
   // Events and the calendar
   const showEvent = (conv, key) => live(() => {
     const e = find(conv, key); if (!e) return gone;
-    return { title: e.t, cards: 1, body: [h('div', { class: 'line' }, leaf(e.d), h('span', { class: 'grow' }, h('b', {}, when(e)), e.w && h('p', { class: 'muted' }, e.w))), h('p', { class: 'muted' }, `Last changed by ${e.last === me() ? 'you' : personName(e.last)}. Times are local to the event.`), h('p', { class: 'muted' }, remindText(e.r) + (e.r === undefined ? '.' : `, at ${new Date(e.u - e.r * 60000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} on your clock. For one you can count on, add it to your calendar app.`)),
+    return { title: e.t, cards: 1, body: [h('div', { class: 'line' }, leaf(e.d), h('span', { class: 'grow' }, h('b', {}, when(e)), e.w && h('p', { class: 'muted' }, e.w))), h('p', { class: 'muted' }, alone(conv) ? 'Only you can see this event.' : `Last changed by ${e.last === me() ? 'you' : personName(e.last)}. Times are local to the event.`), h('p', { class: 'muted' }, remindText(e.r) + (e.r === undefined ? '.' : `, at ${new Date(e.u - e.r * 60000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} on your clock. For one you can count on, add it to your calendar app.`)),
       toCalendar(e), h('hr'), btn('Change event', () => editEvent(conv, e)), remove(conv, key, 'event')] };
   });
-  const toCalendar = e => [btn('Add to my calendar app', () => saveAs(new TextEncoder().encode(toIcs(e)), 'event.ics', 'text/calendar')), h('p', { class: 'muted' }, 'This puts a copy outside SendBloc, where it isn’t encrypted by us.')];
-  const editEvent = (conv, e, day = '') => openSheet(() => ({ title: e ? 'Change event' : 'New event', body: [form([field('Name', { name: 't', maxlength: 100, required: true, autocomplete: 'off', placeholder: 'Camping trip', value: e?.t }), h('div', { class: 'when' }, field('Date', { name: 'd', type: 'date', required: true, value: e?.d || day }), field('Time (optional)', { name: 'h', type: 'time', value: e?.h })), field('Place (optional)', { name: 'w', maxlength: 200, autocomplete: 'off', value: e?.w }), reminder(e ? e.r : 60)], e ? 'Save' : 'Create event', async f => {
+  const toCalendar = e => [btn('Add to Google Calendar', () => window.open(googleUrl(e), '_blank', 'noopener,noreferrer')), btn('Add to another calendar app', () => saveAs(new TextEncoder().encode(toIcs(e)), 'event.ics', 'text/calendar')), h('p', { class: 'muted' }, 'Both put a copy outside SendBloc, where it isn’t encrypted by us. The second one makes a file: open it to add the event to Apple Calendar, Outlook or another app.')];
+  // Chats that plans can be added to, most recent first
+  const places = () => Object.keys(ui.chat.convs).filter(can).sort((a, b) => (ui.chat.msgs[b]?.at(-1)?.ts || 0) - (ui.chat.msgs[a]?.at(-1)?.ts || 0));
+  const whose = (value, onchange) => h('label', { class: 'field' }, h('span', {}, 'Who’s it for?'), h('select', { name: 'conv', onchange }, [me(), ...places()].map(c => h('option', { value: c, selected: c === value }, alone(c) ? 'Just me' : 'Everyone in ' + (c.startsWith('g:') ? '' : 'my chat with ') + convName(c)))));
+  // Without a conversation, the form asks who it's for
+  const editEvent = (conv, e, day = '') => openSheet(() => ({ title: e ? 'Change event' : 'New event', body: [form([!conv && whose(me()), field('Name', { name: 't', maxlength: 100, required: true, autocomplete: 'off', placeholder: 'Camping trip', value: e?.t }), h('div', { class: 'when' }, field('Date', { name: 'd', type: 'date', required: true, value: e?.d || day }), field('Time (optional)', { name: 'h', type: 'time', value: e?.h })), field('Place (optional)', { name: 'w', maxlength: 200, autocomplete: 'off', value: e?.w }), reminder(e ? e.r : 60, !conv || alone(conv))], e ? 'Save' : 'Create event', async f => {
     const i = { t: f.get('t').trim(), d: f.get('d'), h: f.get('h'), w: f.get('w').trim() }; if (f.get('r') !== '') Object.assign(i, { r: +f.get('r'), u: startOf(i.d, i.h) }); if (!i.t) throw new Error('Give the event a name.');
-    if (e) { await ui.chat.boards.set(conv, [[e.key, 'i', i]]); closeSheet(); showEvent(conv, e.key); } else await create(conv, 'e', key => [[key, 'i', i]], `Event: ${i.t}, ${i.d}${i.h ? ' ' + i.h : ''}`);
+    const to = conv || f.get('conv'); if (!conv) month = i.d.slice(0, 7); // so that it's on screen afterwards
+    if (e) { await ui.chat.boards.set(conv, [[e.key, 'i', i]]); closeSheet(); showEvent(conv, e.key); } else await create(to, 'e', key => [[key, 'i', i]], `Event: ${i.t}, ${i.d}${i.h ? ' ' + i.h : ''}`);
+    if (!conv) { if (!alone(to)) toast(`Shared with ${convName(to)}`); render(); }
   })] }));
   let month = null;
-  function calendar(list, again, named) { // list: days with the conversation they're from
+  const dayLine = (x, named) => line(leaf(x.d), x.t, [when(x), x.w, x.kind === 'leading' && 'leading in the poll', named && nameOf(x.conv)].filter(Boolean).join(' · '), async () => { if (named && !alone(x.conv)) await go(x.conv); show(x.conv, x.key); });
+  const showDay = (d, list, named, conv) => openSheet(() => ({ title: longDay(d), body: [h('div', { class: 'plan-rows' }, list.map(x => dayLine(x, named))), btn('New event', () => editEvent(conv, null, d), 'primary')] }));
+  function calendar(list, again, named, conv) { // list: days with the conversation they're from
     month ||= dayOf(new Date()).slice(0, 7); const first = dateOf(month + '-01'), move = n => () => { month = dayOf(new Date(first.getFullYear(), first.getMonth() + n, 1)).slice(0, 7); again(); };
     let start = 7; try { const l = new Intl.Locale(navigator.language); start = (l.getWeekInfo?.() || l.weekInfo).firstDay; } catch {}
     const lead = (first.getDay() - start % 7 + 7) % 7, days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(), today = dayOf(new Date()), here = list.filter(x => x.d.startsWith(month)).sort(byDay), busy = new Set(here.map(x => +x.d.slice(8)));
     return [h('div', { class: 'month-top' }, icon('Previous month', drawn(ICONS.back, 20), move(-1)), h('strong', { role: 'status' }, first.toLocaleDateString([], { month: 'long', year: 'numeric' })), icon('Next month', drawn(ICONS.back, 20), move(1), 'flip')),
-      h('div', { class: 'month', 'aria-hidden': 'true' }, Array.from({ length: 7 }, (_, i) => h('small', {}, new Date(2023, 0, 1 + (start + i) % 7).toLocaleDateString([], { weekday: 'narrow' }))), Array.from({ length: lead }, () => h('span')), Array.from({ length: days }, (_, i) => h('span', { class: (busy.has(i + 1) ? 'busy' : '') + (`${month}-${pad(i + 1)}` === today ? ' today' : '') }, String(i + 1)))),
-      h('div', { class: 'plan-rows' }, here.length ? here.map(x => line(leaf(x.d), x.t, [when(x), x.w, x.kind === 'leading' && 'leading in the poll', named && convName(x.conv)].filter(Boolean).join(' · '), async () => { if (named) await go(x.conv); show(x.conv, x.key); })) : h('p', { class: 'muted none' }, 'Nothing planned this month.'))];
+      h('div', { class: 'month' }, Array.from({ length: 7 }, (_, i) => h('small', { 'aria-hidden': 'true' }, new Date(2023, 0, 1 + (start + i) % 7).toLocaleDateString([], { weekday: 'narrow' }))), Array.from({ length: lead }, () => h('span')), Array.from({ length: days }, (_, i) => { const d = `${month}-${pad(i + 1)}`, on = here.filter(x => x.d === d); return h('button', { type: 'button', class: (on.length ? 'busy' : '') + (d === today ? ' today' : ''), 'aria-label': longDay(d) + (on.length ? `, ${plural(on.length, 'event')}` : ''), onclick: () => on.length ? showDay(d, on, named, conv) : editEvent(conv, null, d) }, String(i + 1)); })),
+      h('div', { class: 'plan-rows' }, here.length ? here.map(x => dayLine(x, named)) : h('p', { class: 'muted none' }, 'Nothing planned this month.'))];
   }
   const daysOf = conv => board(conv).days.map(d => ({ ...d, conv }));
-  const showCalendar = conv => { const next = daysOf(conv).find(x => x.d >= dayOf(new Date())); month = next?.d.slice(0, 7) || null; const build = () => ({ title: 'Calendar', cards: 1, body: [calendar(daysOf(conv), () => openSheet(build)), btn('New event', () => editEvent(conv), 'primary'), btn('Find a date with a poll', () => newPoll(conv, 'date'))] }); live(build); };
+  const showCalendar = conv => { const next = daysOf(conv).find(x => x.d >= dayOf(new Date())); month = next?.d.slice(0, 7) || null; const build = () => ({ title: 'Calendar', cards: 1, body: [calendar(daysOf(conv), () => openSheet(build), false, conv), btn('New event', () => editEvent(conv), 'primary'), btn('Find a date with a poll', () => newPoll(conv, 'date'))] }); live(build); };
 
   // Expenses
   const debtText = d => d.f === me() ? `You owe ${personName(d.o)}` : d.o === me() ? `${personName(d.f)} owes you` : `${personName(d.f)} owes ${personName(d.o)}`;
@@ -137,6 +147,10 @@ export function makePlans(ui) {
   const tools = conv => [['Checklist', ICONS.list, () => newList(conv)], ['Poll', ICONS.poll, () => newPoll(conv)], ['Event', ICONS.calendar, () => editEvent(conv)], ['Expense', ICONS.money, () => newBill(conv)]];
   const tiles = list => h('div', { class: 'tiles' }, list.map(([name, path, act]) => h('button', { type: 'button', onclick: act }, h('i', {}, drawn(path, 24)), name)));
 
+  function newPlan() {
+    let conv = me(); const box = h('div', {}), draw = () => box.replaceChildren(tiles(tools(conv).filter(([name]) => !alone(conv) || ['Checklist', 'Event'].includes(name))));
+    draw(); openSheet(() => ({ title: 'New plan', body: [whose(conv, e => { conv = e.target.value; draw(); }), box, h('p', { class: 'muted' }, 'Polls and expenses need a chat with someone else.')] }));
+  }
   // One line each for what's going on in a conversation
   function rows(conv, done) {
     const b = board(conv), owe = standing(b);
@@ -168,10 +182,10 @@ export function makePlans(ui) {
       const mine = shares(x)[me()] || 0; return box(ICONS.money, x.t, `${money(x.a, x.c)} · paid by ${x.p === me() ? 'you' : personName(x.p)}`, h('span', { class: 'your' }, mine ? ['Your share ', h('b', {}, money(mine, x.c))] : 'You’re not part of this one'), btn('See who owes what', () => showMoney(conv)));
     },
     // The tabs, for all chats together
-    calendarTab() { const all = Object.keys(ui.chat.boards.all).filter(can).flatMap(daysOf); return h('div', { class: 'tab-page' }, calendar(all, render, true), !all.length && h('p', { class: 'muted none' }, 'Events and date polls from all your chats show up here. To make one, open a chat and tap +.')); },
+    calendarTab() { const all = Object.keys(ui.chat.boards.all).filter(can).flatMap(daysOf); return h('div', { class: 'tab-page' }, btn('New event', () => editEvent(), 'primary'), calendar(all, render, true), !all.length && h('p', { class: 'muted none' }, 'Tap a day to add something, for just you or for a chat. Events from all your chats show up here too.')); },
     plansTab() {
       const all = Object.keys(ui.chat.boards.all).filter(can).map(c => [c, rows(c)]).filter(x => x[1].length);
-      return h('div', { class: 'tab-page' }, all.length ? all.map(([c, list]) => h('section', {}, h('h3', {}, h('button', { type: 'button', onclick: () => go(c) }, convName(c))), h('div', { class: 'plan-rows' }, list))) : h('p', { class: 'muted none' }, 'Open checklists, polls and expenses from all your chats show up here. To make one, open a chat and tap +.'));
+      return h('div', { class: 'tab-page' }, btn('New plan', newPlan, 'primary'), all.length ? all.map(([c, list]) => h('section', {}, h('h3', {}, alone(c) ? 'Just me' : h('button', { type: 'button', onclick: () => go(c) }, convName(c))), h('div', { class: 'plan-rows' }, list))) : h('p', { class: 'muted none' }, 'Open checklists, polls and expenses from all your chats show up here.'));
     },
   };
 }

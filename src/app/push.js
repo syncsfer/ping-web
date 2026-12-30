@@ -1,7 +1,7 @@
 // Alerts while SendBloc is closed, using the push service built into the phone or browser (Web Push, RFC 8291 and 8292).
 // Whoever turns them on gives the people they talk to a "wake token" inside an encrypted message. When one of those people
 // sends something, their own app signs and encrypts an alert, and /api/wake passes it on. No list of tokens exists anywhere
-// else. An alert says only "message" or "call". The push service and /api/wake learn that a device was alerted, and when.
+// else. An alert says only "message", "call" or "event coming up". The push service and /api/wake learn that a device was alerted, and when.
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils';
@@ -29,6 +29,8 @@ export async function subscribe(id) {
   return token;
 }
 const current = async () => (await (await navigator.serviceWorker.getRegistration('/app/'))?.pushManager.getSubscription()) || null;
+// Notes that a reminder has been shown, so that the background worker doesn't show it again. Resolves to false if it had.
+export async function once(id) { try { const c = await caches.open('sendbloc-reminded'), k = '/app/reminded/' + encodeURIComponent(id); if (await c.match(k)) return false; await c.put(k, new Response(String(Date.now()))); } catch {} return true; }
 export const stillOn = async token => { try { return (await current())?.endpoint === token.e; } catch { return false; } };
 export const unsubscribe = async () => { try { await (await current())?.unsubscribe(); } catch {} };
 
@@ -47,10 +49,10 @@ async function pass(token) {
   return `vapid t=${head}.${url64(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, utf8ToBytes(head))))}, k=${token.k}`;
 }
 // Resolves to 'ok', 'failed', or 'gone' if that device has turned alerts off.
-// test: an alert to this device itself, to see whether alerts get through.
-export async function wake(token, call, test) {
-  const body = url64(await sealPush(token, utf8ToBytes(JSON.stringify({ k: test ? 't' : call ? 'c' : 'm' }))));
-  const r = await fetch(SITE + '/api/wake', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ e: token.e, auth: await pass(token), body, call }) });
+// kind: m, c or r as in Chat.wakeUp, or t for a test: an alert to this device itself, to see whether alerts get through.
+export async function wake(token, kind, id) {
+  const body = url64(await sealPush(token, utf8ToBytes(JSON.stringify({ k: kind, ...(id && { i: id }) }))));
+  const r = await fetch(SITE + '/api/wake', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ e: token.e, auth: await pass(token), body, call: kind === 'c', ...(kind === 'r' && { remind: true }) }) });
   const got = r.ok ? await r.json() : {};
   return got.gone ? 'gone' : got.ok ? 'ok' : 'failed';
 }

@@ -1,7 +1,7 @@
 import QR from 'qrcode';
 import * as C from './crypto.js';
 import { Chat, findOnce, MAX_GROUP, REACTIONS } from './chat.js';
-import { canPush, stillOn, subscribe, unsubscribe, wake } from './push.js';
+import { canPush, once, stillOn, subscribe, unsubscribe, wake } from './push.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import { makePlans } from './plans.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
@@ -303,7 +303,7 @@ function claimWindow() {
 async function begin(phrase) {
   await claimWindow();
   if (vaultMode() !== 'device') await unlocked.set(phrase);
-  chat = new Chat(phrase, render); chat.onNew = onNew; chat.onMoved = showMoved; chat.onWakeLeak = () => alertsWhenClosed(true).catch(() => {});
+  chat = new Chat(phrase, render); chat.onNew = onNew; chat.onRemind = (conv, n) => { once(n.id); if (!document.hidden && document.hasFocus()) toast(noticeText(n.notice)); else alertNow(conv, 'Event coming up' + (localStorage.alertNames === 'on' ? ' in ' + convName(conv) : '')); }; chat.onMoved = showMoved; chat.onWakeLeak = () => alertsWhenClosed(true).catch(() => {});
   calls = new Calls(chat, { change: renderCall, room: () => render(), say: toast, missed: p => { if (document.hidden || !document.hasFocus()) alertNow(p, 'Missed call' + alertName(p)); } });
   readySound();
   await chat.start();
@@ -387,7 +387,8 @@ function receipt(m) {
   return !n ? 'Sent' : of === 1 ? 'Read' : n === of ? 'Read by everyone' : `Read by ${n}`;
 }
 const people = c => c.members.filter(p => !c.gone?.includes(p)).length;
-function noticeText({ kind, who, name, r, sec, v }) {
+function noticeText({ kind, who, name, r, sec, v, d, h: at }) {
+  if (kind === 'remind') return `Reminder: ${name}, ${plans.when({ d, h: at })}`;
   if (kind === 'call') return { ok: (v ? 'Video' : 'Voice') + ' call · ' + clock(sec), missed: v ? 'Missed video call' : 'Missed call',  no: 'Call not answered', declined: 'You declined a call', failed: 'Call didn’t connect' }[r] || 'Call';
   const me = chat.me.pub, names = who.map(p => p === me ? 'You' : personName(p)).join(', '), was = who.length > 1 || who[0] === me ? 'were' : 'was';
   return { add: `${names} joined`, remove: `${names} ${was} removed`, leave: `${names} left`, name: `The group is now called “${name}”`, handle: `@${name} changed their username${handle(who[0]) ? ' to ' + handle(who[0]) : ''}`, admin: who[0] === me ? 'You’re now the admin' : `${names} is now the admin` }[kind] || '';
@@ -510,7 +511,7 @@ async function testAlert(e) {
   const b = e.currentTarget, say = b.nextElementSibling; b.disabled = true; say.textContent = 'Sending…';
   try {
     if (!await stillOn(chat.waker)) await alertsWhenClosed(true);
-    let r = await wake(chat.waker, false, true); if (r === 'gone') { await alertsWhenClosed(true); r = await wake(chat.waker, false, true); }
+    let r = await wake(chat.waker, 't'); if (r === 'gone') { await alertsWhenClosed(true); r = await wake(chat.waker, 't'); }
     say.textContent = r === 'ok' ? 'Sent. An alert should pop up within a few seconds. If it doesn’t, your device is hiding it: allow notifications for SendBloc or your browser in the device’s settings, and turn off Do Not Disturb or Focus.' : 'The alert service didn’t accept it. Turn “Also when SendBloc is closed” off and on, then try again.';
   } catch (x) { say.textContent = x instanceof TypeError ? 'Couldn’t reach the alert service. Check your connection and try again.' : x.message; }
   b.disabled = false;
@@ -886,7 +887,7 @@ const notifications = () => [h('h3', {}, 'Notifications'),
     await chat.save(); if (own.open) openSheet(settings);
   }),
   alertsOn() && choice('Show who it’s from', 'Names can then appear on your lock screen. Alerts never include the message.', localStorage.alertNames === 'on', box => { localStorage.alertNames = box.checked ? 'on' : 'off'; }),
-  canPush && choice('Also when SendBloc is closed', 'The people you’ve accepted and the members of your groups can then send your device an alert. It says only “New message” or “Incoming call”. The company behind your browser or phone, such as Google or Apple, and our forwarder can see that an alert was sent and when, but not what it’s about.', !!chat.waker, async box => {
+  canPush && choice('Also when SendBloc is closed', 'The people you’ve accepted and the members of your groups can then send your device an alert. It says only “New message”, “Incoming call” or “Event coming up”. The company behind your browser or phone, such as Google or Apple, and our forwarder can see that an alert was sent and when, but not what it’s about.', !!chat.waker, async box => {
     const own = sheet;
     try { await alertsWhenClosed(box.checked); } catch (e) { box.checked = false; return toast(e.message); }
     if (own.open) openSheet(settings);
@@ -905,7 +906,7 @@ function onNew(conv) {
     return localStorage.alertNames === 'on' && convs.length === 1 ? `${what} ${convs[0].startsWith('g:') ? 'in' : 'from'} ${convName(convs[0])}` : what;
   });
 }
-navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'in-use?') e.ports[0]?.postMessage(chat && !document.hidden && document.hasFocus() ? 'yes' : 'no'); });
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'in-use?') e.ports[0]?.postMessage(!chat ? 'locked' : !document.hidden && document.hasFocus() ? 'yes' : 'no'); });
 onAlertClick(conv => { if (chat && conv && chat.convs[conv]) { closeSheet(); go(conv); } });
 addEventListener('focus', clearAlerts);
 if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
@@ -921,6 +922,7 @@ function followLink() {
 addEventListener('hashchange', followLink);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { clearAlerts(); if (view) chat.openConv(view).then(render); chat.wake(); } });
 addEventListener('online', () => chat?.wake());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) chat?.boards.remind().catch(() => {}); });
 
 (async () => {
   passkeys = await canPasskey();

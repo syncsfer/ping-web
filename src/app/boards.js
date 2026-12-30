@@ -17,10 +17,15 @@ const text = (s, n) => typeof s === 'string' && !!s.trim() && s.length <= n, pla
 export const isDate = s => { if (typeof s !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(s)) return false; const d = new Date(s + 'T00:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === s; };
 const isTime = s => typeof s === 'string' && (s === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(s)), isMoney = a => Number.isSafeInteger(a) && a > 0 && a <= 1e11, isCurrency = c => typeof c === 'string' && /^[A-Z]{3}$/.test(c);
 const people = s => Array.isArray(s) && s.length > 0 && s.length <= C.MAX_GROUP && s.every(C.isPub) && new Set(s).size === s.length;
+// Who an expense is split between: a list to split it equally, or person -> exact amount, which must add up to the whole.
+const split = i => Array.isArray(i.s) ? people(i.s) : plain(i.s) && people(Object.keys(i.s)) && Object.values(i.s).every(isMoney) && Object.values(i.s).reduce((a, b) => a + b, 0) === i.a;
+// Reminders: r is how many minutes before, u the moment it starts, worked out on the device that saved it.
+export const REMIND = [0, 10, 60, 1440, 10080]; const reminds = i => i.r === undefined || REMIND.includes(i.r) && Number.isSafeInteger(i.u);
+export const startOf = (d, h) => { const [y, m, n] = d.split('-').map(Number), [a, b] = (h || '09:00').split(':'); return new Date(y, m - 1, n, a, b).getTime(); };
 const INFO = {
-  e: i => text(i.t, 100) && isDate(i.d) && isTime(i.h) && (i.w === '' || text(i.w, 200)),
-  p: i => text(i.t, 200) && ['text', 'date'].includes(i.w) && [0, 1].includes(i.m) && Array.isArray(i.o) && i.o.length > 1 && i.o.length <= 10 && new Set(i.o.map(o => o?.i)).size === i.o.length && i.o.every(o => plain(o) && OPTION.test(o.i) && (i.w === 'date' ? isDate(o.d) && isTime(o.h) : text(o.t, 100))),
-  b: i => text(i.t, 100) && isMoney(i.a) && isCurrency(i.c) && C.isPub(i.p) && people(i.s),
+  e: i => text(i.t, 100) && isDate(i.d) && isTime(i.h) && (i.w === '' || text(i.w, 200)) && reminds(i),
+  p: i => text(i.t, 200) && ['text', 'date'].includes(i.w) && [0, 1].includes(i.m) && Array.isArray(i.o) && i.o.length > 1 && i.o.length <= 10 && new Set(i.o.map(o => o?.i)).size === i.o.length && i.o.every(o => plain(o) && OPTION.test(o.i) && (i.w === 'date' ? isDate(o.d) && isTime(o.h) && (i.r === undefined || Number.isSafeInteger(o.u)) : text(o.t, 100))) && (i.r === undefined || i.w === 'date' && REMIND.includes(i.r)),
+  b: i => text(i.t, 100) && isMoney(i.a) && isCurrency(i.c) && C.isPub(i.p) && split(i),
   s: (i, by) => isMoney(i.a) && isCurrency(i.c) && C.isPub(i.f) && C.isPub(i.o) && i.f !== i.o && [i.f, i.o].includes(by),
 };
 // Whether this person may make this change. Checklists and events belong to everyone; the rest only to whoever made them.
@@ -120,6 +125,23 @@ export class Boards {
       await this.keep(conv);
     }
   }
+  // Reminders for events, and for dates chosen in a poll. Every running app notes them in its own copy of the chat. It
+  // also alerts the others, whose apps may be closed: nothing else could, because no server knows about the event.
+  async remind() {
+    const chat = this.chat, t = Date.now(); if (this.reminding) return; this.reminding = true;
+    try {
+      for (const conv of Object.keys(this.all)) {
+        if (!this.usable(conv)) continue;
+        for (const x of this.view(conv).days) {
+          const due = x.u - x.r * 60000, id = `${x.key.slice(-20)}-${Math.floor(x.u / 60000).toString(36)}-${x.r}`;
+          // Not if it's over, or was set after the reminder would have been
+          if (x.kind === 'leading' || x.r === undefined || !(t >= due) || t > x.u + 1800000 || x.set > due + 60000 || chat.seen.has('notice' + id) || chat.wiped['notice' + id]) continue;
+          if (t < due + 300000) chat.wakeUp([...chat.audience(conv), chat.me.pub], 'r', id);
+          await chat.addReminder(conv, id, x);
+        }
+      }
+    } finally { this.reminding = false; }
+  }
   has(key, conv) { const e = this.all[conv]?.e[key]; return !!e && !e.x; }
 
   // What the screens show, oldest first
@@ -130,9 +152,9 @@ export class Boards {
 }
 // Keeps only the parts we know, so nothing else gets stored or passed on.
 function tidy(kind, i) {
-  if (kind === 'e') return { t: i.t.trim(), d: i.d, h: i.h, w: i.w.trim() };
-  if (kind === 'p') return { t: i.t.trim(), w: i.w, m: i.m, o: i.o.map(o => i.w === 'date' ? { i: o.i, d: o.d, h: o.h } : { i: o.i, t: o.t.trim() }) };
-  if (kind === 'b') return { t: i.t.trim(), a: i.a, c: i.c, p: i.p, s: [...i.s].sort() };
+  if (kind === 'e') return { t: i.t.trim(), d: i.d, h: i.h, w: i.w.trim(), ...(i.r !== undefined && { r: i.r, u: i.u }) };
+  if (kind === 'p') return { t: i.t.trim(), w: i.w, m: i.m, ...(i.r !== undefined && { r: i.r }), o: i.o.map(o => i.w === 'date' ? { i: o.i, d: o.d, h: o.h, ...(i.r !== undefined && { u: o.u }) } : { i: o.i, t: o.t.trim() }) };
+  if (kind === 'b') return { t: i.t.trim(), a: i.a, c: i.c, p: i.p, s: Array.isArray(i.s) ? [...i.s].sort() : Object.fromEntries(Object.entries(i.s).sort()) };
   return { a: i.a, c: i.c, f: i.f, o: i.o };
 }
 export function readBoard(entries) {
@@ -143,14 +165,14 @@ export function readBoard(entries) {
     if (kind === 't' && e.t && e.l) (items[e.l[0]] ||= []).push({ ...base, text: e.t[0], done: e.d?.[0] === 1, who: e.d?.[2] });
     else if (kind === 'l' && e.t) out.lists.push({ ...base, title: e.t[0] });
     else if (kind === 'p' && e.i) out.polls.push(readPoll(base, e));
-    else if (kind === 'e' && e.i) out.events.push({ ...base, ...e.i[0], last: e.i[2] });
+    else if (kind === 'e' && e.i) out.events.push({ ...base, ...e.i[0], last: e.i[2], set: e.i[1] });
     else if (kind === 'b' && e.i) out.bills.push({ ...base, ...e.i[0] });
     else if (kind === 's' && e.i) out.pays.push({ ...base, ...e.i[0] });
   }
   for (const l of out.lists) { l.items = items[l.key] || []; l.done = l.items.filter(i => i.done).length; }
   // The calendar: events, and for polls about a date the chosen date, or the leading one while people are still voting.
-  out.days = [...out.events.map(e => ({ key: e.key, kind: 'event', t: e.t, d: e.d, h: e.h, w: e.w })),
-    ...out.polls.filter(p => p.w === 'date' && p.best).map(p => ({ key: p.key, kind: p.closed ? 'chosen' : 'leading', t: p.t, d: p.best.d, h: p.best.h, w: '' }))].sort(byDay);
+  out.days = [...out.events.map(e => ({ key: e.key, kind: 'event', t: e.t, d: e.d, h: e.h, w: e.w, r: e.r, u: e.u, set: e.set })),
+    ...out.polls.filter(p => p.w === 'date' && p.best).map(p => ({ key: p.key, kind: p.closed ? 'chosen' : 'leading', t: p.t, d: p.best.d, h: p.best.h, w: '', r: p.r, u: p.best.u, set: p.set }))].sort(byDay);
   return out;
 }
 export const byDay = (a, b) => (a.d + (a.h || '')).localeCompare(b.d + (b.h || ''));
@@ -158,12 +180,12 @@ function readPoll(base, e) {
   const i = e.i[0], votes = {};
   for (const [f, v] of Object.entries(e)) if (f.startsWith('v.')) { const mine = v[0].filter(o => i.o.some(x => x.i === o)); if (mine.length) votes[f.slice(2)] = i.m ? mine : mine.slice(0, 1); }
   const o = i.o.map(x => ({ ...x, who: Object.keys(votes).filter(p => votes[p].includes(x.i)).sort() })), closed = o.find(x => x.i === e.c?.[0]), top = o.reduce((a, b) => b.who.length > a.who.length ? b : a);
-  return { ...base, t: i.t, w: i.w, m: i.m, o, votes, voters: Object.keys(votes).length, closed: !!closed, best: closed || (top.who.length ? top : null) };
+  return { ...base, t: i.t, w: i.w, m: i.m, r: i.r, set: e.c?.[1], o, votes, voters: Object.keys(votes).length, closed: !!closed, best: closed || (top.who.length ? top : null) };
 }
 
 // Money is counted in the currency's smallest unit, so nothing is lost to rounding. When a sum can't be split evenly, the
 // units left over go to the first people in a fixed order, the same on everyone's device.
-export function shares(bill) { const n = bill.s.length, each = Math.floor(bill.a / n), over = bill.a - each * n; return Object.fromEntries([...bill.s].sort().map((p, i) => [p, each + (i < over ? 1 : 0)])); }
+export function shares(bill) { if (!Array.isArray(bill.s)) return { ...bill.s }; const n = bill.s.length, each = Math.floor(bill.a / n), over = bill.a - each * n; return Object.fromEntries([...bill.s].sort().map((p, i) => [p, each + (i < over ? 1 : 0)])); }
 // currency -> person -> what they're owed; below zero is what they owe
 export function balances({ bills, pays }) {
   const out = {}, add = (c, p, n) => { (out[c] ||= {})[p] = (out[c][p] || 0) + n; };
@@ -195,8 +217,9 @@ export function readMoney(s, c) {
   const a = +(whole + part.padEnd(d, '0')); return isMoney(a) ? a : null;
 }
 // A calendar file for one event. Times have no zone: they mean the time at the place of the event.
-export function toIcs({ key, t, d, h, w }) {
+export function toIcs({ key, t, d, h, w, r }) {
   const esc = s => s.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n'), day = d.replace(/-/g, ''), next = new Date(Date.parse(d + 'T00:00:00Z') + DAY).toISOString().slice(0, 10).replace(/-/g, '');
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SendBloc//EN', 'BEGIN:VEVENT', `UID:${key.slice(-20)}@sendbloc`, `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`,
-    ...(h ? [`DTSTART:${day}T${h.replace(':', '')}00`, 'DURATION:PT1H'] : [`DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${next}`]), `SUMMARY:${esc(t)}`, ...(w ? [`LOCATION:${esc(w)}`] : []), 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+    ...(h ? [`DTSTART:${day}T${h.replace(':', '')}00`, 'DURATION:PT1H'] : [`DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${next}`]), `SUMMARY:${esc(t)}`, ...(w ? [`LOCATION:${esc(w)}`] : []),
+    ...(r === undefined ? [] : ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(t)}`, `TRIGGER:${h || r < 540 ? (h ? '-PT' + r : 'PT' + (540 - r)) + 'M' : '-PT' + (r - 540) + 'M'}`, 'END:VALARM']), 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
 }

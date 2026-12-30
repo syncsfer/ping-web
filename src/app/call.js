@@ -57,7 +57,7 @@ export class Calls {
     try { if (!await this.gather(c, video)) return; } catch (e) { if (this.cur === c) this.clear(); throw e; }
     if (!c.out) return this.connect(c); // they rang us in the meantime
     c.state = 'calling'; this.ui.change();
-    this.tell(peer, { id: c.id, k: 'ring', ...SHIELD, ...(video && { v: 1 }) }); this.chat.wakeUp([peer], true);
+    this.tell(peer, { id: c.id, k: 'ring', ...SHIELD, ...(video && { v: 1 }) }); this.chat.wakeUp([peer], 'c');
     c.timer = setTimeout(() => this.hangUp(), RING);
   }
   async answer(video = false) {
@@ -276,7 +276,7 @@ export class Calls {
     const room = this.room(conv);
     if (room) { c.id = room.id; c.out = false; return this.enter(c); }
     c.state = 'calling'; this.ui.change();
-    this.say(c, this.mates(conv), { k: 'ring', ...(video && { v: 1 }) }); this.chat.wakeUp(this.mates(conv), true);
+    this.say(c, this.mates(conv), { k: 'ring', ...(video && { v: 1 }) }); this.chat.wakeUp(this.mates(conv), 'c');
     c.timer = setTimeout(() => { if (!c.peers.size) this.quit(c); }, RING);
   }
   enter(c) {

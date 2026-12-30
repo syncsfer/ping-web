@@ -91,7 +91,7 @@ export class Chat {
     });
     this.pool.open(allRelays());
     this.week = C.weekOf(now());
-    this.timer = setInterval(() => { if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); }, 30000);
+    this.timer = setInterval(() => { this.boards.remind().catch(() => {}); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); }, 30000);
   }
   stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.saveTimer); clearTimeout(this.readTimer); this.pool?.close(); }
   get online() { return this.pool?.up > 0; }
@@ -310,8 +310,8 @@ export class Chat {
     if (this.applyChange(m, from, ts, b)) { await this.db.put('m:' + m.from + m.id, m); this.onChange(); }
   }
 
-  // Alerts for when SendBloc is closed. Our wake token goes to everyone we've accepted and everyone in our groups.
-  wakers() { const s = new Set(); for (const [id, c] of Object.entries(this.convs)) if (!isSecret(id) && c.state === 'ok') for (const p of this.audience(id)) if (this.convs[p]?.state !== 'blocked') s.add(p); return [...s]; }
+  // Alerts for when SendBloc is closed. Our wake token goes to everyone we've accepted, everyone in our groups, and our own other devices.
+  wakers() { const s = new Set([this.me.pub]); for (const [id, c] of Object.entries(this.convs)) if (!isSecret(id) && c.state === 'ok') for (const p of this.audience(id)) if (this.convs[p]?.state !== 'blocked') s.add(p); return [...s]; }
   async setWake(token) {
     const old = this.waker, had = Object.keys(this.wakeSent); this.waker = token; this.wakeSent = {};
     if (old) this.post(had.filter(p => this.convs[p]?.state !== 'blocked'), { wake: { id: old.id, off: 1 } });
@@ -325,10 +325,10 @@ export class Chat {
     this.post(to, { wake: this.waker }); this.saveSoon();
   }
   takeWake(m, mine) {
-    if (mine || this.convs[m.from]?.state === 'blocked') return;
+    if (this.convs[m.from]?.state === 'blocked') return;
     // It can arrive before the first message from someone new, so it's kept, but only for 50 people we don't know.
-    const known = this.people(), others = Object.keys(this.wakes).filter(p => !known.includes(p));
-    if (!known.includes(m.from) && !this.wakes[m.from] && others.length >= 50) delete this.wakes[others[0]];
+    const known = this.people(), others = Object.keys(this.wakes).filter(p => !known.includes(p) && p !== this.me.pub);
+    if (!mine && !known.includes(m.from) && !this.wakes[m.from] && others.length >= 50) delete this.wakes[others[0]];
     const w = m.body.wake, all = this.wakes[m.from] ||= {}, id = String(w.id);
     if (all[id]?.t >= m.ts) return;
     if (w.off) all[id] = { t: m.ts }; else { const token = readToken(w); if (token) all[id] = { ...token, t: m.ts }; }
@@ -336,16 +336,17 @@ export class Chat {
     this.saveSoon();
   }
   // Alerts people who asked for it. Several messages in a row become one alert now and one after 4 seconds. Calls don't wait.
-  wakeUp(people, call = false) {
+  // kind: m for a message, c for a call, r for a reminder, which has an id so that it's shown once
+  wakeUp(people, kind = 'm', id) {
     if (localStorage.wakeOthers === 'off') return;
     for (const p of people) {
       const all = this.wakes[p]; if (!all) continue;
-      if (!call) {
+      if (kind === 'm') {
         const gap = (this.woke[p] || 0) + 4000 - Date.now(); if (gap > 4000) continue; // one is already waiting
         this.woke[p] = Date.now() + Math.max(gap, 0);
         if (gap > 0) { setTimeout(() => { if (!this.stopped) { this.woke[p] = 0; this.wakeUp([p]); } }, gap); continue; }
       }
-      for (const w of Object.values(all).filter(w => w.e).slice(-5)) wake(w, call).then(r => { if (r === 'gone') { all[w.id] = { t: w.t }; this.saveSoon(); } }).catch(() => {});
+      for (const w of Object.values(all).filter(w => w.e && w.id !== this.waker?.id).slice(-5)) wake(w, kind, id).then(r => { if (r === 'gone') { all[w.id] = { t: w.t }; this.saveSoon(); } }).catch(() => {});
     }
   }
 
@@ -547,6 +548,11 @@ export class Chat {
   }
   // They can only be rung once we know they've accepted us: they wrote back, or told us they've read something.
   canCall(p) { return this.convs[p]?.state === 'ok' && !!(this.heard[p] || this.reads[p]?.[p]); }
+  async addReminder(conv, id, { t, d, h, key }) {
+    const n = { id, conv, from: 'notice', text: '', notice: { kind: 'remind', who: [], name: t, d, h, key }, ts: Date.now(), status: 'sent' };
+    this.index(n); if (this.active !== conv || !this.visible) this.convs[conv].unread++;
+    await this.db.put('m:notice' + id, n); await this.save(); this.onRemind?.(conv, n); this.onChange();
+  }
   async logCall(conv, id, r, ts, sec = 0, video = false) {
     const c = this.convs[conv];
     if (c?.state !== 'ok' || this.wiped['notice' + id] || this.seen.has('notice' + id)) return false;

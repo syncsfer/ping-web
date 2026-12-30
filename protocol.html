@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>The SendBloc Protocol, version 1.4</title>
+<title>The SendBloc Protocol, version 1.5</title>
 <link rel="icon" type="image/png" href="sendbloc-icon.png">
 <link rel="apple-touch-icon" href="sendbloc-icon.png">
 <style>
@@ -79,7 +79,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
   <div class="page-header">
     <h1 class="page-title">The SendBloc Protocol</h1>
     <p class="page-subtitle">How SendBloc delivers messages and calls without accounts, phone numbers, or a message server of its own.</p>
-    <div class="page-meta"><span>Version 1.4</span><span>Published December 30, 2026</span></div>
+    <div class="page-meta"><span>Version 1.5</span><span>Published December 30, 2026</span></div>
   </div>
   <div class="content-card">
     <h2>What it is</h2>
@@ -151,7 +151,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>A reply names the message it answers and carries no copy of it, so nobody can change what someone else said. Reactions and edits are messages of their own. Apps accept an edit only from the person who wrote the message, and only within a day of sending it.</p>
 
     <h2>10. Alerts for a closed app</h2>
-    <p>These are optional. A device that turns them on gives its push address and a signing key made for that purpose to the person's accepted contacts and group members, inside encrypted messages. The sender's app encrypts and signs each alert itself, following the Web Push standards. An alert says only "message" or "call".</p>
+    <p>These are optional. A device that turns them on gives its push address and a signing key made for that purpose to the person's accepted contacts and group members, inside encrypted messages. The sender's app encrypts and signs each alert itself, following the Web Push standards. An alert says only "message", "call", or "event", with a random-looking label so that the same reminder is shown once.</p>
     <p>A small forwarder on our website passes alerts to the push service, because browsers cannot do that directly. It has no database and holds no keys. It can see the sender's IP address and the push address being alerted, and the push service can see that a device was alerted and when. People who do not want this can leave alerts off, and can stop their own app from alerting others.</p>
 
     <h2>11. Backups</h2>
@@ -160,6 +160,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <h2>12. Shared plans</h2>
     <p>Checklists, polls, events, and expenses have no shared document and no server. Each member's app keeps its own copy and sends small changes to the others inside encrypted messages. When two changes collide, the newer one wins, so every copy ends up the same.</p>
     <p>Everyone in the conversation can change checklists and events. A poll, an expense, or a recorded payment can be changed or deleted only by the person who added it, and people can cast only their own vote. Apps ignore changes that break these rules. When someone joins a group, each member's app sends them that member's own changes. Plans are not available in secret chats.</p>
+    <p>No server knows about events, so none can send reminders. When one is due, every member's running app shows it, and also alerts the members who have turned on alerts for a closed app. If nobody's app is running, no reminder is sent.</p>
 
     <h2>13. Safety codes</h2>
     <p>Two people can compare a 40-digit code made from both people's wallet and ML-KEM keys. If it matches, nobody has swapped a key or a contact code.</p>

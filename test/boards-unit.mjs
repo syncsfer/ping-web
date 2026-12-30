@@ -22,6 +22,13 @@ A.late = []; const Z = make(z, [a, b, c, z]); Z.chat.convs = {}; const four = [a
 A.chat.members = [a, b, c]; await A.check(); A.chat.members = four; await A.check(); assert(A.sent.length > 0 && A.sent.every(([p]) => p.length === 1 && p[0] === z)); console.log('ok  and again if they leave and return');
 // From a backup
 const R = make(a, [a, b, c]); await R.restore(JSON.parse(JSON.stringify(A.all))); assert.deepEqual(R.view(G), A.view(G)); console.log('ok  a backup brings plans back');
+// Custom splits and reminders
+await A.set(G, [[B.newKey(a, 'b'), 'i', { t: 'Room', a: 1000, c: 'USD', p: a, s: { [b]: 700, [c]: 300 } }]]); assert.deepEqual(B.shares(A.view(G).bills.at(-1)), { [b]: 700, [c]: 300 }); assert.equal(B.balances(A.view(G)).USD[a], 1000 + 1000 - B.shares(info)[a]);
+for (const s of [{ [b]: 700, [c]: 200 }, { [b]: 1100, [c]: -100 }, { [b]: 999.5, [c]: 0.5 }, {}, { nobody: 1000 }]) await evil(b, [[B.newKey(b, 'b'), 'i', { ...info, s }, t]]);
+for (const r of [5, '10', null]) await evil(b, [[B.newKey(b, 'e'), 'i', { t: 'x', d: '2026-06-01', h: '', w: '', r, u: 1 }, t]]); await evil(b, [[B.newKey(b, 'e'), 'i', { t: 'x', d: '2026-06-01', h: '', w: '', r: 10 }, t]]);
+{ const told = [], woke = [], X = make(a, all), minute = 60000, ev = (t, u, r) => [B.newKey(a, 'e'), 'i', { t, d: '2026-06-01', h: '10:00', w: '', r, u }]; Object.assign(X.chat, { seen: new Set(), wiped: {}, wakeUp: (p, k, id) => woke.push([p.length, k, id]), addReminder: async (conv, id, x) => { told.push(x.t); X.chat.seen.add('notice' + id); } });
+  const real = Date.now, t0 = real(); await X.set(G, [ev('soon', t0 + 20 * minute, 10), ev('set too late', t0 + 5 * minute, 10), ev('far', t0 + 9e8, 60)]); await X.remind(); assert.deepEqual(told, []); Date.now = () => t0 + 11 * minute; await X.remind(); await X.remind(); assert.deepEqual(told, ['soon']); assert.equal(woke.length, 1); assert.deepEqual(woke[0].slice(0, 2), [3, 'r']); X.chat.seen.clear(); Date.now = () => t0 + 60 * minute; await X.remind(); assert.deepEqual(told, ['soon']); Date.now = real; }
+for (const [h, r, want] of [['10:00', 60, '-PT60M'], ['', 0, 'PT540M'], ['', 1440, '-PT900M']]) assert(B.toIcs({ key: list, t: 'x', d: '2026-06-01', h, w: '', r }).includes('TRIGGER:' + want + '\r\n')); console.log('ok  custom splits must add up, and reminders come once, on time');
 // Money
 assert.deepEqual(Object.values(B.shares(info)).sort(), [333, 333, 334]); const bills = [{ a: 1000, c: 'USD', p: a, s: [a, b, c] }, { a: 500, c: 'USD', p: b, s: [b, c] }, { a: 900, c: 'EUR', p: c, s: [a, b, c] }];
 for (const who of Object.values(B.balances({ bills, pays: [] }))) assert.equal(Object.values(who).reduce((x, y) => x + y, 0), 0);

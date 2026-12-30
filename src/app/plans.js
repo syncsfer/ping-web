@@ -1,10 +1,11 @@
 // The screens for shared plans: cards in the chat, the pinned strip above it, their sheets, and the Calendar and Plans tabs.
 // Names people gave their contacts are private, so the text that goes out with a card never contains any.
-import { balances, byDay, debts, decimals, money, newKey, newOption, readKey, readMoney, shares, toIcs } from './boards.js';
+import { balances, byDay, debts, decimals, money, newKey, newOption, readKey, readMoney, REMIND, shares, startOf, toIcs } from './boards.js';
 
 const KINDS = { l: 'Checklist', p: 'Poll', e: 'Event', b: 'Expense', s: 'Payment' };
 const REGION = { GB: 'GBP', CA: 'CAD', AU: 'AUD', NZ: 'NZD', JP: 'JPY', IN: 'INR', CH: 'CHF', BR: 'BRL', MX: 'MXN', NG: 'NGN', ZA: 'ZAR', KE: 'KES', GH: 'GHS', CN: 'CNY', KR: 'KRW', SG: 'SGD', HK: 'HKD', IL: 'ILS', PL: 'PLN', SE: 'SEK', NO: 'NOK', DK: 'DKK', TR: 'TRY', AE: 'AED', PH: 'PHP', ID: 'IDR', TH: 'THB', VN: 'VND', ...Object.fromEntries('DE FR ES IT NL BE AT IE PT FI GR'.split(' ').map(c => [c, 'EUR'])) };
 const pad = n => String(n).padStart(2, '0'), dayOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, dateOf = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const EARLY = ['When it starts', '10 minutes before', '1 hour before', '1 day before', '1 week before'];
 const longDay = s => dateOf(s).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(s.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) });
 const clockOf = t => { const [h, m] = t.split(':'); return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
 const when = x => longDay(x.d) + (x.h ? ', ' + clockOf(x.h) : ''), plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -24,6 +25,9 @@ export function makePlans(ui) {
   const remove = (conv, key, what) => btn(`Delete ${what}`, async () => { if (confirm(`Delete this ${what} for everyone?`)) { closeSheet(); await set(conv, [[key, 'x', 1]]); } }, 'danger');
   const line = (path, title, sub, onclick, more) => h('button', { type: 'button', class: 'plan-row', onclick }, h('i', {}, typeof path === 'string' ? drawn(path, 20) : path), h('span', { class: 'grow' }, h('b', {}, title), h('small', {}, sub)), more);
   const leaf = d => h('span', { class: 'leaf', 'aria-hidden': 'true' }, h('small', {}, dateOf(d).toLocaleDateString([], { month: 'short' })), String(+d.slice(8)));
+
+  const reminder = r => h('label', { class: 'field' }, h('span', {}, 'Remind everyone'), h('select', { name: 'r' }, h('option', { value: '' }, 'No reminder'), REMIND.map((n, i) => h('option', { value: n, selected: n === r }, EARLY[i]))), h('small', {}, 'Without a time, it counts from 9 AM. If SendBloc is closed, a reminder arrives only if alerts are on and someone in the chat has SendBloc open.'));
+  const remindText = r => r === undefined ? 'No reminder' : 'Reminder ' + EARLY[REMIND.indexOf(r)].replace('When', 'when');
 
   // Checklists
   const tick = (conv, i) => h('label', { class: 'todo' + (i.done ? ' done' : '') }, h('input', { type: 'checkbox', checked: i.done, 'data-focus': i.key, onchange: e => set(conv, [[i.key, 'd', e.target.checked ? 1 : 0]]) }), h('span', {}, i.text));
@@ -49,32 +53,32 @@ export function makePlans(ui) {
   const pollState = p => p.closed ? `Closed · ${optionName(p, p.best)}` : `${plural(p.voters, 'vote')}${p.m ? ' · pick any' : ''}`;
   const showPoll = (conv, key) => live(() => {
     const p = find(conv, key); if (!p) return gone; const own = p.by === me();
-    return { title: p.t, cards: 1, body: [options(conv, p, true), h('p', { class: 'muted' }, pollState(p) + '. Everyone here can see who voted for what.' + (p.w === 'date' && !p.closed ? ' The leading date shows on the calendar.' : '')),
+    return { title: p.t, cards: 1, body: [options(conv, p, true), h('p', { class: 'muted' }, pollState(p) + '. Everyone here can see who voted for what.' + (p.w === 'date' && !p.closed ? ' The leading date shows on the calendar.' : '') + (p.r !== undefined ? ` ${remindText(p.r)}.` : '')),
       own && h('hr'), own && !p.closed && p.best && btn(`Close with “${optionName(p, p.best)}”`, () => set(conv, [[key, 'c', p.best.i]]), 'primary'), own && p.closed && btn('Open again', () => set(conv, [[key, 'c', '']])), own && remove(conv, key, 'poll')] };
   });
   function newPoll(conv, kind = 'text') {
-    const box = h('div', { class: 'choices' }), many = h('input', { type: 'checkbox', name: 'm' });
+    const box = h('div', { class: 'choices' }), many = h('input', { type: 'checkbox', name: 'm' }), early = reminder(1440);
     const add = () => { const n = box.children.length + 1; if (n > 10) return toast('A poll can have up to 10 options.'); box.append(kind === 'date' ? h('div', { class: 'when' }, h('input', { type: 'date', 'aria-label': `Date ${n}`, class: 'd' }), h('input', { type: 'time', 'aria-label': `Time ${n}, optional`, class: 'h' })) : h('input', { class: 't', maxlength: 100, 'aria-label': `Option ${n}`, placeholder: `Option ${n}`, autocomplete: 'off' })); };
-    const more = btn('', add), note = h('p', { class: 'muted' }), choose = k => { kind = k; box.replaceChildren(); add(); add(); if (k === 'text') add(); many.checked = k === 'date'; more.textContent = k === 'date' ? 'Add another date' : 'Add another option'; note.textContent = k === 'date' ? 'The leading date goes on this chat’s calendar while people vote. When you close the poll, the chosen date stays there.' : 'Everyone here can see who voted for what.'; };
+    const more = btn('', add), note = h('p', { class: 'muted' }), choose = k => { kind = k; box.replaceChildren(); add(); add(); if (k === 'text') add(); many.checked = k === 'date'; early.hidden = k !== 'date'; more.textContent = k === 'date' ? 'Add another date' : 'Add another option'; note.textContent = k === 'date' ? 'The leading date goes on this chat’s calendar while people vote. When you close the poll, the chosen date stays there.' : 'Everyone here can see who voted for what.'; };
     const type = (k, label) => h('label', {}, h('input', { type: 'radio', name: 'kind', value: k, checked: k === kind, onchange: () => choose(k) }), h('span', {}, label));
     choose(kind);
-    openSheet(() => ({ title: 'New poll', body: [form([h('div', { class: 'pair chips', role: 'radiogroup', 'aria-label': 'Kind of poll' }, type('text', 'Options'), type('date', 'Find a date')), field('Question', { name: 't', maxlength: 200, required: true, autocomplete: 'off', placeholder: 'Where should we eat?' }), box, more, h('label', { class: 'opt' }, many, h('span', {}, 'People can pick more than one')), note], 'Create poll', async f => {
+    openSheet(() => ({ title: 'New poll', body: [form([h('div', { class: 'pair chips', role: 'radiogroup', 'aria-label': 'Kind of poll' }, type('text', 'Options'), type('date', 'Find a date')), field('Question', { name: 't', maxlength: 200, required: true, autocomplete: 'off', placeholder: 'Where should we eat?' }), box, more, h('label', { class: 'opt' }, many, h('span', {}, 'People can pick more than one')), early, note], 'Create poll', async f => {
       const t = f.get('t').trim(), o = [...box.children].map(x => kind === 'date' ? { d: x.querySelector('.d').value, h: x.querySelector('.h').value } : { t: x.value.trim() }).filter(x => x.d || x.t).filter((x, i, l) => l.findIndex(y => y.t === x.t && y.d === x.d && y.h === x.h) === i);
       if (!t) throw new Error('Write a question.'); if (o.length < 2) throw new Error(kind === 'date' ? 'Add at least two different dates.' : 'Add at least two different options.');
-      const ids = new Set(); while (ids.size < o.length) ids.add(newOption());
-      await create(conv, 'p', key => [[key, 'i', { t, w: kind, m: many.checked ? 1 : 0, o: [...ids].map((i, n) => ({ i, ...o[n] })) }]], 'Poll: ' + t);
+      const remind = kind === 'date' && f.get('r') !== '' ? +f.get('r') : undefined, ids = new Set(); while (ids.size < o.length) ids.add(newOption());
+      await create(conv, 'p', key => [[key, 'i', { t, w: kind, m: many.checked ? 1 : 0, ...(remind !== undefined && { r: remind }), o: [...ids].map((i, n) => ({ i, ...o[n], ...(remind !== undefined && { u: startOf(o[n].d, o[n].h) }) })) }]], 'Poll: ' + t);
     })] }));
   }
 
   // Events and the calendar
   const showEvent = (conv, key) => live(() => {
     const e = find(conv, key); if (!e) return gone;
-    return { title: e.t, cards: 1, body: [h('div', { class: 'line' }, leaf(e.d), h('span', { class: 'grow' }, h('b', {}, when(e)), e.w && h('p', { class: 'muted' }, e.w))), h('p', { class: 'muted' }, `Last changed by ${e.last === me() ? 'you' : personName(e.last)}. Times are local to the event.`),
+    return { title: e.t, cards: 1, body: [h('div', { class: 'line' }, leaf(e.d), h('span', { class: 'grow' }, h('b', {}, when(e)), e.w && h('p', { class: 'muted' }, e.w))), h('p', { class: 'muted' }, `Last changed by ${e.last === me() ? 'you' : personName(e.last)}. Times are local to the event.`), h('p', { class: 'muted' }, remindText(e.r) + (e.r === undefined ? '.' : `, at ${new Date(e.u - e.r * 60000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} on your clock. For one you can count on, add it to your calendar app.`)),
       toCalendar(e), h('hr'), btn('Change event', () => editEvent(conv, e)), remove(conv, key, 'event')] };
   });
   const toCalendar = e => [btn('Add to my calendar app', () => saveAs(new TextEncoder().encode(toIcs(e)), 'event.ics', 'text/calendar')), h('p', { class: 'muted' }, 'This puts a copy outside SendBloc, where it isn’t encrypted by us.')];
-  const editEvent = (conv, e, day = '') => openSheet(() => ({ title: e ? 'Change event' : 'New event', body: [form([field('Name', { name: 't', maxlength: 100, required: true, autocomplete: 'off', placeholder: 'Camping trip', value: e?.t }), h('div', { class: 'when' }, field('Date', { name: 'd', type: 'date', required: true, value: e?.d || day }), field('Time (optional)', { name: 'h', type: 'time', value: e?.h })), field('Place (optional)', { name: 'w', maxlength: 200, autocomplete: 'off', value: e?.w })], e ? 'Save' : 'Create event', async f => {
-    const i = { t: f.get('t').trim(), d: f.get('d'), h: f.get('h'), w: f.get('w').trim() }; if (!i.t) throw new Error('Give the event a name.');
+  const editEvent = (conv, e, day = '') => openSheet(() => ({ title: e ? 'Change event' : 'New event', body: [form([field('Name', { name: 't', maxlength: 100, required: true, autocomplete: 'off', placeholder: 'Camping trip', value: e?.t }), h('div', { class: 'when' }, field('Date', { name: 'd', type: 'date', required: true, value: e?.d || day }), field('Time (optional)', { name: 'h', type: 'time', value: e?.h })), field('Place (optional)', { name: 'w', maxlength: 200, autocomplete: 'off', value: e?.w }), reminder(e ? e.r : 60)], e ? 'Save' : 'Create event', async f => {
+    const i = { t: f.get('t').trim(), d: f.get('d'), h: f.get('h'), w: f.get('w').trim() }; if (f.get('r') !== '') Object.assign(i, { r: +f.get('r'), u: startOf(i.d, i.h) }); if (!i.t) throw new Error('Give the event a name.');
     if (e) { await ui.chat.boards.set(conv, [[e.key, 'i', i]]); closeSheet(); showEvent(conv, e.key); } else await create(conv, 'e', key => [[key, 'i', i]], `Event: ${i.t}, ${i.d}${i.h ? ' ' + i.h : ''}`);
   })] }));
   let month = null;
@@ -101,7 +105,7 @@ export function makePlans(ui) {
     return { title: 'Expenses', cards: 1, body: [h('p', { class: 'standing' }, standing(b) || 'No expenses yet.'),
       owed.map(d => h('div', { class: 'line' }, h('span', { class: 'grow' }, debtText(d) + ' ', h('b', {}, money(d.a, d.c))), [d.f, d.o].includes(me()) && btn(d.f === me() ? 'I paid' : 'I got it', () => settle(conv, d), 'small'))),
       btn('Add an expense', () => newBill(conv), 'primary'), h('p', { class: 'muted' }, 'SendBloc keeps count. It doesn’t move any money.'),
-      all.length > 0 && [h('h3', {}, 'History'), h('div', { class: 'plan-rows' }, all.map(x => line(ICONS.money, x.t || `${personName(x.f)} paid ${x.o === me() ? 'you' : personName(x.o)}`, x.t ? `${x.p === me() ? 'You' : personName(x.p)} paid · split ${x.s.length === 1 ? 'with 1 person' : x.s.length + ' ways'}` : 'Payment', () => show(conv, x.key), h('b', {}, money(x.a, x.c)))))]] };
+      all.length > 0 && [h('h3', {}, 'History'), h('div', { class: 'plan-rows' }, all.map(x => line(ICONS.money, x.t || `${personName(x.f)} paid ${x.o === me() ? 'you' : personName(x.o)}`, x.t ? `${x.p === me() ? 'You' : personName(x.p)} paid · ${!Array.isArray(x.s) ? 'custom split' : x.s.length === 1 ? 'for 1 person' : `split ${x.s.length} ways`}` : 'Payment', () => show(conv, x.key), h('b', {}, money(x.a, x.c)))))]] };
   });
   const showBill = (conv, key) => live(() => {
     const x = find(conv, key); if (!x) return gone; const pay = readKey(key).kind === 's';
@@ -112,13 +116,20 @@ export function makePlans(ui) {
   function newBill(conv) {
     const b = board(conv), list = members(conv), last = b.bills.at(-1)?.c || localStorage.money || REGION[(navigator.language.split('-')[1] || '').toUpperCase()] || 'USD';
     let codes = ['USD', 'EUR', 'GBP']; try { codes = Intl.supportedValuesOf('currency').filter(c => !/^X/.test(c)); } catch {} if (!codes.includes(last)) codes.unshift(last);
-    openSheet(() => ({ title: 'New expense', body: [form([field('What was it for?', { name: 't', maxlength: 100, required: true, autocomplete: 'off', placeholder: 'Dinner' }),
+    let exact = false; const left = h('p', { class: 'muted', role: 'status' }), equal = list.map(p => h('label', { class: 'opt' }, h('input', { type: 'checkbox', name: 's', value: p, checked: true }), h('span', {}, personName(p))));
+    const own = list.map(p => h('label', { class: 'line part' }, avatar(p), h('span', { class: 'grow' }, personName(p)), h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0', maxlength: 16, 'data-p': p, 'aria-label': `Amount for ${personName(p)}` })));
+    const sum = e => { e.currentTarget.querySelector('.error').textContent = ''; const f = e.currentTarget, c = f.elements.c.value, a = readMoney(f.elements.a.value, c), n = own.reduce((t, l) => t + (readMoney(l.lastChild.value, c) || 0), 0); left.textContent = !a ? 'Enter the full amount above.' : a === n ? 'That adds up.' : a > n ? `${money(a - n, c)} left to split.` : `${money(n - a, c)} too much.`; };
+    const parts = h('div', { class: 'choices' }, equal), way = (k, label) => h('label', {}, h('input', { type: 'radio', name: 'way', checked: !k, onchange: () => { exact = k; parts.replaceChildren(...(k ? [...own, left] : equal)); } }), h('span', {}, label));
+    openSheet(() => ({ title: 'New expense', body: [h('div', { oninput: e => sum({ currentTarget: e.currentTarget.querySelector('form') }), onchange: e => sum({ currentTarget: e.currentTarget.querySelector('form') }) }, form([field('What was it for?', { name: 't', maxlength: 100, required: true, autocomplete: 'off', placeholder: 'Dinner' }),
       h('div', { class: 'when' }, field('Amount', { name: 'a', required: true, inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00', maxlength: 16 }), h('label', { class: 'field' }, h('span', {}, 'Currency'), h('select', { name: 'c' }, codes.map(c => h('option', { value: c, selected: c === last }, c))))),
       h('label', { class: 'field' }, h('span', {}, 'Paid by'), h('select', { name: 'p' }, list.map(p => h('option', { value: p }, personName(p))))),
-      h('fieldset', { class: 'plain' }, h('legend', {}, 'Split equally between'), list.map(p => h('label', { class: 'opt' }, h('input', { type: 'checkbox', name: 's', value: p, checked: true }), h('span', {}, personName(p)))))], 'Add expense', async f => {
-      const t = f.get('t').trim(), c = f.get('c'), a = readMoney(f.get('a'), c), s = f.getAll('s'); if (!t) throw new Error('Say what it was for.'); if (!a) throw new Error(`Enter an amount, like ${decimals(c) ? '12.50' : '1200'}.`); if (!s.length) throw new Error('Choose who to split it between.');
+      h('fieldset', { class: 'plain' }, h('legend', {}, 'Split between'), h('div', { class: 'pair chips' }, way(false, 'Equally'), way(true, 'Custom amounts')), parts)], 'Add expense', async f => {
+      const t = f.get('t').trim(), c = f.get('c'), a = readMoney(f.get('a'), c), s = exact ? {} : f.getAll('s'); if (!t) throw new Error('Say what it was for.'); if (!a) throw new Error(`Enter an amount, like ${decimals(c) ? '12.50' : '1200'}.`); if (exact) {
+        for (const l of own) { const box = l.lastChild, n = readMoney(box.value, c); if (n) s[box.dataset.p] = n; else if (box.value.trim() && +box.value.replace(',', '.') !== 0) throw new Error(`Check the amount for ${personName(box.dataset.p)}.`); }
+        const n = Object.values(s).reduce((x, y) => x + y, 0); if (n !== a) throw new Error(`The amounts add up to ${money(n, c)}, not ${money(a, c)}.`);
+      } else if (!s.length) throw new Error('Choose who to split it between.');
       localStorage.money = c; await create(conv, 'b', key => [[key, 'i', { t, a, c, p: f.get('p'), s }]], `Expense: ${t}, ${money(a, c)}`);
-    })] }));
+    }))] }));
   }
 
   const show = (conv, key) => ({ l: showList, p: showPoll, e: showEvent, b: showBill, s: showBill })[readKey(key)?.kind]?.(conv, key);
@@ -133,7 +144,7 @@ export function makePlans(ui) {
       b.polls.filter(p => done || !p.closed).map(p => line(ICONS.poll, p.t, pollState(p) + (!p.closed && !p.votes[me()] ? ' · you haven’t voted' : ''), () => show(conv, p.key))), owe && line(ICONS.money, 'Expenses', owe, () => showMoney(conv))].flat().filter(Boolean);
   }
   return {
-    can, show,
+    can, show, when,
     // Under the header of a chat
     strip(conv) {
       if (!can(conv)) return null; const b = board(conv), next = b.days.find(d => d.d >= dayOf(new Date())), owe = standing(b);

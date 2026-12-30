@@ -11,6 +11,8 @@ export const callsOn = () => localStorage.calls !== 'off';
 const SERVERS = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 export const MAX_CALL = 6; // each person sends their picture to all the others, which phones can't do for many more
 const ROOM = 3 * 3600000; // a group call nobody has said anything about for this long is over
+// Browsers that let us encrypt sound and video ourselves can make quantum-safe calls. Setup messages say so with q.
+const canShield = !!globalThis.RTCRtpScriptTransform && 'transform' in RTCRtpSender.prototype, SHIELD = canShield ? { q: 1 } : {};
 const RING = 45000, CONNECT = 30000, PART = 1400; // characters of setup that fit in a message of the standard size
 
 const through = (stream, bytes) => new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer();
@@ -26,8 +28,9 @@ async function capture(sound, facing, small) {
   catch (e) { throw new Error(e.name === 'NotFoundError' ? `No ${what} was found.` : e.name === 'NotAllowedError' ? `SendBloc needs your ${what} for this. Allow it for this site in your browser’s settings.` : `Your ${what} couldn’t be used. Another app may be using it.`); }
 }
 // Only the formats every browser shares, which keeps the setup messages the same size as text messages.
-function trim(t, kind) {
-  const ok = c => kind === 'audio' ? /opus/i.test(c.mimeType) : /vp8|rtx/i.test(c.mimeType) || (/h264/i.test(c.mimeType) && /packetization-mode=1/.test(c.sdpFmtpLine) && /profile-level-id=42e0/i.test(c.sdpFmtpLine));
+// Our own encryption needs VP8: browsers look inside H.264 while sending it.
+function trim(t, kind, safe) {
+  const ok = c => safe && /h264/i.test(c.mimeType) ? false : kind === 'audio' ? /opus/i.test(c.mimeType) : /vp8|rtx/i.test(c.mimeType) || (/h264/i.test(c.mimeType) && /packetization-mode=1/.test(c.sdpFmtpLine) && /profile-level-id=42e0/i.test(c.sdpFmtpLine));
   try { t.setCodecPreferences(RTCRtpReceiver.getCapabilities(kind).codecs.filter(ok)); } catch {}
 }
 const silence = stream => stream?.getTracks().forEach(t => t.stop());
@@ -54,7 +57,7 @@ export class Calls {
     try { if (!await this.gather(c, video)) return; } catch (e) { if (this.cur === c) this.clear(); throw e; }
     if (!c.out) return this.connect(c); // they rang us in the meantime
     c.state = 'calling'; this.ui.change();
-    this.tell(peer, { id: c.id, k: 'ring', ...(video && { v: 1 }) });
+    this.tell(peer, { id: c.id, k: 'ring', ...SHIELD, ...(video && { v: 1 }) });
     c.timer = setTimeout(() => this.hangUp(), RING);
   }
   async answer(video = false) {
@@ -65,11 +68,39 @@ export class Calls {
     if (c.group) return this.enter(c);
     await this.connect(c);
   }
+  // Quantum-safe media. q.safe is decided before the connection is made and never changes, so nothing can turn it off later.
+  shield(c, q) {
+    if (!q.safe) return;
+    q.worker = new Worker('media.js');
+    q.worker.onerror = () => { if (this.cur === c) c.group ? this.lose(c, q) : this.fail(c); };
+  }
+  guard(q, t, kind) {
+    if (!q.safe) return;
+    t.sender.transform = new RTCRtpScriptTransform(q.worker, { kind, dir: 'out' });
+    t.receiver.transform = new RTCRtpScriptTransform(q.worker, { kind, dir: 'into' });
+  }
+  propose(q) { if (q.safe) { q.eph = C.callOffer(); q.extra = C.b64(q.eph.publicKey); } }
+  setKeys(c, q, shared, offering, ek, ct) {
+    const me = this.chat.me.pub, them = q.pub || c.peer, key = C.callKeys(shared, { id: c.id, offerer: offering ? me : them, answerer: offering ? them : me, ek, ct });
+    q.worker.postMessage({ out: { audio: key(me, 'audio'), video: key(me, 'video') }, into: { audio: key(them, 'audio'), video: key(them, 'video') } });
+    q.eph = null;
+  }
+  // Their offer: q.safe follows from whether it has a key. We only get one after saying we can use it.
+  meet(q, text) { const [sdp, ek] = text.split('.'); q.safe = canShield && !!ek; if (ek && !q.safe) throw new Error('Bad call'); return [sdp, ek && C.unb64(ek)]; }
+  agree(c, q, ek) { if (!q.safe) return; const { cipherText, sharedSecret } = C.callAnswer(ek); this.setKeys(c, q, sharedSecret, false, ek, cipherText); q.extra = C.b64(cipherText); }
+  async settle(c, q, text) {
+    const [sdp, ct] = text.split('.');
+    if (q.safe) { if (!ct) throw new Error('Bad call'); const box = C.unb64(ct); this.setKeys(c, q, C.callOpen(box, q.eph), true, q.eph.publicKey, box); }
+    await q.pc.setRemoteDescription({ type: 'answer', sdp: await unpack(sdp) });
+  }
+  get safe() { const l = this.cur ? this.links(this.cur).filter(q => q.state !== 'lost') : []; return l.length > 0 && l.every(q => q.safe); }
+
   // The person who answers makes the first offer.
   async connect(c) {
     clearTimeout(c.timer);
     this.others(c);
     try {
+      this.propose(c);
       const pc = this.open(c);
       await this.picture(c, pc.addTransceiver('video', { direction: 'sendrecv' }));
       await pc.setLocalDescription(await pc.createOffer());
@@ -101,7 +132,8 @@ export class Calls {
     const live = () => this.cur === c && (q === c || c.peers.get(q.pub) === q);
     const pc = q.pc = new RTCPeerConnection({ iceServers: SERVERS });
     for (const t of c.stream.getAudioTracks()) pc.addTrack(t, c.stream);
-    for (const t of pc.getTransceivers()) trim(t, 'audio');
+    this.shield(c, q);
+    for (const t of pc.getTransceivers()) { trim(t, 'audio'); this.guard(q, t, 'audio'); }
     // Tells the other side when a camera goes on or off
     const line = q.line = pc.createDataChannel('state', { negotiated: true, id: 0 });
     line.onopen = () => { if (live()) { this.sayCamera(c); this.ui.change(); } };
@@ -109,10 +141,10 @@ export class Calls {
     pc.ontrack = e => { if (e.track.kind === 'video') { q.far = e.track; return this.ui.change(); } if (!live()) return; q.audio ||= Object.assign(new Audio(), { autoplay: true }); q.audio.srcObject = new MediaStream([e.track]); q.audio.play().catch(() => {}); };
     return pc;
   }
-  unplug(q) { clearTimeout(q.timer); q.pc?.close(); if (q.audio) q.audio.srcObject = null; }
+  unplug(q) { clearTimeout(q.timer); q.worker?.terminate(); q.eph = null; q.pc?.close(); if (q.audio) q.audio.srcObject = null; }
   links(c) { return c.group ? [...c.peers.values()] : [c]; }
   // Every call has room for video, so a camera can go on later without setting the call up again.
-  async picture(c, t, q = c) { t.direction = 'sendrecv'; trim(t, 'video'); q.sender = t.sender; if (c.eye) await t.sender.replaceTrack(c.eye); }
+  async picture(c, t, q = c) { t.direction = 'sendrecv'; trim(t, 'video', q.safe); this.guard(q, t, 'video'); q.sender = t.sender; if (c.eye) await t.sender.replaceTrack(c.eye); }
   sayCamera(c) { for (const q of this.links(c)) if (q.line?.readyState === 'open') q.line.send(c.eye ? 'camera on' : 'camera off'); }
   film(c) { return Promise.all(this.links(c).map(q => q.sender?.replaceTrack(c.eye || null).catch(() => {}))); }
   get canFilm() { return !!this.cur && this.links(this.cur).some(q => q.sender && q.line?.readyState === 'open'); }
@@ -136,16 +168,16 @@ export class Calls {
   flip() { return this.camera(this.cur?.facing === 'user' ? 'environment' : 'user'); }
   // Waits briefly for network addresses, so they all go in one message.
   async sendLocal(c, k) { for (const part of await this.local(c)) if (this.cur === c) this.tell(c.peer, { id: c.id, k, ...part }); }
-  async local({ pc }) {
+  async local({ pc, extra }) {
     if (pc.iceGatheringState !== 'complete') await new Promise(ok => { const t = setTimeout(ok, 2000); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); ok(); } }); });
-    const sdp = await pack(pc.localDescription.sdp);
+    const sdp = await pack(pc.localDescription.sdp) + (extra ? '.' + extra : '');
     // Devices with many network addresses need more than one message. A bigger one would stand out.
     const of = Math.ceil(sdp.length / PART);
     return Array.from({ length: of }, (_, i) => ({ i, of, sdp: sdp.slice(i * PART, (i + 1) * PART) }));
   }
 
   async take(m, mine) {
-    const { id, k, miss, v } = m.body.call, video = !!v, peer = m.from, c = this.cur;
+    const { id, k, miss, v, q } = m.body.call, safe = canShield && !!q, video = !!v, peer = m.from, c = this.cur;
     if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) return;
     if (mine) {
       if (k !== 'taken') return;
@@ -162,12 +194,12 @@ export class Calls {
         // Both called at once. The lower id wins on both sides.
         if (c.state === 'calling' && id > c.id) return;
         const old = c.id, ready = c.state === 'calling';
-        c.id = id; c.out = false;
+        c.id = id; c.out = false; c.safe = safe;
         if (ready) { this.tell(peer, { id: old, k: 'end' }); this.connect(c); }
         return;
       }
       if (c) { this.tell(peer, { id, k: 'busy' }); return this.missed(peer, id, m.ts, video); }
-      const ring = this.cur = { id, peer, video, out: false, state: 'ringing', at: m.ts };
+      const ring = this.cur = { id, peer, video, safe, out: false, state: 'ringing', at: m.ts };
       ring.timer = setTimeout(() => { if (this.cur === ring && !ring.opening) { this.clear(); this.missed(peer, id, m.ts, video); } }, RING + 10000);
       this.ui.change();
     } else if (k === 'end') {
@@ -177,18 +209,19 @@ export class Calls {
     } else if (!same) return;
     else if ((k === 'busy' || k === 'no') && c.state === 'calling') { this.ui.say(k === 'busy' ? 'They’re in another call.' : 'They declined the call.'); this.finish(c, 'no'); }
     else if (k === 'offer' && c.out && c.state === 'calling') { const sdp = this.join(c, m.body.call); if (sdp) { clearTimeout(c.timer); this.reply(c, sdp).catch(() => this.fail(c)); } }
-    else if (k === 'answer' && !c.out && c.pc?.signalingState === 'have-local-offer') { const sdp = this.join(c, m.body.call); if (sdp) unpack(sdp).then(s => c.pc.setRemoteDescription({ type: 'answer', sdp: s })).catch(() => this.fail(c)); }
+    else if (k === 'answer' && !c.out && c.pc?.signalingState === 'have-local-offer') { const sdp = this.join(c, m.body.call); if (sdp) this.settle(c, c, sdp).catch(() => this.fail(c)); }
   }
   // Collects the parts in any order. Returns the whole text once, when the last one arrives.
   join(c, { k, i = 0, of = 1, sdp }) {
-    if (!(Number.isInteger(i) && Number.isInteger(of) && i >= 0 && i < of && of <= 6) || typeof sdp !== 'string') return null;
+    if (!(Number.isInteger(i) && Number.isInteger(of) && i >= 0 && i < of && of <= 9) || typeof sdp !== 'string') return null;
     const parts = (c.parts ||= {})[k] ||= {};
     if (i in parts) return null;
     parts[i] = sdp;
     return Object.keys(parts).length === of ? Array.from({ length: of }, (_, n) => parts[n]).join('') : null;
   }
-  async reply(c, sdp) {
-    const pc = this.open(c);
+  async reply(c, text) {
+    const [sdp, ek] = this.meet(c, text), pc = this.open(c);
+    this.agree(c, c, ek);
     await pc.setRemoteDescription({ type: 'offer', sdp: await unpack(sdp) });
     const t = pc.getTransceivers().find(x => x.receiver.track.kind === 'video');
     if (t) await this.picture(c, t);
@@ -249,7 +282,7 @@ export class Calls {
   enter(c) {
     clearTimeout(c.timer); c.state = 'connecting';
     this.chat.signal([this.chat.me.pub], { party: { id: c.id, g: c.conv.slice(2), k: 'taken', s: c.s } });
-    this.say(c, this.mates(c.conv), { k: 'here' });
+    this.say(c, this.mates(c.conv), { k: 'here', ...SHIELD });
     c.timer = setTimeout(() => { if (this.cur !== c || c.peers.size) return; delete this.chat.rooms[c.id]; this.ui.say('Nobody is in this call any more.'); this.quit(c); }, CONNECT);
     this.ui.change();
   }
@@ -290,13 +323,15 @@ export class Calls {
   }
   slim(q) { try { const p = q.sender.getParameters(); if (p.encodings?.[0]) { p.encodings[0].maxBitrate = 400000; q.sender.setParameters(p).catch(() => {}); } } catch {} }
   async invite(c, q) {
+    this.propose(q);
     const pc = this.link(c, q);
     await this.picture(c, pc.addTransceiver('video', { direction: 'sendrecv' }), q);
     await pc.setLocalDescription(await pc.createOffer());
     await this.pass(c, q, 'offer');
   }
-  async accept(c, q, sdp) {
-    const pc = this.link(c, q);
+  async accept(c, q, text) {
+    const [sdp, ek] = this.meet(q, text), pc = this.link(c, q);
+    this.agree(c, q, ek);
     await pc.setRemoteDescription({ type: 'offer', sdp: await unpack(sdp) });
     const t = pc.getTransceivers().find(x => x.receiver.track.kind === 'video');
     if (t) await this.picture(c, t, q);
@@ -357,8 +392,8 @@ export class Calls {
     if (k === 'here') {
       if (q?.s === s) return;
       if (!q && c.peers.size >= MAX_CALL - 1) return void this.say(c, [from], { k: 'full', r: s });
-      const n = this.seat(c, from, s);
-      if (chat.me.pub < from) this.invite(c, n).catch(() => this.lose(c, n)); else this.say(c, [from], { k: 'here' });
+      const n = this.seat(c, from, s); n.safe = canShield && !!b.q;
+      if (chat.me.pub < from) this.invite(c, n).catch(() => this.lose(c, n)); else this.say(c, [from], { k: 'here', ...SHIELD });
     } else if (k === 'offer' && r === c.s && from < chat.me.pub) {
       if (!q && c.peers.size >= MAX_CALL - 1) return;
       const n = q?.s === s ? q : this.seat(c, from, s);
@@ -366,7 +401,7 @@ export class Calls {
       if (sdp) this.accept(c, n, sdp).catch(() => this.lose(c, n));
     } else if (k === 'answer' && r === c.s && q?.s === s && q.pc?.signalingState === 'have-local-offer') {
       const sdp = this.join(q, b);
-      if (sdp) unpack(sdp).then(x => q.pc.setRemoteDescription({ type: 'answer', sdp: x })).catch(() => this.lose(c, q));
+      if (sdp) this.settle(c, q, sdp).catch(() => this.lose(c, q));
     }
   }
   // After any change to a group: people who are no longer in it leave the call too.

@@ -515,7 +515,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       </details>
       <details class="faq-item">
         <summary class="faq-q">What encryption does this Web3 messaging app use?</summary>
-        <p class="faq-a">SendBloc encrypts messages with AES-256-GCM. The key for each message comes from two separate locks: your wallet's key pair (secp256k1) and ML-KEM-768, a post-quantum standard from NIST. Someone who records messages today would have to break both to read them later. Both people need an up-to-date SendBloc for the post-quantum lock. It covers messages, not calls. SendBloc is beta software and has not had an independent security audit.</p>
+        <p class="faq-a">SendBloc encrypts messages with AES-256-GCM. The key for each message comes from two separate locks: your wallet's key pair (secp256k1) and ML-KEM-768, a post-quantum standard from NIST. Someone who records messages today would have to break both to read them later. Both people need an up-to-date SendBloc for the post-quantum lock. Calls get it too, with new keys for every call, when everyone in them has a recent browser. SendBloc is beta software and has not had an independent security audit.</p>
       </details>
       <details class="faq-item">
         <summary class="faq-q">Can I use SendBloc as a blockchain messenger for my DAO?</summary>
@@ -533,6 +533,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       <a href="#download">Download</a>
       <a href="blog.html">Blog</a>
       <a href="https://github.com/orgs/sendbloc/repositories">GitHub</a>
+      <a href="protocol.html">Protocol</a>
       <a href="privacy.html">Privacy</a>
       <a href="terms.html">Terms</a>
     </div>
@@ -567,7 +568,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
     {"@type": "Question", "name": "Is SendBloc a private messaging app without phone number verification?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. SendBloc is built entirely on wallet-based identity, so you never need a phone number, email, or any personal information to start messaging. That doesn't make you fully anonymous: relays can still see when you connect, and your IP address unless you hide it with a VPN or Tor Browser."}},
     {"@type": "Question", "name": "Is SendBloc anonymous?", "acceptedAnswer": {"@type": "Answer", "text": "Not completely, and no app that runs over the internet can promise that by itself. SendBloc doesn't ask who you are, and relays can't read your messages or see anyone's wallet address. They can see IP addresses and when people connect, and could use that to work out which connections are talking. In a voice or video call, the other people in the call can see your IP address too. To hide it, use a VPN, or Tor Browser for messages."}},
     {"@type": "Question", "name": "How does SendBloc compare to Signal or Telegram?", "acceptedAnswer": {"@type": "Answer", "text": "While Signal and Telegram offer encryption, both require phone numbers, which link your conversations to your real identity. SendBloc is a decentralized messenger that uses wallet-based chat — no phone number, no central message server, and no wallet addresses visible to the relays."}},
-    {"@type": "Question", "name": "What encryption does this Web3 messaging app use?", "acceptedAnswer": {"@type": "Answer", "text": "SendBloc encrypts messages with AES-256-GCM. The key for each message comes from two separate locks: your wallet's key pair (secp256k1) and ML-KEM-768, a post-quantum standard from NIST. Someone who records messages today would have to break both to read them later. Both people need an up-to-date SendBloc for the post-quantum lock. It covers messages, not calls. SendBloc is beta software and has not had an independent security audit."}},
+    {"@type": "Question", "name": "What encryption does this Web3 messaging app use?", "acceptedAnswer": {"@type": "Answer", "text": "SendBloc encrypts messages with AES-256-GCM. The key for each message comes from two separate locks: your wallet's key pair (secp256k1) and ML-KEM-768, a post-quantum standard from NIST. Someone who records messages today would have to break both to read them later. Both people need an up-to-date SendBloc for the post-quantum lock. Calls get it too, with new keys for every call, when everyone in them has a recent browser. SendBloc is beta software and has not had an independent security audit."}},
     {"@type": "Question", "name": "Can I use SendBloc as a blockchain messenger for my DAO?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, for groups of up to 20 people. Every message is end-to-end encrypted and delivered through independent relays. SendBloc is beta software and has not had an independent security audit, so keep that in mind for sensitive discussions."}}
   ]
 }

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The SendBloc Protocol, version 1</title>
+<link rel="icon" type="image/png" href="sendbloc-icon.png">
+<link rel="apple-touch-icon" href="sendbloc-icon.png">
+<style>
+@font-face{font-family:Outfit;src:url(/app/outfit.woff2) format('woff2');font-weight:100 900;font-display:swap}
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#f5f6fc;--bg2:#ffffff;--surface:#ffffff;
+  --text:#222238;--text2:#7d7d9c;--text3:#a4a4b8;--text4:#c4c4d4;
+  --accent:#00d68f;--accent-hover:#00c080;--accent-dark:#00a86e;
+  --accent-glow:rgba(0,214,143,.12);--accent-glow2:rgba(0,214,143,.25);
+  --border:rgba(34,34,56,.06);--border2:rgba(34,34,56,.1);
+  --radius:24px;--radius-md:16px;--radius-sm:12px;--radius-xs:8px;
+  --shadow-card:0 4px 32px rgba(34,34,56,.06);
+  --font:'Outfit',system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,Menlo,Consolas,monospace;
+  --transition:all .25s cubic-bezier(.4,0,.2,1);
+}
+html{scroll-behavior:smooth}
+body{font-family:var(--font);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;min-height:100vh}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+::selection{background:var(--accent);color:#fff}
+::-webkit-scrollbar{width:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(0,0,0,.08);border-radius:6px}
+/* NAV */
+nav{position:fixed;top:0;left:0;right:0;z-index:100;height:72px;padding:0 16px;display:flex;align-items:center;background:rgba(245,246,252,.8);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+.nav-brand{display:flex;align-items:center;gap:10px;padding:8px 12px 8px 8px;text-decoration:none;color:inherit}
+.nav-logo{width:32px;height:32px;border-radius:8px;box-shadow:0 2px 8px var(--accent-glow2)}
+.nav-logo-text{font-weight:700;font-size:17px;letter-spacing:-.3px}
+/* CONTENT */
+.page-wrap{max-width:780px;margin:0 auto;padding:100px 24px 60px}
+.page-header{margin-bottom:40px}
+.page-title{font-size:clamp(32px,5vw,48px);font-weight:800;letter-spacing:-1.5px;line-height:1.1;margin-bottom:8px}
+.page-subtitle{font-size:16px;color:var(--text2);line-height:1.6;margin-bottom:16px}
+.page-meta{font-size:14px;color:var(--text2);display:flex;flex-wrap:wrap;gap:16px}
+.page-meta span{display:flex;align-items:center;gap:6px}
+.badge-active{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--accent);background:var(--accent-glow);padding:4px 10px;border-radius:100px}
+.badge-active::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent)}
+/* CONTENT CARD */
+.content-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:40px;box-shadow:var(--shadow-card)}
+.content-card h2{font-size:20px;font-weight:700;letter-spacing:-.3px;margin:32px 0 12px;color:var(--text)}
+.content-card h2:first-child{margin-top:0}
+.content-card h3{font-size:16px;font-weight:600;margin:20px 0 8px;color:var(--text)}
+.content-card p{font-size:15px;line-height:1.7;color:var(--text2);margin-bottom:12px}
+.content-card ul,.content-card ol{margin:8px 0 16px 20px;font-size:15px;line-height:1.7;color:var(--text2)}
+.content-card li{margin-bottom:6px}
+.content-card strong{color:var(--text);font-weight:600}
+.content-card a{color:var(--accent);font-weight:500}
+.content-card a:hover{text-decoration:underline}
+/* FOOTER */
+footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:16px}
+.footer-left{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text3)}
+.footer-links{display:flex;gap:20px}
+.footer-links a{font-size:13px;color:var(--text3);transition:color .2s;font-weight:500;text-decoration:none}
+.footer-links a:hover{color:var(--accent)}
+@media(max-width:768px){
+  .page-wrap{padding:88px 16px 40px}
+  .content-card{padding:24px;border-radius:var(--radius-md)}
+  footer{flex-direction:column;align-items:flex-start}
+}
+.content-card code{font-family:var(--mono);font-size:13px;color:var(--text);overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<nav>
+  <a href="index.html" class="nav-brand">
+    <img src="sendbloc-icon.png" alt="SendBloc" class="nav-logo" />
+    <span class="nav-logo-text">SendBloc</span>
+  </a>
+</nav>
+<div class="page-wrap">
+  <div class="page-header">
+    <h1 class="page-title">The SendBloc Protocol</h1>
+    <p class="page-subtitle">How SendBloc delivers messages and calls without accounts, phone numbers, or a message server of its own.</p>
+    <div class="page-meta"><span>Version 1</span><span>Published December 30, 2026</span></div>
+  </div>
+  <div class="content-card">
+    <h2>What it is</h2>
+    <p>The SendBloc Protocol is our own design for private messages, groups, and calls between wallets. The design is ours. The encryption inside it is not: it uses published, widely studied standards, because encryption that only its makers have examined is not something to trust.</p>
+    <p>Encrypted messages are carried by independent public relays. They fit the Nostr event format, so any ordinary Nostr relay can carry them. SendBloc does not run the relays.</p>
+    <p><strong>Status:</strong> beta. It has not had an independent security audit.</p>
+
+    <h2>Building blocks</h2>
+    <ul>
+      <li><strong>secp256k1:</strong> wallet keys, signatures, and the first of two locks on every message (ECDH).</li>
+      <li><strong>ML-KEM-768 (FIPS 203):</strong> the second lock, chosen to resist quantum computers.</li>
+      <li><strong>AES-256-GCM:</strong> encrypts the content.</li>
+      <li><strong>HKDF-SHA256:</strong> derives a separate key for each purpose.</li>
+    </ul>
+
+    <h2>1. Identity</h2>
+    <p>A person is a wallet made from 12 words. The words also produce an ML-KEM-768 key pair, separately from the wallet key, so that working out one does not reveal the other. The contact code (<code>sb1…</code>) is the wallet's public key with a checksum.</p>
+
+    <h2>2. Key cards</h2>
+    <p>Each person publishes their ML-KEM public key on the relays, signed by their wallet. The card is encrypted, and both its label and its key come from the contact code, so only people who have the code can find and read it. Once an app has seen a card it keeps it, so nobody can later make it go back to the older lock alone.</p>
+
+    <h2>3. Messages</h2>
+    <ul>
+      <li>Every message uses a new one-time key, which also signs the outer envelope.</li>
+      <li>The message key is derived from both locks together, plus the one-time key, the recipient, and the ML-KEM exchange. An attacker has to break both locks.</li>
+      <li>The sender's address, their signature, the real time, and the text are all inside the encryption.</li>
+      <li>Content is padded to at least 2,048 bytes. The envelope's date is moved back by a random amount, up to a day.</li>
+      <li>Relays are asked to delete messages after 30 days.</li>
+    </ul>
+    <p>Envelope content, before Base64: <code>version (1 byte, 3) | ML-KEM ciphertext (1088) | nonce (12) | AES-256-GCM output</code>. Version 2, without ML-KEM, is still accepted and is used only for people who have not published a key card.</p>
+
+    <h2>4. Mailboxes</h2>
+    <p>Messages are addressed to labels that look random and change every week. A first message goes to a label anyone with the contact code can work out. After a reply, the two people use labels only they can work out.</p>
+
+    <h2>5. Groups</h2>
+    <p>Groups have up to 20 people and one admin. Every change is signed by the admin, and each member's app checks the whole chain of admins, so no server decides who belongs. Each message is encrypted separately for every member.</p>
+
+    <h2>6. Quantum-safe calls</h2>
+    <ul>
+      <li>Calls go directly between devices. Ringing reveals nothing about the network; addresses are exchanged only after someone answers or joins.</li>
+      <li>For every connection, one side makes a brand new ML-KEM-768 key and the other answers with a secret locked to it. This happens inside signed, encrypted messages.</li>
+      <li>That secret gives each direction its own keys for sound and for video, tied to this call and these two people. AES-256-GCM encrypts every frame before the browser sends it, with a counter that never repeats, and repeated frames are rejected.</li>
+      <li>The browser adds its own encryption (DTLS-SRTP) around that. An attacker has to break both.</li>
+      <li>The keys are never stored. Someone who later gets the 12 words cannot open a recorded quantum-safe call.</li>
+    </ul>
+    <p>This needs a recent browser on both sides. Otherwise the call uses the browser's own encryption alone, and the call screen says so.</p>
+
+    <h2>7. Safety codes</h2>
+    <p>Two people can compare a 40-digit code made from both people's wallet and ML-KEM keys. If it matches, nobody has swapped a key or a contact code.</p>
+
+    <h2>What it does not do</h2>
+    <ul>
+      <li><strong>Hide your IP address.</strong> Relays see it, along with connection times and which mailboxes a connection uses. They could use that to work out which connections are talking. People in a call see each other's IP address.</li>
+      <li><strong>Protect past messages if your 12 words are stolen.</strong> The words can open messages that relays still hold, or that someone recorded.</li>
+      <li><strong>Make signatures or mailbox labels quantum-safe.</strong> These use secp256k1. A quantum computer could one day forge a signature or, for someone who already has both contact codes, work out mailbox labels.</li>
+      <li><strong>Hide a few details of a call.</strong> The first bytes of each frame, frame sizes, timing, and whether a camera is on have only the browser's own encryption.</li>
+      <li><strong>Protect a device that is already compromised.</strong></li>
+    </ul>
+  </div>
+</div>
+
+<footer>
+  <div class="footer-left">
+    <img src="sendbloc-icon.png" alt="SendBloc" style="width:24px;height:24px;border-radius:6px" />
+    <span>&copy; 2026 SendBloc Protocol</span>
+  </div>
+  <div class="footer-links">
+    <a href="index.html">Home</a>
+    <a href="blog.html">Blog</a>
+    <a href="privacy.html">Privacy</a>
+    <a href="terms.html">Terms</a>
+  </div>
+</footer>
+</body>
+</html>

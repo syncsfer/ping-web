@@ -16,6 +16,11 @@
     <priority>0.80</priority>
   </url>
   <url>
+    <loc>https://www.sendbloc.com/protocol.html</loc>
+    <lastmod>2026-12-30T00:00:00+00:00</lastmod>
+    <priority>0.80</priority>
+  </url>
+  <url>
     <loc>https://www.sendbloc.com/privacy.html</loc>
     <lastmod>2026-12-30T00:00:00+00:00</lastmod>
     <priority>0.80</priority>

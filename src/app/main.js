@@ -431,7 +431,7 @@ function renderCall() {
   caption.textContent = !group && pictures && !far && c.state === 'on' ? `${convName(c.peer)}’s camera is off` : '';
   const told = group ? 'groupCallsTold' : 'callsTold', answer = video => { localStorage[told] = 1; tried(calls.answer(video)); };
   callBar.replaceChildren(h('div', { class: 'line' }, avatar(c.peer), h('span', { class: 'grow' }, h('strong', {}, convName(c.peer)), status)),
-    ...[ring && !localStorage[told] && h('p', { class: 'muted' }, group ? 'Answering connects your device directly to everyone in the call. They’ll see your IP address, which shows roughly where you are.' : 'Answering connects your devices directly, so you’ll see each other’s IP address, which shows roughly where you are.'),
+    ...[c.state === 'on' && h('p', { class: 'muted safe' }, calls.safe ? 'Quantum-safe call' : group ? 'Encrypted, but not quantum-safe with everyone. Someone’s browser or app is too old.' : 'Encrypted, but not quantum-safe. One of your browsers or apps is too old.'), ring && !localStorage[told] && h('p', { class: 'muted' }, group ? 'Answering connects your device directly to everyone in the call. They’ll see your IP address, which shows roughly where you are.' : 'Answering connects your devices directly, so you’ll see each other’s IP address, which shows roughly where you are.'),
       ring && c.video && h('p', { class: 'muted' }, '“Answer” turns on your camera.')].filter(Boolean),
     h('div', { class: 'pair' }, ...(ring ? [btn('Decline', end, 'stop'), c.video && btn('Voice only', () => answer(false)), btn('Answer', () => answer(c.video), 'yes')]
       : [c.state === 'on' && btn(c.muted ? 'Unmute' : 'Mute', () => calls.mute()),
@@ -596,12 +596,21 @@ function groupDetails(id) {
     h('hr'), btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
     c.state !== 'left' && btn('Leave group', async () => { if (confirm(mine && here.length > 1 ? `Leave this group? ${personName(here.find(p => p !== chat.me.pub))} will become the admin.` : 'Leave this group? Its messages will be cleared from this device.')) { await chat.leaveGroup(id); view = null; closeSheet(); render(); } }, 'danger')] };
 }
+// Comparing this code rules out a swapped contact code or key.
+function safety(id, kem) {
+  const code = C.safetyCode(chat.me.pub, chat.me.kem.publicKey, id, kem), done = chat.convs[id].checked === code;
+  return [h('h3', {}, done ? 'Safety code: checked ✓' : 'Safety code'), h('p', { class: 'addr code' }, code),
+    h('p', { class: 'muted' }, 'Compare this with the code on their screen, in person or in a call. If they match, nobody is in between.'),
+    btn(done ? 'Remove the check' : 'They match', async () => { await chat.update(id, { checked: done ? '' : code }); openSheet(() => details(id)); })];
+}
 function details(id) {
   if (id.startsWith('g:')) return groupDetails(id);
   const c = chat.convs[id], safe = h('p', { class: 'muted', role: 'status' }, 'Checking quantum-safe encryption…');
-  chat.kemFor(id).then(k => { safe.textContent = k ? 'Messages you send are quantum-safe.' : 'Messages are encrypted, but not quantum-safe yet. That starts once they open an up-to-date SendBloc.'; });
+  const check = h('div', { class: 'check' });
+  chat.kemFor(id).then(k => {
+    if (k) check.replaceChildren(...safety(id, k)); safe.textContent = k ? 'Messages you send are quantum-safe.' : 'Messages are encrypted, but not quantum-safe yet. That starts once they open an up-to-date SendBloc.'; });
   return { title: convName(id), body: [
-    [h('p', { class: 'addr' }, address(id)), safe, btn('Copy contact code', () => copy(C.toCode(id), 'Code')),
+    [h('p', { class: 'addr' }, address(id)), safe, btn('Copy contact code', () => copy(C.toCode(id), 'Code')), check,
       form([field('Name (only you see this)', { name: 'n', maxlength: 60, value: c.name, autocomplete: 'off' })], 'Save name', async f => { await chat.update(id, { name: f.get('n').trim() }); closeSheet(); })],
     btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
     btn('Block', async () => { if (confirm('Block this conversation and clear its messages here?')) { await chat.block(id); view = null; closeSheet(); render(); } }, 'danger')] };
@@ -628,7 +637,7 @@ function settings() {
       if (allRelays().some(x => new URL(x).href === u.href)) throw new Error('That relay is already in the list.');
       localStorage.relays = JSON.stringify([...customRelays(), u.href]); location.reload();
     }),
-    h('h3', {}, 'What stays private'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. A second lock, ML-KEM-768, protects them from future quantum computers when both people have an up-to-date SendBloc. It covers messages, not calls. Each message is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name or what you wrote.'),
+    h('h3', {}, 'What stays private'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. A second lock, ML-KEM-768, protects them from future quantum computers when both people have an up-to-date SendBloc. Calls have it too when everyone’s browser supports it, with new keys for every call; the call screen tells you. Each message is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name or what you wrote.'),
     h('p', { class: 'muted' }, 'Relays can see your IP address, when you connect or send, and which mailboxes you use, and could work out from that which connections are talking. A VPN or Tor Browser hides your IP address, but not the times. Anyone with your contact code can see how many messages arrive from people who haven’t heard from you in the last two weeks, but not who sent them.'),
     h('p', { class: 'muted' }, 'If someone gets your 12 words, they can read messages still stored on relays. Relays are asked to delete after 30 days but may not. This is beta software and has not had an independent security audit.'),
     h('hr'), vaultMode() !== 'device' && btn('Lock SendBloc', lock), btn(isGuest() ? 'End guest session and erase chats' : 'Remove account from this device', removeAccount, 'danger')] };

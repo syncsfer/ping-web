@@ -124,6 +124,22 @@ const filler = () => ml_kem768.encapsulate(ml_kem768.keygen().publicKey).cipherT
 const hybridKey = (ecdh, shared, epk, to, kemPub, ct) => hkdf(sha256, concatBytes(ecdh, shared), sha256(concatBytes(hexToBytes(epk + to), kemPub, ct)), 'sendbloc/message/v3', 32);
 export const isKem = k => { try { ml_kem768.encapsulate(k); return k.length === 1184; } catch { return false; } };
 
+// Calls. Whoever makes the offer sends a brand new ML-KEM key, the other side answers with a secret locked to it, and both
+// throw everything away when the call ends. So not even someone who later gets the 12 words can open a recorded call.
+export const callOffer = () => ml_kem768.keygen();
+export function callAnswer(ek) { if (!isKem(ek)) throw new Error('Bad call key'); return ml_kem768.encapsulate(ek); }
+export const callOpen = (ct, eph) => ml_kem768.decapsulate(ct, eph.secretKey);
+// Bound to this call, these two people and this exchange. from and kind give each stream a key of its own.
+export function callKeys(shared, { id, offerer, answerer, ek, ct }) {
+  const salt = sha256(concatBytes(hexToBytes(id + offerer + answerer), ek, ct));
+  return (from, kind) => hkdf(sha256, shared, salt, `sendbloc/call/v1/${from}/${kind}`, 32);
+}
+// The same 40 digits on both sides, only if each has the other's real keys, the quantum-safe ones included.
+export function safetyCode(a, aKem, b, bKem) {
+  const h = hkdf(sha256, concatBytes(...[[a, aKem], [b, bKem]].sort((x, y) => x[0] < y[0] ? -1 : 1).flatMap(([p, k]) => [hexToBytes(p), k])), undefined, 'sendbloc/safety/v1', 64);
+  return Array.from({ length: 8 }, (_, i) => String(new DataView(h.buffer, h.byteOffset + i * 8).getBigUint64(0) % 100000n).padStart(5, '0')).join(' ');
+}
+
 // A key card publishes someone's ML-KEM key, signed by their wallet, where only people with their contact code can look.
 const cardText = kemPub => 'SendBloc quantum-safe key v1\n' + bytesToHex(kemPub);
 const cardKey = pub => hkdf(sha256, hexToBytes(pub), undefined, 'sendbloc/card/key/v1', 32);

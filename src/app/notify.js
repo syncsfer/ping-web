@@ -19,11 +19,16 @@ export function alertAbout(conv, describe) {
     if (!waiting.length) return;
     const convs = [...new Set(waiting)], message = describe(waiting.length, convs);
     target = convs.length === 1 ? convs[0] : null;
-    try {
-      if (isExtension) chrome.notifications.create(ID, { type: 'basic', iconUrl: 'icon-128.png', title: 'SendBloc', message });
-      else (await navigator.serviceWorker.ready).showNotification('SendBloc', { body: message, tag: ID, renotify: true, icon: '/app/icon-192.png' });
-    } catch {}
+    await display(message);
   }, 500);
+}
+// For calls, which can't wait.
+export function alertNow(conv, message) { if (alertsOn()) { target = conv; return display(message); } }
+async function display(message) {
+  try {
+    if (isExtension) chrome.notifications.create(ID, { type: 'basic', iconUrl: 'icon-128.png', title: 'SendBloc', message });
+    else await (await navigator.serviceWorker.ready).showNotification('SendBloc', { body: message, tag: ID, renotify: true, icon: '/app/icon-192.png' });
+  } catch {}
 }
 export async function clearAlerts() {
   waiting = []; clearTimeout(timer);

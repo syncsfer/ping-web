@@ -106,6 +106,7 @@ export class Chat {
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
     if (b.read) return this.takeRead(m, mine);
     if (b.del) return this.takeDelete(m, mine);
+    if (b.call) return this.onCall?.(m, mine);
     if (b.join || b.nojoin) return this.takeJoin(m, mine);
     const g = b.g && !b.g.members && C.readGroup(b.g);
     if (g) { if (!await this.takeGroup(g, m, mine)) return; }
@@ -335,6 +336,18 @@ export class Chat {
   async notice(conv, kind, who, name) {
     const last = this.msgs[conv]?.at(-1)?.ts || 0, n = { id: C.newId(), conv, from: 'notice', text: '', notice: { kind, who, name }, ts: Math.max(Date.now(), last + 1), status: 'sent' };
     this.index(n); await this.db.put('m:' + n.from + n.id, n);
+  }
+  // They can only be rung once we know they've accepted us: they wrote back, or told us they've read something.
+  canCall(p) { return this.convs[p]?.state === 'ok' && !!(this.heard[p] || this.reads[p]?.[p]); }
+  async logCall(conv, id, r, ts, sec = 0) {
+    const c = this.convs[conv];
+    if (c?.state !== 'ok' || this.wiped['notice' + id] || this.seen.has('notice' + id)) return false;
+    const n = { id, conv, from: 'notice', text: '', notice: { kind: 'call', who: [], r, sec }, ts: Math.min(ts, Date.now()), status: 'sent' };
+    this.index(n); this.msgs[conv].sort((x, y) => x.ts - y.ts);
+    // Calls from before this device was set up are old news.
+    if (r === 'missed' && ts / 1000 > (this.listening[conv] || 0) && (this.active !== conv || document.hidden)) c.unread++;
+    await this.db.put('m:notice' + id, n); await this.save(); this.onChange();
+    return true;
   }
   // Admin only: sign the next version and send it to everyone it concerns, including people just removed.
   async changeGroup(conv, { name, members, h, reset, renew }) {

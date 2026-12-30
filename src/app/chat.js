@@ -134,7 +134,7 @@ export class Chat {
     if (m.ts > msg.ts) msg.at = m.ts; // their clock is ahead of ours; receipts use their time
     this.index(msg);
     this.msgs[conv].sort((x, y) => x.ts - y.ts);
-    const looking = this.active === conv && !document.hidden;
+    const looking = this.active === conv && this.visible;
     if (!mine && !looking && !(this.told[conv]?.[m.from] >= m.ts)) { c.unread++; if (m.ts > this.opened - 5 * 60000) this.onNew?.(conv); }
     if (looking) this.readSoon();
     await this.db.put('m:' + m.from + m.id, msg);
@@ -147,10 +147,11 @@ export class Chat {
   // Read receipts. Each author learns only how far their own messages have been read, and only from people
   // who accepted the conversation. Our other devices are told too, so their unread counts clear.
   get receipts() { return localStorage.receipts !== 'off'; }
+  get visible() { return !document.hidden && !this.covered; } // covered: a full screen video call hides the chat
   readSoon() { clearTimeout(this.readTimer); this.readTimer = setTimeout(() => this.markRead(this.active).catch(() => {}), 800); }
   async markRead(conv) {
     const c = this.convs[conv];
-    if (!c || c.state !== 'ok' || document.hidden) return;
+    if (!c || c.state !== 'ok' || !this.visible) return;
     const told = this.told[conv] ||= {}, news = {};
     for (const m of this.msgs[conv] || []) if (C.isPub(m.from) && m.from !== this.me.pub) { const t = m.at || m.ts; if (t > (told[m.from] || 0)) news[m.from] = told[m.from] = t; }
     if (!Object.keys(news).length) return;
@@ -339,13 +340,13 @@ export class Chat {
   }
   // They can only be rung once we know they've accepted us: they wrote back, or told us they've read something.
   canCall(p) { return this.convs[p]?.state === 'ok' && !!(this.heard[p] || this.reads[p]?.[p]); }
-  async logCall(conv, id, r, ts, sec = 0) {
+  async logCall(conv, id, r, ts, sec = 0, video = false) {
     const c = this.convs[conv];
     if (c?.state !== 'ok' || this.wiped['notice' + id] || this.seen.has('notice' + id)) return false;
-    const n = { id, conv, from: 'notice', text: '', notice: { kind: 'call', who: [], r, sec }, ts: Math.min(ts, Date.now()), status: 'sent' };
+    const n = { id, conv, from: 'notice', text: '', notice: { kind: 'call', who: [], r, sec, v: !!video }, ts: Math.min(ts, Date.now()), status: 'sent' };
     this.index(n); this.msgs[conv].sort((x, y) => x.ts - y.ts);
     // Calls from before this device was set up are old news.
-    if (r === 'missed' && ts / 1000 > (this.listening[conv] || 0) && (this.active !== conv || document.hidden)) c.unread++;
+    if (r === 'missed' && ts / 1000 > (this.listening[conv] || 0) && (this.active !== conv || !this.visible)) c.unread++;
     await this.db.put('m:notice' + id, n); await this.save(); this.onChange();
     return true;
   }

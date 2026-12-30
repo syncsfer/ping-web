@@ -85,6 +85,12 @@ img.avatar{object-fit:cover;background:var(--line)}.shell header img.avatar{bord
 .more{border:0;background:none;color:inherit;font:inherit;font-size:16px;line-height:1;padding:6px 8px;margin:-6px 0;cursor:pointer;border-radius:8px}.quote{padding:10px 14px;border-radius:12px;background:var(--accent-soft);overflow-wrap:anywhere;white-space:pre-wrap}
 #call{flex:none;padding:max(8px,env(safe-area-inset-top)) 14px 8px;background:var(--card);border-bottom:2px solid var(--safe)}
 #call strong,#call small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#call small{font-variant-numeric:tabular-nums}
-#call.ring{padding-bottom:14px;display:grid;gap:10px}.pair{display:flex;gap:10px}
+#call .line{padding:0}.call-bar{display:grid;gap:8px}#call .pair .btn{flex:1;min-width:0;min-height:42px;padding:6px 4px;font-size:15px;line-height:1.15}.pair{display:flex;gap:10px}
 .btn.stop{background:#b3261e;border-color:#b3261e;color:#fff}.btn.yes{background:#007a52;border-color:#007a52;color:#fff}.btn.stop:hover,.btn.yes:hover{filter:brightness(1.08)}
 .icon svg{display:block;margin:auto}
+.stage{display:none;position:relative;background:#0b0c12;border-radius:14px;overflow:hidden;margin-top:8px;height:34dvh}
+.pictures .stage{display:block}.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.selfie .mine{transform:scaleX(-1)}
+.both .mine{inset:auto 10px 10px auto;width:28%;max-width:180px;height:auto;aspect-ratio:3/4;object-fit:cover;border-radius:12px;border:2px solid #fff}
+.stage p{position:absolute;left:0;right:0;bottom:12px;text-align:center;color:#fff;text-shadow:0 1px 4px #000}
+#call.big{flex:1;min-height:0;display:flex;flex-direction:column;padding-bottom:max(10px,env(safe-area-inset-bottom));border:0}#call.big .stage{flex:1;height:auto}
+.filming #app{display:none}

@@ -357,45 +357,64 @@ function receipt(m) {
   return !n ? 'Sent' : of === 1 ? 'Read' : n === of ? 'Read by everyone' : `Read by ${n}`;
 }
 const people = c => c.members.filter(p => !c.gone?.includes(p)).length;
-function noticeText({ kind, who, name, r, sec }) {
-  if (kind === 'call') return { ok: 'Voice call · ' + clock(sec), missed: 'Missed call', no: 'Call not answered', declined: 'You declined a call', failed: 'Call didn’t connect' }[r] || 'Call';
+function noticeText({ kind, who, name, r, sec, v }) {
+  if (kind === 'call') return { ok: (v ? 'Video' : 'Voice') + ' call · ' + clock(sec), missed: v ? 'Missed video call' : 'Missed call', no: 'Call not answered', declined: 'You declined a call', failed: 'Call didn’t connect' }[r] || 'Call';
   const me = chat.me.pub, names = who.map(p => p === me ? 'You' : personName(p)).join(', '), was = who.length > 1 || who[0] === me ? 'were' : 'was';
   return { add: `${names} joined`, remove: `${names} ${was} removed`, leave: `${names} left`, name: `The group is now called “${name}”`, admin: who[0] === me ? 'You’re now the admin' : `${names} is now the admin` }[kind] || '';
 }
 const clock = s => (s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
-function phoneIcon() {
+const PHONE = 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z', CAMERA = 'M4 6h10a2 2 0 0 1 2 2v2.2l4.4-2.9a.7.7 0 0 1 1.1.6v8.2a.7.7 0 0 1-1.1.6L16 13.800V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z';
+function drawn(path) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
   for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: 22, height: 22, fill: 'currentColor', 'aria-hidden': 'true' })) s.setAttribute(k, v);
-  p.setAttribute('d', 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z');
+  p.setAttribute('d', path);
   s.append(p); return s;
 }
 const alertName = p => localStorage.alertNames === 'on' ? ' from ' + convName(p) : '';
-function callPerson(id) {
+function callPerson(id, video = false) {
   if (!chat.canCall(id)) return toast(`You can call ${convName(id)} once they’ve replied to you.`);
-  const go = () => calls.start(id).catch(e => toast(e.message));
+  const go = () => calls.start(id, video).catch(e => toast(e.message));
   if (localStorage.callsTold) return go();
   openSheet(() => ({ title: 'Before your first call', body: [h('p', {}, 'Calls are encrypted and go straight between your two devices. That means you’ll see each other’s IP address, which shows roughly where you are.'),
-    h('p', {}, 'Only call people you’re comfortable with, or use a VPN to hide it.'), btn(`Call ${convName(id)}`, () => { localStorage.callsTold = 1; closeSheet(); go(); }, 'primary'), btn('Not now', closeSheet),
+    h('p', {}, 'Only call people you’re comfortable with, or use a VPN to hide it.'), btn(`${video ? 'Video call' : 'Call'} ${convName(id)}`, () => { localStorage.callsTold = 1; closeSheet(); go(); }, 'primary'), btn('Not now', closeSheet),
     h('p', { class: 'muted' }, 'They need to have SendBloc open to hear it ring. This can’t call emergency services or ordinary phone numbers.')] }));
 }
-let callTick;
-const callEl = document.getElementById('call');
+let callTick, cameras = 0;
+const callEl = document.getElementById('call'), callBar = h('div', { class: 'call-bar' });
+// These stay in place while the rest is redrawn, so the picture doesn't flicker. Sound is played separately.
+const [farPic, myPic] = ['far', 'mine'].map(c => { const v = h('video', { class: c, playsinline: true, autoplay: true, 'aria-label': c === 'far' ? 'Their video' : 'Your video' }); v.muted = true; return v; });
+const stage = h('div', { class: 'stage' }, farPic, myPic, h('p', {}, ''));
+callEl.append(callBar, stage);
+function film(el, track) { if (el.track !== track) { el.track = track; el.srcObject = track ? new MediaStream([track]) : null; if (track) el.play().catch(() => {}); } el.hidden = !track; }
 function renderCall() {
   const c = calls.cur; clearInterval(callTick);
   ringing(c?.state === 'ringing' && !c.opening ? 'in' : c?.state === 'calling' ? 'out' : '');
   callEl.hidden = !c;
-  if (!c) { callEl.replaceChildren(); if (calls.rang) { calls.rang = null; clearAlerts(); } return; }
-  const now = () => c.weak ? 'Reconnecting…' : c.state === 'on' ? clock(Math.floor((Date.now() - c.since) / 1000)) : { ringing: 'Incoming call', calling: 'Calling…', asking: 'Waiting for your microphone…', connecting: 'Connecting…' }[c.state];
+  const far = c?.theirCam ? c.far : null, mine = c?.eye, pictures = !!(far || mine), big = pictures && !c.small;
+  film(farPic, far || null); film(myPic, mine || null);
+  callEl.className = !c ? '' : [c.state === 'ringing' && 'ring', pictures && 'pictures', big && 'big', far && 'both', c.facing === 'user' && 'selfie'].filter(Boolean).join(' ');
+  document.body.classList.toggle('filming', big);
+  if (chat && chat.covered !== big) { chat.covered = big; if (!big && view) chat.openConv(view).then(render); }
+  if (!c) { callBar.replaceChildren(); if (calls.rang) { calls.rang = null; clearAlerts(); } return; }
+  const kind = c.video ? 'video call' : 'call', ring = c.state === 'ringing', end = () => calls.hangUp(), tried = p => p.catch(e => toast(e.message));
+  const now = () => c.weak ? 'Reconnecting…' : c.state === 'on' ? clock(Math.floor((Date.now() - c.since) / 1000)) : { ringing: 'Incoming ' + kind, calling: 'Calling…', asking: `Waiting for your ${c.video ? 'camera and microphone' : 'microphone'}…`, connecting: 'Connecting…' }[c.state];
   const status = h('small', { role: c.state === 'on' ? null : 'status' }, now());
   if (c.state === 'on') callTick = setInterval(() => { status.textContent = now(); }, 500);
-  const ring = c.state === 'ringing', end = () => calls.hangUp();
-  callEl.className = ring ? 'ring' : '';
-  callEl.replaceChildren(h('div', { class: 'line' }, avatar(c.peer), h('span', { class: 'grow' }, h('strong', {}, convName(c.peer)), status),
-    ring ? null : [c.state === 'on' && btn(c.muted ? 'Unmute' : 'Mute', () => calls.mute()), btn('End call', end, 'stop')].filter(Boolean)),
-    ...(ring ? [!localStorage.callsTold && h('p', { class: 'muted' }, 'Answering connects your devices directly, so you’ll see each other’s IP address, which shows roughly where you are.'),
-      h('div', { class: 'pair' }, btn('Decline', end, 'stop'), btn('Answer', () => { localStorage.callsTold = 1; calls.answer().catch(e => toast(e.message)); }, 'yes'))].filter(Boolean) : []));
-  if (ring && calls.rang !== c.id) { calls.rang = c.id; closeSheet(); if (document.hidden || !document.hasFocus()) alertNow(c.peer, 'Incoming call' + alertName(c.peer)); }
+  stage.lastChild.textContent = pictures && !far && c.state === 'on' ? `${convName(c.peer)}’s camera is off` : '';
+  const answer = video => { localStorage.callsTold = 1; tried(calls.answer(video)); };
+  callBar.replaceChildren(h('div', { class: 'line' }, avatar(c.peer), h('span', { class: 'grow' }, h('strong', {}, convName(c.peer)), status)),
+    ...[ring && !localStorage.callsTold && h('p', { class: 'muted' }, 'Answering connects your devices directly, so you’ll see each other’s IP address, which shows roughly where you are.'),
+      ring && c.video && h('p', { class: 'muted' }, '“Answer” turns on your camera.')].filter(Boolean),
+    h('div', { class: 'pair' }, ...(ring ? [btn('Decline', end, 'stop'), c.video && btn('Voice only', () => answer(false)), btn('Answer', () => answer(c.video), 'yes')]
+      : [c.state === 'on' && btn(c.muted ? 'Unmute' : 'Mute', () => calls.mute()),
+        c.state === 'on' && calls.canFilm && btn(c.eye ? 'Stop video' : 'Start video', () => tried(calls.camera().then(countCameras))),
+        c.state === 'on' && c.eye && cameras > 1 && matchMedia('(pointer:coarse)').matches && btn('Flip', () => tried(calls.flip())),
+        pictures && btn(big ? 'Chat' : 'Full screen', () => { c.small = big; if (big && view !== c.peer) go(c.peer); renderCall(); }),
+        btn('End call', end, 'stop')]).filter(Boolean)));
+  if (c.eye && !cameras) countCameras();
+  if (ring && calls.rang !== c.id) { calls.rang = c.id; closeSheet(); if (document.hidden || !document.hasFocus()) alertNow(c.peer, 'Incoming ' + kind + alertName(c.peer)); }
 }
+async function countCameras() { if (cameras || !calls.cur?.eye) return; cameras = 1; try { cameras = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').length; } catch {} if (cameras > 1) renderCall(); }
 addEventListener('beforeunload', e => { if (calls?.cur?.since) e.preventDefault(); });
 function conversation() {
   const id = view, c = chat.convs[id], group = id.startsWith('g:');
@@ -418,7 +437,7 @@ function conversation() {
         onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit' }, 'Send'));
   return h('main', { class: 'chat' },
-    h('header', {}, icon('Back', '‹', () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !group && c.state === 'ok' && canCallHere && callsOn() && icon('Call', phoneIcon(), () => callPerson(id)), icon('Details', '⋯', () => openSheet(() => details(id)))),
+    h('header', {}, icon('Back', '‹', () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', {}, convName(id)), h('small', {}, group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members')) : about(id))), !group && c.state === 'ok' && canCallHere && callsOn() && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', '⋯', () => openSheet(() => details(id)))),
     h('div', { class: 'messages', 'data-conv': id, role: 'log' }, h('p', { class: 'sealed' }, 'End-to-end encrypted. Relays can’t read these messages or see who they’re from.'), (chat.msgs[id] || []).map(bubble)), compose);
 }
 
@@ -598,7 +617,7 @@ const notifications = () => [h('h3', {}, 'Notifications'),
   }),
   alertsOn() && choice('Show who it’s from', 'Names can then appear on your lock screen. Alerts never include the message.', localStorage.alertNames === 'on', box => { localStorage.alertNames = box.checked ? 'on' : 'off'; }),
   !isExtension && h('p', { class: 'muted' }, (isApple ? 'iPhone and iPad pause SendBloc when you leave it, so alerts can’t arrive until you open it again.' : 'There are no alerts once SendBloc is fully closed. The Chrome extension can still alert you then, as long as Chrome is open.') + ' Alerts to a closed app need a server that knows when you get messages, and there isn’t one here.'),
-  canCallHere && [h('h3', {}, 'Voice calls'), choice('Allow voice calls', 'Only people whose chats you’ve accepted can call you, and only while SendBloc is open. In a call, the other person can see your IP address.', callsOn(), box => { localStorage.calls = box.checked ? 'on' : 'off'; render(); })],
+  canCallHere && [h('h3', {}, 'Calls'), choice('Allow voice and video calls', 'Only people whose chats you’ve accepted can call you, and only while SendBloc is open. In a call, the other person can see your IP address.', callsOn(), box => { localStorage.calls = box.checked ? 'on' : 'off'; render(); })],
   h('h3', {}, 'Read receipts'), choice('Send read receipts', 'People see when you’ve read their messages, and you see when they’ve read yours. If you turn this off, you won’t see theirs either.', chat.receipts, box => { localStorage.receipts = box.checked ? 'on' : 'off'; render(); })];
 function onNew(conv) {
   if (!document.hidden && (document.hasFocus() || view === conv)) return;

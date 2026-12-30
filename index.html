@@ -252,8 +252,11 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
 .plan-pic{gap:12px}.chat-pic.plan-pic>*{max-width:none;align-self:stretch}.chat-pic.plan-pic>.tool{border-radius:16px}.chat-pic.plan-pic>.pins{border-radius:0;background:none;box-shadow:none}.plan-pic .pins{display:flex;flex-wrap:wrap;gap:8px}.plan-pic .pins span{padding:6px 12px;border-radius:20px;background:#fff;color:#1a5ff0;font-size:13px;font-weight:600}.plan-pic .tool{display:grid;gap:8px;padding:14px;border-radius:16px;background:#fff;color:#222238;font-size:14px}.plan-pic .tool>b{font-size:15px}
 .plan-pic .pick{position:relative;display:flex;justify-content:space-between;padding:9px 12px;border-radius:10px;background:#f3f4fa;overflow:hidden}.plan-pic .pick i{position:absolute;inset:0 auto 0 0;background:#d9e5ff}.plan-pic .pick span,.plan-pic .pick b{position:relative}
 .plan-pic .todo{display:flex;align-items:center;gap:10px}.plan-pic .todo i{display:grid;place-items:center;flex:none;width:20px;height:20px;border:2px solid #b9bdd2;border-radius:6px}.plan-pic .todo.did{color:#62627e;text-decoration:line-through}.plan-pic .did i{border-color:#1a5ff0;background:#1a5ff0;color:#fff}.plan-pic .owe{display:flex;justify-content:space-between;gap:12px}
-@media(min-width:761px){.share .hush,.share .crew,.share .lock-pic{order:-1}}.share .guest-note{margin-top:14px;font-size:13px}
+@media(min-width:761px){.share .hush,.share .crew,.share .code-pic,.share .plan-pic{order:-1}}.share .guest-note{margin-top:14px;font-size:13px}
 @media(max-width:760px){.share{grid-template-columns:1fr;gap:28px;padding:24px 18px}.share h2{font-size:26px}}
+.ids-pic .one{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px}.chat-pic.ids-pic>*{max-width:none;align-self:stretch}.ids-pic .now{outline:2px solid #1a5ff0}.ids-pic .one i{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:50%;color:#fff;font-size:12px;font-style:normal;font-weight:700}.ids-pic .one span{flex:1;min-width:0}.ids-pic .one b{display:block;font-size:15px}.ids-pic .one small{color:#5d6079;font-size:13px}.ids-pic em{min-width:22px;padding:2px 7px;border-radius:11px;background:#1a5ff0;color:#fff;font-size:12px;font-style:normal;font-weight:700;text-align:center}
+.code-pic{display:grid;gap:12px;padding:28px 20px;border-radius:20px;background:#fff3df;color:#1c1e33;font-size:14px}.biz{display:flex;align-items:center;gap:18px;padding:18px;border-radius:14px;background:#1a5ff0;color:#fff;box-shadow:0 14px 34px rgb(26 95 240/.28)}.biz svg{flex:none;width:44%;max-width:170px;border-radius:8px}.biz b{display:block;font-size:19px;line-height:1.2}.biz span{display:block;margin:6px 0 12px;font-size:15px}.biz small{display:block;font-size:12px;line-height:1.4}.came{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:12px 14px;border-radius:14px;background:#fff}.came span{color:#5d6079;font-size:13px}
+.room-pic .joined{text-align:center}.room-pic .until{display:inline-flex;align-items:center;gap:5px;margin-left:auto;padding:5px 10px;border-radius:20px;background:#e8efff;color:#1a5ff0;font-size:12px;font-weight:600;white-space:nowrap}
 .guest-note{margin:14px 0 0;font-size:14px;color:var(--text2)}
 </style>
 </head>
@@ -479,6 +482,49 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       </div>
     </div>
   </div>
+  <!-- Identities -->
+  <div class="features anim-fade anim-d5" id="identities">
+    <div class="share">
+      <div>
+        <h2>One app, separate identities</h2>
+        <p>Use an alias for work, dating, or shopping. Each has its own address, contacts, and chats, and SendBloc never tells people that they belong to the same person.</p>
+        <ul>
+          <li><span class="feature-icon fi-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 4a4 4 0 0 1 0 8M22 21v-1a6 6 0 0 0-4-5.600"/></svg></span><span><b>Up to five besides your main one</b>Messages for all of them arrive in one app, and you always see which one you’re using.</span></li>
+          <li><span class="feature-icon fi-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span><b>Temporary identities</b>Make one for an hour, a day, a week, or a month. When its time is up, its keys and chats are erased from your device.</span></li>
+          <li><span class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/></svg></span><span><b>Nothing new to memorize</b>Aliases come from the 12 words you already have, so there’s no extra password.</span></li>
+        </ul>
+        <a class="get-btn" href="/app/">Create an alias</a>
+        <p class="guest-note">Your identities share an internet connection, so relays could notice that they share an IP address. People you call can see it.</p>
+      </div>
+      <div class="chat-pic ids-pic" role="img" aria-label="Example list of identities: a main account, a work alias and a temporary identity">
+        <div class="bar"><span><b>Your identities</b></span></div>
+        <div class="one now"><i style="background:linear-gradient(135deg,#627eea,#3b5998)">ME</i><span><b>Main</b><small>Friends and family</small></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1a5ff0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg></div>
+        <div class="one"><i style="background:linear-gradient(135deg,#00a874,#007a52)">WO</i><span><b>Work</b><small>Alias</small></span><em>3</em></div>
+        <div class="one"><i style="background:linear-gradient(135deg,#f7931a,#d06f00)">BI</i><span><b>Selling my bike</b><small>Temporary, ends in 1 day</small></span><em>1</em></div>
+      </div>
+    </div>
+  </div>
+  <!-- Links and codes -->
+  <div class="features anim-fade anim-d5" id="links">
+    <div class="share">
+      <div>
+        <h2>Let people reach you without giving out your number</h2>
+        <p>Make a separate link or QR code for each person or place. Whoever opens it can write to you without an account.</p>
+        <ul>
+          <li><span class="feature-icon fi-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.500.500l3-3a5 5 0 0 0-7-7l-1.700 1.700"/><path d="M14 11a5 5 0 0 0-7.500-.500l-3 3a5 5 0 0 0 7 7l1.700-1.700"/></svg></span><span><b>Links that end</b>Choose one person or anyone, and a day, a week, or a month. Turn a link off whenever you like.</span></li>
+          <li><span class="feature-icon fi-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6z"/></svg></span><span><b>Ready to print</b>Business cards, stickers, badges, and signs with your headline and name.</span></li>
+          <li><span class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-7 8-13a8 8 0 0 0-16 0c0 6 8 13 8 13z"/><circle cx="12" cy="9" r="3"/></svg></span><span><b>See where people came from</b>Name a code “Shop window” and you’ll know who found you there. By default, people from a printed code have to ask first.</span></li>
+        </ul>
+        <a class="get-btn" href="/app/">Make a link</a>
+        <p class="guest-note">A link contains your SendBloc address. Someone who has opened it could still send you a message request after it ends.</p>
+      </div>
+      <div class="code-pic" role="img" aria-label="Example business card with a QR code that opens SendBloc">
+        <div class="biz"><svg viewBox="-4 -4 37 37" shape-rendering="crispEdges" aria-hidden="true"><path fill="#fff" d="M-4-4h37v37h-37z"/><path d="M0 0h7v1h-7zM10 0h3v1h-3zM15 0h6v1h-6zM22 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM9 1h1v1h-1zM12 1h1v1h-1zM17 1h1v1h-1zM20 1h1v1h-1zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM8 2h2v1h-2zM12 2h1v1h-1zM14 2h1v1h-1zM16 2h1v1h-1zM19 2h1v1h-1zM22 2h1v1h-1zM24 2h3v1h-3zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM8 3h1v1h-1zM11 3h2v1h-2zM17 3h1v1h-1zM22 3h1v1h-1zM24 3h3v1h-3zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM8 4h1v1h-1zM12 4h4v1h-4zM17 4h4v1h-4zM22 4h1v1h-1zM24 4h3v1h-3zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM8 5h1v1h-1zM10 5h1v1h-1zM12 5h4v1h-4zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h7v1h-7zM8 7h2v1h-2zM13 7h1v1h-1zM15 7h2v1h-2zM19 7h2v1h-2zM0 8h1v1h-1zM2 8h5v1h-5zM10 8h2v1h-2zM14 8h6v1h-6zM22 8h5v1h-5zM0 9h2v1h-2zM5 9h1v1h-1zM7 9h1v1h-1zM10 9h1v1h-1zM16 9h4v1h-4zM22 9h3v1h-3zM28 9h1v1h-1zM0 10h4v1h-4zM6 10h2v1h-2zM9 10h3v1h-3zM15 10h3v1h-3zM20 10h2v1h-2zM3 11h1v1h-1zM5 11h1v1h-1zM8 11h2v1h-2zM12 11h1v1h-1zM14 11h1v1h-1zM19 11h1v1h-1zM22 11h2v1h-2zM25 11h1v1h-1zM27 11h1v1h-1zM0 12h1v1h-1zM2 12h1v1h-1zM4 12h3v1h-3zM9 12h1v1h-1zM12 12h1v1h-1zM15 12h3v1h-3zM25 12h2v1h-2zM0 13h2v1h-2zM3 13h3v1h-3zM7 13h1v1h-1zM12 13h3v1h-3zM16 13h1v1h-1zM18 13h5v1h-5zM24 13h1v1h-1zM28 13h1v1h-1zM1 14h1v1h-1zM5 14h5v1h-5zM11 14h1v1h-1zM13 14h4v1h-4zM18 14h1v1h-1zM20 14h1v1h-1zM23 14h1v1h-1zM25 14h2v1h-2zM2 15h2v1h-2zM7 15h7v1h-7zM15 15h2v1h-2zM19 15h2v1h-2zM23 15h2v1h-2zM27 15h1v1h-1zM0 16h5v1h-5zM6 16h3v1h-3zM10 16h3v1h-3zM14 16h2v1h-2zM17 16h1v1h-1zM19 16h1v1h-1zM23 16h1v1h-1zM25 16h2v1h-2zM0 17h1v1h-1zM3 17h2v1h-2zM7 17h4v1h-4zM12 17h1v1h-1zM16 17h1v1h-1zM19 17h6v1h-6zM26 17h1v1h-1zM28 17h1v1h-1zM0 18h1v1h-1zM2 18h3v1h-3zM6 18h1v1h-1zM8 18h2v1h-2zM11 18h1v1h-1zM15 18h2v1h-2zM18 18h1v1h-1zM22 18h2v1h-2zM26 18h1v1h-1zM0 19h1v1h-1zM2 19h1v1h-1zM5 19h1v1h-1zM7 19h3v1h-3zM12 19h1v1h-1zM14 19h3v1h-3zM18 19h1v1h-1zM20 19h5v1h-5zM27 19h1v1h-1zM0 20h1v1h-1zM3 20h4v1h-4zM8 20h1v1h-1zM11 20h1v1h-1zM15 20h3v1h-3zM19 20h6v1h-6zM26 20h3v1h-3zM8 21h1v1h-1zM13 21h2v1h-2zM16 21h1v1h-1zM20 21h1v1h-1zM24 21h5v1h-5zM0 22h7v1h-7zM10 22h1v1h-1zM13 22h4v1h-4zM18 22h3v1h-3zM22 22h1v1h-1zM24 22h3v1h-3zM0 23h1v1h-1zM6 23h1v1h-1zM8 23h1v1h-1zM10 23h1v1h-1zM12 23h2v1h-2zM16 23h1v1h-1zM18 23h3v1h-3zM24 23h1v1h-1zM28 23h1v1h-1zM0 24h1v1h-1zM2 24h3v1h-3zM6 24h1v1h-1zM8 24h2v1h-2zM12 24h1v1h-1zM14 24h2v1h-2zM17 24h2v1h-2zM20 24h5v1h-5zM26 24h2v1h-2zM0 25h1v1h-1zM2 25h3v1h-3zM6 25h1v1h-1zM8 25h1v1h-1zM10 25h2v1h-2zM13 25h1v1h-1zM16 25h3v1h-3zM20 25h1v1h-1zM23 25h1v1h-1zM25 25h4v1h-4zM0 26h1v1h-1zM2 26h3v1h-3zM6 26h1v1h-1zM8 26h1v1h-1zM13 26h5v1h-5zM21 26h7v1h-7zM0 27h1v1h-1zM6 27h1v1h-1zM11 27h1v1h-1zM13 27h2v1h-2zM20 27h1v1h-1zM23 27h1v1h-1zM25 27h1v1h-1zM27 27h1v1h-1zM0 28h7v1h-7zM8 28h1v1h-1zM10 28h4v1h-4zM15 28h1v1h-1zM17 28h3v1h-3zM21 28h1v1h-1zM23 28h4v1h-4z"/></svg><div><b>Message us privately</b><span>Rosa’s Bakery</span><small>Scan with your phone’s camera. No app, account, or phone number needed.</small></div></div>
+        <div class="came"><b>Shop window</b><span>For anyone · 12 people</span></div>
+        <div class="came"><b>Flat viewing</b><span>For one person, ends Friday</span></div>
+      </div>
+    </div>
+  </div>
   <!-- Calls -->
   <div class="features anim-fade anim-d5" id="calls">
     <div class="share">
@@ -523,6 +569,30 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
       </div>
     </div>
   </div>
+  <!-- Rooms -->
+  <div class="features anim-fade anim-d5" id="rooms">
+    <div class="share">
+      <div>
+        <h2>Rooms that clean up after themselves</h2>
+        <p>A private space for a meeting, an event, or a short project. When its time is up, it’s erased from everyone’s SendBloc.</p>
+        <ul>
+          <li><span class="feature-icon fi-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></span><span><b>Start one in seconds</b>Share a link or QR code. Up to 20 people can join, even without an account.</span></li>
+          <li><span class="feature-icon fi-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span><b>An end nobody can move</b>Pick an hour, a day, a week, or a month. The time is fixed once the room starts, and you can only end it sooner.</span></li>
+          <li><span class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><span><b>Everything a group has</b>Messages, files, calls, checklists, and polls.</span></li>
+        </ul>
+        <a class="get-btn" href="/app/">Start a room</a>
+        <p class="guest-note">Keep SendBloc open while people join, because your app lets them in. Erasing can’t undo a screenshot, and relays may hold the encrypted messages for about 30 days.</p>
+      </div>
+      <div class="chat-pic room-pic" role="img" aria-label="Example room that ends at 4 PM">
+        <div class="bar"><span><b>Launch planning</b><small>5 members</small></span><span class="until"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Ends 4:00 PM</span></div>
+        <div class="joined">Sam joined as a guest</div>
+        <div class="from"><i style="background:linear-gradient(135deg,#f7931a,#d06f00)">SA</i><p><b style="color:#a85600">Sam</b>Here’s the draft for today</p></div>
+        <div class="say me">Thanks! Let’s go through it at 3</div>
+        <div class="from"><i style="background:linear-gradient(135deg,#627eea,#3b5998)">MA</i><p><b style="color:#3b5998">Maya</b>I’ll share the numbers here</p></div>
+        <div class="joined">At 4:00 PM this room is erased for everyone</div>
+      </div>
+    </div>
+  </div>
   <!-- Shared plans -->
   <div class="features anim-fade anim-d5" id="plans">
     <div class="share">
@@ -555,7 +625,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
         <ul>
           <li><span class="feature-icon fi-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.700 21a2 2 0 0 1-3.400 0"/></svg></span><span><b>Alerts when it’s closed</b>They say only “New message”, “Incoming call”, or “Event coming up”. Off until you turn them on, because Google, Apple, or your browser’s maker can see that an alert was sent.</span></li>
           <li><span class="feature-icon fi-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5" rx="1"/><path d="M12 11v6M9 14.500l3 3 3-3"/></svg></span><span><b>Encrypted backup</b>Save your chats, names, and files in one file. Only your 12 words can open it.</span></li>
-          <li><span class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.700L3 8"/><path d="M3 3v5h5"/></svg></span><span><b>Restore on a new device</b>Relays keep messages for about 30 days. A backup brings back the older ones. Secret chats are never included.</span></li>
+          <li><span class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.700L3 8"/><path d="M3 3v5h5"/></svg></span><span><b>Restore on a new device</b>Relays keep messages for about 30 days. A backup brings back the older ones. Secret chats and rooms are never included.</span></li>
         </ul>
         <a class="get-btn" href="/app/">Open SendBloc</a>
         <p class="guest-note">On iPhone, add SendBloc to your Home Screen to get alerts.</p>
@@ -708,7 +778,7 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
   "description": "Decentralized encrypted messaging app with wallet-based identity. Private Web3 messaging without phone numbers or a central message server.",
   "url": "https://sendbloc.com",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "featureList": ["AES-256-GCM end-to-end encryption", "Post-quantum message protection (ML-KEM-768)", "Wallet-based identity", "Independent public relays", "No phone number required", "Encrypted group chat", "Shared checklists, polls, calendar, and expenses", "Encrypted photos and files up to 20 MB", "Voice messages", "Voice and video calls", "Optional alerts while closed", "Encrypted backup", "Secret chats with disappearing messages", "QR code sharing"]
+  "featureList": ["AES-256-GCM end-to-end encryption", "Post-quantum message protection (ML-KEM-768)", "Wallet-based identity", "Independent public relays", "No phone number required", "Encrypted group chat", "Separate aliases and temporary identities", "Rooms that are erased at a set time", "Invite links that end and QR codes to print", "Shared checklists, polls, calendar, and expenses", "Encrypted photos and files up to 20 MB", "Voice messages", "Voice and video calls", "Optional alerts while closed", "Encrypted backup", "Secret chats with disappearing messages", "QR code sharing"]
 }
 </script>
 <script type="application/ld+json">

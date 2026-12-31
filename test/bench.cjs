@@ -37,7 +37,7 @@ async function build(ports, dir) {
   const { build } = require(REPO + '/node_modules/esbuild');
   fs.mkdirSync(dir + '/app', { recursive: true });
   await build({ entryPoints: [REPO + '/src/app/main.js'], bundle: true, minify: true, format: 'iife', target: ['chrome116'], outfile: dir + '/app/app.js', define: { __SITE__: '"x"', __RELAYS__: JSON.stringify(ports.map(p => 'ws://localhost:' + p)) },
-    plugins: [{ name: 'x', setup(b) { b.onLoad({ filter: /src\/app\/main\.js$/ }, () => ({ contents: fs.readFileSync(REPO + '/src/app/main.js', 'utf8') + '\nglobalThis.__sb={get chat(){return chat},get home(){return home?.chat},get ids(){return ids},sessions,go,render,C,get view(){return view}};import * as BB from "./boards.js";globalThis.__B=BB;', loader: 'js', resolveDir: REPO + '/src/app' })); } }] });
+    plugins: [{ name: 'x', setup(b) { b.onLoad({ filter: /src\/app\/main\.js$/ }, () => ({ contents: fs.readFileSync(REPO + '/src/app/main.js', 'utf8') + '\nglobalThis.__sb={get chat(){return chat},get home(){return home?.chat},get ids(){return ids},sessions,go,render,restart,C,get view(){return view}};import * as BB from "./boards.js";globalThis.__B=BB;', loader: 'js', resolveDir: REPO + '/src/app' })); } }] });
   fs.writeFileSync(dir + '/app/index.html', fs.readFileSync(REPO + '/src/app/index.html', 'utf8').replace('<!--WEB-->', '<base href="/app/">'));
   for (const f of ['style.css', 'icon-192.png', 'media.js']) fs.copyFileSync(REPO + '/src/app/' + f, dir + '/app/' + f);
   fs.writeFileSync(dir + '/app/sw.js', fs.readFileSync(REPO + '/src/app/sw.js', 'utf8'));

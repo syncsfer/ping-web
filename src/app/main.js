@@ -47,7 +47,43 @@ function h(tag, props = {}, ...kids) {
 const once1 = f => { let busy = false; return f && (e => { if (busy) return; const p = f(e); if (p?.then) { busy = true; const free = () => { busy = false; }; p.then(free, free); } return p; }); };
 const btn = (label, onclick, cls = '', props = {}) => h('button', { type: 'button', class: 'btn ' + cls, onclick: once1(onclick), ...props }, label);
 const icon = (label, char, onclick, cls = '') => h('button', { type: 'button', class: 'icon ' + cls, 'aria-label': label, title: label, onclick }, char);
-const show = (...kids) => root.replaceChildren(...kids);
+const show = (...kids) => { root.replaceChildren(...kids); settle(); };
+// The phone's Back button. Each thing that's open has one entry in the browser's history (n counts them), so Back closes the
+// newest one, and leaves the app only when nothing is open. Closing something another way takes its entry out again.
+const opened = () => { // how to close each open thing, oldest first
+  const list = [], add = (on, f) => { if (on) list.push(f); };
+  if (!chat) {
+    const named = t => [...root.querySelectorAll('.gate button')].find(b => b.textContent === t), words = named('Show the words again'), back = named('Back');
+    add(words, () => {}); add(words || back, () => (words || back).click());
+  } else {
+    const c = calls?.cur, t = [tab !== 'chats', () => { tab = 'chats'; render(); }], v = [view, () => go(null)], wide = matchMedia('(min-width:700px)').matches;
+    add(c && c.state !== 'ringing', () => toast('You’re in a call. End it before you leave SendBloc.'));
+    for (const x of wide ? [v, t] : [t, v]) add(...x);
+    add(document.body.classList.contains('filming'), () => { if (calls.cur) { calls.cur.small = true; renderCall(); } });
+  }
+  add(sheet?.open, () => closeSheet());
+  return list;
+};
+let settling = 0, stepping = 0, leaving = 0, depth = -1; // depth: the n we were last at
+function settle() { settling ||= setTimeout(() => { // once whatever is happening has finished
+  settling = 0; if (stepping || leaving) return;
+  if (history.state?.n === undefined) history.replaceState({ n: depth + 1 }, ''); // just started, or a link was opened, which adds an entry
+  let n = history.state.n; const want = opened().length;
+  if (want < n) { stepping = setTimeout(() => { stepping = 0; }, 4000); history.go(want - n); }
+  while (n < want) history.pushState({ n: ++n }, '');
+  depth = n;
+}); }
+// Moving through the history cancels a reload, so neither starts while the other is under way.
+const leave = () => { clearTimeout(leaving); leaving = setTimeout(() => { leaving = 0; settle(); }, 3000); };
+addEventListener('beforeunload', leave);
+async function restart() { leave(); for (let i = 0; stepping && i < 50; i++) await new Promise(r => setTimeout(r, 20)); location.reload(); }
+addEventListener('popstate', e => {
+  if (e.state?.n === undefined) return; // a link was opened; followLink has it
+  depth = e.state.n; if (chat && location.hash) history.replaceState(history.state, '', location.pathname); // an invite that was already used
+  if (stepping) { clearTimeout(stepping); stepping = 0; return settle(); }
+  const list = opened(); for (let i = list.length - 1; i >= e.state.n; i--) list[i]();
+  settle();
+});
 const addr = {}, address = p => addr[p] ||= C.address(p);
 const short = p => { const c = address(p); return c.slice(0, 6) + '…' + c.slice(-4); };
 const handle = a => chat.avatars[a]?.u ? '@' + chat.avatars[a].u : '';
@@ -135,7 +171,7 @@ const invited = () => invitedBy(location.hash);
 async function startGuest(link) { // link: a contact code, or a parsed group link
   const phrase = C.newPhrase();
   await saveVault('device', phrase); localStorage.guest = 1; localStorage.offered = 1;
-  if (link) history.replaceState(null, '', location.pathname);
+  if (link) history.replaceState(history.state, '', location.pathname);
   await begin(phrase);
   await firstPicture({ g: 1 });
   if (!link) return;
@@ -176,7 +212,7 @@ let installPrompt = null, onPrompt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; onPrompt?.(); });
 function installScreen() {
   const mobile = isApple || /Android/.test(navigator.userAgent), steps = list => h('ol', { class: 'steps' }, list.map(s => h('li', {}, s)));
-  const skip = btn(mobile ? 'Use it in the browser instead' : 'Open SendBloc in this browser', () => { history.replaceState(null, '', location.pathname); location.reload(); });
+  const skip = btn(mobile ? 'Use it in the browser instead' : 'Open SendBloc in this browser', () => { history.replaceState(history.state, '', location.pathname); restart(); });
   if (isApple) return card(h('h1', {}, 'Get SendBloc on your iPhone or iPad'), steps(['Open this page in Safari, if it isn’t already.', 'Tap the Share button. If you don’t see it, tap ⋯ first.', 'Tap “Add to Home Screen”, then “Add”.', 'Open SendBloc from your Home Screen.']),
     h('p', { class: 'muted' }, hasVault() ? 'The installed app starts empty. To use this account there, first save your 12 words, then choose “I already have a wallet”.' : 'Create your account in the installed app, because it doesn’t share data with Safari.'), skip);
   const place = h('div', { class: 'plain' }), manual = [h('p', {}, 'If there’s no Install button here:'), steps(['Open this page in Chrome.', 'Tap the ⋮ menu.', 'Tap “Install app” or “Add to Home screen”.', 'Open SendBloc from your home screen.'])];
@@ -228,7 +264,7 @@ function confirmPhrase(phrase) {
   }), btn('Show the words again', () => createWalletAgain(phrase)));
 }
 function createWalletAgain(phrase) {
-  card(h('h1', {}, 'Your 12 words'), phraseList(phrase), btn('Continue', () => confirmPhrase(phrase), 'primary'));
+  card(h('h1', {}, 'Your 12 words'), phraseList(phrase), btn('Continue', () => confirmPhrase(phrase), 'primary'), btn('Back', welcome));
 }
 function restore() {
   const err = h('p', { class: 'error', role: 'alert' });
@@ -315,7 +351,7 @@ function changeOpening(phrase) {
 function claimWindow() {
   return new Promise(ok => navigator.locks.request('sendbloc', { steal: true }, () => { ok(); return new Promise(() => {}); }).catch(() => {
     closeSheet(); sheet?.remove(); dropVoice(); closeMedia(); for (const s of sessions.values()) { s.calls.clear(); s.chat.stop(); } ids?.stop(); chat = me = null;
-    card(h('h1', {}, 'SendBloc is open in another window'), btn('Use it here', () => location.reload(), 'primary'));
+    card(h('h1', {}, 'SendBloc is open in another window'), btn('Use it here', () => restart(), 'primary'));
   }));
 }
 // Unsent text is kept with the chats, encrypted the same way, except for secret chats.
@@ -331,7 +367,7 @@ async function begin(phrase) {
   render(); followLink(); checkClock(); checkWake().catch(() => {}); ids.start().catch(() => toast('Your other identities couldn’t be opened. Reopen SendBloc to try again.'));
   if (localStorage.offered) offerQuick();
 }
-async function lock() { dropVoice(); closeMedia(); for (const s of sessions.values()) await s.calls.leave(); ids.stop(); home.chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; location.reload(); }
+async function lock() { dropVoice(); closeMedia(); for (const s of sessions.values()) await s.calls.leave(); ids.stop(); home.chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; restart(); }
 
 // Identities
 function session(key, item, phrase) {
@@ -395,7 +431,7 @@ const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat
 function openDrop(link, asSheet) {
   const pool = new Pool({ filters: () => [], onStatus() {}, onSynced() {}, onEvent() {} }); pool.open(allRelays());
   if (asSheet) { openSheet(() => ({ title: 'Someone sent you a file', body: [drops.receive(pool, link, closeSheet)] })); sheet.addEventListener('close', () => pool.close()); return; }
-  card(h('h1', {}, 'Someone sent you a file'), h('p', {}, 'It’s end-to-end encrypted and opens only with your link. You don’t need an account.'), drops.receive(pool, link, () => { history.replaceState(null, '', location.pathname); location.reload(); }));
+  card(h('h1', {}, 'Someone sent you a file'), h('p', {}, 'It’s end-to-end encrypted and opens only with your link. You don’t need an account.'), drops.receive(pool, link, () => { history.replaceState(history.state, '', location.pathname); restart(); }));
 }
 // Many things can change at once, as when a lot of messages arrive. The screen follows once per frame.
 let due = false; const renderSoon = () => { if (due) return; due = true; const go = () => { if (due) render(); }; requestAnimationFrame(go); setTimeout(go, 100); };
@@ -412,7 +448,7 @@ async function checkClock() {
 let turning = false; // alerts are being turned on
 let drafts = {}, finding = '', focusOn = null; // the message being replied to or edited
 function render() {
-  due = false; if (!chat) return;
+  due = false; if (!chat) return; settle();
   calls?.check();
   if (view && !chat.convs[view]) view = null;
   const at = document.activeElement, held = !sheet?.open && at?.dataset?.focus, focused = ['text', 'find'].includes(at?.id) && at.id, sel = focused && [at.selectionStart, at.selectionEnd], side = me.key + tab;
@@ -566,7 +602,7 @@ function renderCall() {
   const group = !!c?.group, far = c?.theirCam ? c.far : null, mine = group ? null : c?.eye, pictures = group ? !!c.eye || [...c.peers.values()].some(q => q.theirCam) : !!(far || mine), big = pictures && !c.small;
   film(farPic, far || null); film(myPic, mine || null); drawTiles(group && pictures ? c : null);
   callEl.className = !c ? '' : [c.state === 'ringing' && 'ring', pictures && 'pictures', big && 'big', far && 'both', group && 'party', c.facing === 'user' && 'selfie'].filter(Boolean).join(' ');
-  document.body.classList.toggle('filming', big);
+  document.body.classList.toggle('filming', big); settle();
   if (chat && chat.covered !== big) { chat.covered = big; if (!big && view) chat.openConv(view).then(render); }
   if (chat && partyIn !== (c?.conv || '')) { partyIn = c?.conv || ''; render(); }
   if (!c) { callBar.replaceChildren(); if (calls.rang) { calls.rang = null; clearAlerts(); } return; }
@@ -772,7 +808,7 @@ function openSheet(build) {
   // Opening the sheet that's already showing updates it in place, so that it doesn't flash or lose its place.
   const again = sheet?.open && sheet.build === build && sheet;
   if (!again && sheet) { sheet.close(); sheet.remove(); }
-  const own = sheet = again || h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-name', onclick: e => { if (e.target === own) own.close(); }, onclose: () => own.remove() }); // removed so the 12 words don't linger in the page
+  const own = sheet = again || h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-name', onclick: e => { if (e.target === own) own.close(); }, onclose: () => { own.remove(); settle(); } }); // removed so the 12 words don't linger in the page
   const content = build();
   if (content.cards) { // each heading starts its own card
     const out = [h('section', { class: 'box' })];
@@ -781,7 +817,7 @@ function openSheet(build) {
   }
   own.build = build; own.rev = chat?.boards.rev; const top = own.scrollTop, at = again && document.activeElement, held = at && own.contains(at) && markOf(at), typed = held && at.type === 'text' && [at.value, at.selectionStart, at.selectionEnd];
   sheet.replaceChildren(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', { id: 'sheet-name' }, content.title), icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
-  if (again) { own.scrollTop = top; const el = held && [...own.querySelectorAll(at.tagName)].find(x => markOf(x) === held); if (el) { if (typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); } el.focus({ preventScroll: true }); } } else { document.body.append(sheet); sheet.showModal(); }
+  if (again) { own.scrollTop = top; const el = held && [...own.querySelectorAll(at.tagName)].find(x => markOf(x) === held); if (el) { if (typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); } el.focus({ preventScroll: true }); } } else { document.body.append(sheet); sheet.showModal(); settle(); }
 }
 const markOf = el => el.dataset.focus || el.getAttribute('aria-label') || el.name || el.textContent;
 const closeSheet = () => sheet?.close();
@@ -1022,12 +1058,12 @@ const otherDevice = () => ({ title: 'Use another device', body: [h('ol', { class
   !isExtension && !isApple && h('a', { class: 'btn', href: '/downloads/sendbloc-chrome.zip', download: true }, 'Download the extension')] });
 const relaySettings = () => ({ title: 'Relays', cards: 1, body: [h('p', { class: 'muted' }, 'Independent servers that hold your encrypted messages until they’re collected. Any one is enough. You and your contacts need at least one in common.'),
     h('ul', { class: 'members' }, chat.pool.relays.map(r => h('li', {}, h('span', { class: 'dot' + (r.up ? ' up' : '') }), h('span', { class: 'grow' }, r.url.replace(/^wss?:\/\//, ''), h('small', {}, r.up ? 'Connected' : 'Not connected')),
-      customRelays().includes(r.url) && btn('Remove', () => { localStorage.relays = JSON.stringify(customRelays().filter(x => x !== r.url)); location.reload(); })))),
+      customRelays().includes(r.url) && btn('Remove', () => { localStorage.relays = JSON.stringify(customRelays().filter(x => x !== r.url)); restart(); })))),
     form([field('Add a relay', { name: 'r', placeholder: 'wss://', required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' })], 'Add relay', async f => {
       let u; try { u = new URL(f.get('r').trim()); } catch {}
       if (u?.protocol !== 'wss:') throw new Error('Enter an address that starts with wss://');
       if (allRelays().some(x => new URL(x).href === u.href)) throw new Error('That relay is already in the list.');
-      localStorage.relays = JSON.stringify([...customRelays(), u.href]); location.reload();
+      localStorage.relays = JSON.stringify([...customRelays(), u.href]); restart();
     })] });
 const protects = () => ({ title: 'How SendBloc protects you', cards: 1, body: [h('h3', {}, 'What’s encrypted'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. A second lock, ML-KEM-768, protects them from future quantum computers when both people have an up-to-date SendBloc. Calls have it too when everyone’s browser supports it, with new keys for every call; the call screen tells you. Each message is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name or what you wrote.'),
     h('h3', {}, 'What relays can see'), h('p', { class: 'muted' }, 'Relays can see your IP address, when you connect or send, and which mailboxes you use, and could work out from that which connections are talking. A VPN or Tor Browser hides your IP address, but not the times. Anyone with your contact code can see how many messages arrive from people who haven’t heard from you in the last two weeks, but not who sent them.'),
@@ -1047,7 +1083,7 @@ async function removeAccount() {
   if (!confirm(isGuest() ? 'Erase this guest identity, any others you made here, and all their chats? They can’t be recovered.' : `Erase your account and message history from this device${ids.live.length ? ', with your aliases and temporary identities' : ''}? You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`)) return;
   // Signing out comes first, so that nothing can leave the account behind on a shared computer.
   for (const s of sessions.values()) await s.calls.leave(); if (chat.waker) await unsubscribe(); await Promise.all([...sessions.values()].map(s => s.chat.drops.endAll().catch(() => {}))); ids.stop(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
-  await ids.eraseAll(); await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; location.reload();
+  await ids.eraseAll(); await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; restart();
 }
 const choice = (label, note, on, change) => h('label', { class: 'opt switch' }, h('input', { type: 'checkbox', role: 'switch', 'data-opt': label, checked: on, onchange: async e => {
   const box = e.target, work = change(box); if (!work) return;
@@ -1093,16 +1129,16 @@ if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorke
 const invitedBy = hash => hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
 function followLink(hash) {
   if (typeof hash !== 'string') hash = location.hash; // also called by the browser when the address changes
-  if (chat && hash === '#scan') { history.replaceState(null, '', location.pathname); scan(); return; }
-  const file = parseDrop(hash); if (file) { if (!chat) return openDrop(file); history.replaceState(null, '', location.pathname); return openDrop(file, true); }
+  if (chat && hash === '#scan') { history.replaceState(history.state, '', location.pathname); scan(); return; }
+  const file = parseDrop(hash); if (file) { if (!chat) return openDrop(file); history.replaceState(history.state, '', location.pathname); return openDrop(file, true); }
   const join = C.parseJoin(hash), link = join || invitedBy(hash);
   if (!chat) { if (link && !hasVault() && document.querySelector('.gate')) welcome(); return; }
-  if (!link && /^#(add|join|drop)=/.test(hash)) { history.replaceState(null, '', location.pathname); return toast('That link is damaged or incomplete. Ask for it again.'); }
+  if (!link && /^#(add|join|drop)=/.test(hash)) { history.replaceState(history.state, '', location.pathname); return toast('That link is damaged or incomplete. Ask for it again.'); }
   if (!link) return;
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(history.state, '', location.pathname);
   openSheet(() => join ? joinSheet(join) : newChat(link));
 }
-addEventListener('hashchange', followLink);
+addEventListener('hashchange', () => { followLink(); settle(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && chat) { clearAlerts(); if (view) chat.openConv(view).then(render); for (const s of sessions.values()) { s.chat.wake(); s.chat.checkRooms(); } ids?.tick(); } });
 addEventListener('online', () => { checkClock(); for (const s of sessions.values()) s.chat.wake(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) for (const s of sessions.values()) s.chat.boards.remind().catch(() => {}); });
@@ -1111,12 +1147,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) for 
   const file = parseDrop(location.hash); if (file) return openDrop(file);
   passkeys = await canPasskey();
   const wantsGuest = location.hash === '#guest'; // the homepage button
-  if (wantsGuest) history.replaceState(null, '', location.pathname);
+  if (wantsGuest) history.replaceState(history.state, '', location.pathname);
   const wantsNew = location.hash === '#create';
-  if (wantsNew) history.replaceState(null, '', location.pathname);
-  if (location.hash === '#install') { if (!isInstalled) return installScreen(); history.replaceState(null, '', location.pathname); }
+  if (wantsNew) history.replaceState(history.state, '', location.pathname);
+  if (location.hash === '#install') { if (!isInstalled) return installScreen(); history.replaceState(history.state, '', location.pathname); }
   if (!hasVault()) return wantsGuest ? await startGuest() : wantsNew && !(isApple && !isInstalled) ? createWallet() : welcome(); // iPhones see the install tip first
   if (vaultMode() === 'device') { let p; try { p = await openVault(); } catch (e) { return lockScreen(e.message); } return await begin(p); }
   const phrase = await unlocked.get();
   if (phrase) await begin(phrase); else lockScreen();
-})().catch(e => card(h('h1', {}, 'SendBloc couldn’t start'), h('p', { class: 'error' }, e.message), btn('Try again', () => location.reload(), 'primary')));
+})().catch(e => card(h('h1', {}, 'SendBloc couldn’t start'), h('p', { class: 'error' }, e.message), btn('Try again', () => restart(), 'primary')));

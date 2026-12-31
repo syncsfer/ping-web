@@ -1,11 +1,13 @@
+#!/usr/bin/env node
 // SendBloc over HTTP, for programs that aren't written in JavaScript. It runs on your own computer or server, next to your
-// program, and is only reachable from there. Usage: node sendbloc-server.mjs, with the settings below in the environment.
+// program, and is only reachable from there. Usage: npx sendbloc, or node sendbloc-server.mjs if you downloaded the files, with
+// the settings below in the environment.
 import http from 'node:http'; import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
 import { SendBloc } from './sendbloc.mjs';
 if (process.argv[2] === 'new') { console.log(SendBloc.newWallet()); process.exit(); }
 const { SENDBLOC_WORDS, SENDBLOC_TOKEN = '', SENDBLOC_WEBHOOK, SENDBLOC_FOLDER, SENDBLOC_USERNAME, SENDBLOC_ACCEPT, PORT = '8787', HOST = '127.0.0.1' } = process.env;
 const stop = why => { console.error(why); process.exit(1); };
-if (!SENDBLOC_WORDS) stop('Set SENDBLOC_WORDS to the 12 words of the wallet. To make a new one: node sendbloc-server.mjs new');
+if (!SENDBLOC_WORDS) stop('Set SENDBLOC_WORDS to the 12 words of the wallet. To make a new one, add the word new to this command.');
 if (SENDBLOC_TOKEN.length < 20) stop('Set SENDBLOC_TOKEN to a random secret of at least 20 characters. Your program sends it with every request.');
 const me = await SendBloc.open({ words: SENDBLOC_WORDS, folder: SENDBLOC_FOLDER, username: SENDBLOC_USERNAME, accept: SENDBLOC_ACCEPT === 'all' }).catch(e => stop(e.message));
 const wait = ms => new Promise(r => setTimeout(r, ms)), digest = s => createHash('sha256').update(s).digest(), right = digest('Bearer ' + SENDBLOC_TOKEN);

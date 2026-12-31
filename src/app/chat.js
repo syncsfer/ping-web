@@ -1,3 +1,4 @@
+import { isEmoji } from './emoji.js';
 import * as C from './crypto.js';
 import { openDb } from './db.js';
 import { Pool, allRelays } from './relays.js';
@@ -12,7 +13,7 @@ import { Secrets, isSecret } from './secret.js';
 import { Boards, readKey } from './boards.js';
 
 export const MAX_GROUP = C.MAX_GROUP;
-export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉'], EDIT_FOR = 86400000;
+export const EDIT_FOR = 86400000;
 const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
 const MAX_REQUESTS = 200, EACH = 3; // from strangers, waiting to be accepted: altogether, and from one person
 const AHEAD = 10 * 60000; // how far ahead of ours someone's clock can be before we stop going by it
@@ -336,7 +337,7 @@ export class Chat {
   applyChange(m, from, ts, b) {
     if (m.deleted || m.notice) return false;
     if (b.react) {
-      if (b.react.e !== '' && !REACTIONS.includes(b.react.e) || m.rx?.[from]?.t >= ts) return false;
+      if (b.react.e !== '' && !isEmoji(b.react.e) || m.rx?.[from]?.t >= ts) return false;
       (m.rx ||= {})[from] = { e: b.react.e, t: ts }; return true;
     }
     if (from !== m.from || m.file || typeof b.edit.text !== 'string' || !b.edit.text || b.edit.text.length > MAX_TEXT || m.ed >= ts || ts - (m.at || m.ts) > EDIT_FOR + 3600000) return false;

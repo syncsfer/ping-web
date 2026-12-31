@@ -1,7 +1,8 @@
 import QR from 'qrcode';
 import { keep, listen, update } from './patch.js';
 import * as C from './crypto.js';
-import { Chat, findOnce, MAX_GROUP, REACTIONS } from './chat.js';
+import { QUICK, EMOJI } from './emoji.js';
+import { Chat, findOnce, MAX_GROUP } from './chat.js';
 import { canPush, once, stillOn, subscribe, unsubscribe, wake } from './push.js';
 import { makeBackup, restoreBackup } from './backup.js';
 import { Identities, LASTS, MOST } from './identities.js';
@@ -508,11 +509,27 @@ async function go(id) {
   if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
 const grow = b => { b.style.height = 'auto'; b.style.height = Math.min(b.scrollHeight + 2, 140) + 'px'; };
 const deletedText = m => m.from === chat.me.pub ? 'You deleted a message' : `${m.conv.startsWith('g:') ? personName(m.from) + ' deleted a message' : 'This message was deleted'}`;
+const reactWith = (m, e, words) => h('button', { type: 'button', 'aria-label': 'React with ' + e, title: words, 'data-words': words, 'aria-pressed': String(m.rx?.[chat.me.pub]?.e === e), onclick: () => { closeSheet(); chat.react(m, e); } }, e);
+function reactRow(m) { // the quick ones, with yours among them so that it can be taken back
+  const mine = m.rx?.[chat.me.pub]?.e, row = mine && !QUICK.includes(mine) ? [...QUICK.slice(0, -1), mine] : QUICK;
+  return h('div', { class: 'reacts', role: 'group', 'aria-label': 'React' }, row.map(e => reactWith(m, e)), h('button', { type: 'button', class: 'others', 'aria-label': 'More reactions', title: 'More reactions', onclick: () => openSheet(() => allReactions(m)) }, drawn(ICONS.plus, 22)));
+}
+function allReactions(m) {
+  const me1 = chat.me.pub, used = Object.values(chat.msgs).flat().map(x => x.rx?.[me1]).filter(r => r?.e).sort((a, b) => b.t - a.t).map(r => r.e), recent = [...new Set(used)].slice(0, 8), names = new Map(EMOJI.flatMap(x => x[1]));
+  const group = (title, list) => h('section', { class: 'emoji' }, h('h3', {}, title), h('div', { class: 'reacts', role: 'group', 'aria-label': title }, list.map(([e, words]) => reactWith(m, e, words))));
+  const all = [recent.length > 0 && group('Used recently', recent.map(e => [e, names.get(e) || ''])), ...EMOJI.map(x => group(...x))].filter(Boolean), none = h('p', { class: 'muted', role: 'status' }, '');
+  const find = e => {
+    const q = e.target.value.trim().toLowerCase(); let n = 0;
+    all.forEach((s, i) => { const twice = q && recent.length > 0 && !i; let some = 0; for (const b of s.querySelectorAll('button')) { b.hidden = twice || !(b.dataset.words + ' ' + b.textContent).includes(q); if (!b.hidden) some++; } s.hidden = !some; n += some; });
+    none.textContent = n ? '' : 'Nothing found. Try another word.';
+  };
+  return { title: 'React', body: [h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { type: 'search', placeholder: 'Search, such as “happy” or “pizza”', 'aria-label': 'Search reactions', autocomplete: 'off', oninput: find })), none, all] };
+}
 function messageMenu(m) {
   const group = m.conv.startsWith('g:'), all = chat.canDeleteForAll(m);
   const act = (f, done) => async () => { closeSheet(); await f.call(chat, m); toast(done); };
   const can = chat.canChange(m), box = () => document.getElementById('text')?.focus();
-  return { title: 'Message options', body: [can && h('div', { class: 'reacts', role: 'group', 'aria-label': 'React' }, REACTIONS.map(e => h('button', { type: 'button', 'aria-label': 'React with ' + e, 'aria-pressed': String(m.rx?.[chat.me.pub]?.e === e), onclick: () => { closeSheet(); chat.react(m, e); } }, e))),
+  return { title: 'Message options', body: [can && reactRow(m),
     h('p', { class: 'quote' }, m.file ? textOf(m) : m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), cells(can && cell(ICONS.reply, 'blue', 'Reply', () => { focusOn = { kind: 'reply', m }; closeSheet(); render(); box(); }, '', 'plain'), chat.canEdit(m) && cell(ICONS.pen, 'gray', 'Edit', () => { focusOn = { kind: 'edit', m }; drafts[m.conv] = m.text; closeSheet(); render(); box(); }, '', 'plain'),
     m.file ? chat.convs[m.conv].state !== 'request' && cell(ICONS.save, 'green', 'Save to this device', () => { closeSheet(); saveFile(m); }, '', 'plain') : cell(ICONS.file, 'gray', 'Copy text', () => copy(m.text, 'Message'), '', 'plain')),
     cells(all && cell(null, '', group ? 'Delete for everyone' : 'Delete for both of you', act(chat.deleteForAll, 'Deleted for ' + (group ? 'everyone' : 'both of you')), '', 'danger'), cell(null, '', 'Delete for me', act(chat.deleteForMe, 'Deleted for you'), '', 'danger')),

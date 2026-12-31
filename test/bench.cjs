@@ -45,7 +45,7 @@ async function build(ports, dir) {
 async function lab(PORT, opts = {}) {
   const ports = [1, 2, 3].map(n => PORT + n), dir = OUT + PORT; await build(ports, dir);
   const relays = ports.map(p => new R(p)), T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }, rule = JSON.parse(fs.readFileSync(REPO + '/vercel.json')).headers[0].headers;
-  const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pathname; for (const y of rule) r.setHeader(y.key, y.value.replace('wss:', 'ws:')); if (p.endsWith('/')) p += 'index.html'; const f = path.join(dir, path.normalize(p)); if (!fs.existsSync(f)) { r.statusCode = 404; return r.end(); } r.setHeader('Content-Type', T[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(r); });
+  const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pathname; r.setHeader('Age', '7200'); for (const y of rule) r.setHeader(y.key, y.value.replace('wss:', 'ws:')); if (p.endsWith('/')) p += 'index.html'; const f = path.join(dir, path.normalize(p)); if (!fs.existsSync(f)) { r.statusCode = 404; return r.end(); } r.setHeader('Content-Type', T[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(r); });
   await new Promise(r => srv.listen(PORT, '127.0.0.1', r));
   const b = await chromium.launch({ args: ['--js-flags=--expose-gc', ...(opts.args || [])] }), errors = [], SITE = 'http://localhost:' + PORT;
   const L = { relays, b, errors, SITE, wait };

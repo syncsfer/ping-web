@@ -406,7 +406,8 @@ function earlier(l) { if (l.scrollTop > 500 || !firstAt || !l.clientHeight) retu
 let wrongBy = 0; // how far this device's clock is off, if it's enough to matter
 async function checkClock() {
   if (isExtension) return;
-  try { const r = await fetch('sw.js', { method: 'HEAD', cache: 'no-store' }), d = Date.parse(r.headers.get('date')) + (+r.headers.get('age') || 0) * 1000; if (!d) return; const off = Date.now() - d; wrongBy = Math.abs(off) > 600000 ? off : 0; renderSoon(); } catch {}
+  try { const r = await fetch('sw.js', { method: 'HEAD', cache: 'no-store' }), d = Date.parse(r.headers.get('date')); // the time now, even for a file the host has had saved for a while, so its Age isn't added
+    if (!d) return; const off = Date.now() - d; wrongBy = Math.abs(off) > 600000 ? off : 0; renderSoon(); } catch {}
 }
 let turning = false; // alerts are being turned on
 let drafts = {}, finding = '', focusOn = null; // the message being replied to or edited

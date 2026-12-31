@@ -269,6 +269,9 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
 .chat-pic.drop-pic>.file{margin-bottom:14px;box-shadow:none}.drop-pic .rule{padding:14px}.chat-pic.drop-pic>.rule:nth-child(4){border-radius:0 0 16px 16px;border:0}.chat-pic.drop-pic>.go{margin:16px 0 14px;border-radius:14px;padding:14px}
 @media(max-width:768px){.nav-right{margin-left:auto}.tools{grid-template-columns:repeat(4,minmax(0,1fr));row-gap:14px;margin-top:36px}.tools li:nth-child(n+5){position:relative;left:50%}.tools a,.tools .soon{font-size:13px;padding:4px 0}.tools small{top:-6px;left:50%;transform:translateX(-10%)}.footer-links{flex-wrap:wrap}.phones{margin-top:40px}.phones figure{flex:0 0 38%;margin:0 -7%;padding:5px;border-radius:26px}.phones .front{flex-basis:58%;padding:7px;border-radius:36px}.phones img{border-radius:21px}.phones .front img{border-radius:29px}.demo-title{margin-top:64px;font-size:28px}.features-title{font-size:28px}.features{margin-top:44px}.share{padding:28px 20px}.share h2{font-size:30px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+.code-win{background:var(--bg);border:1px solid var(--border2);border-radius:22px;overflow:hidden;min-width:0;align-self:center}.code-bar{display:flex;align-items:center;gap:6px;padding:14px 18px;border-bottom:1px solid var(--border2);font-size:13px;color:#62627e}.code-bar i{width:10px;height:10px;border-radius:50%;background:var(--text4)}.code-bar span{margin-left:8px}
+.code-win pre{padding:20px 18px;font-family:var(--mono);font-size:clamp(11.5px,3.3vw,14px);line-height:1.7;color:var(--text);overflow-x:auto}.code-win em{font-style:normal;color:#1a5ff0}.code-win pre b{font-weight:400;color:#007a52}
+.code-chat{display:flex;flex-direction:column;gap:8px;padding:4px 18px 20px}.code-chat span{align-self:flex-end;padding:9px 16px;border-radius:18px;background:#1a5ff0;color:#fff;font-size:15px}.code-chat span+span{align-self:flex-start;background:var(--surface);color:var(--text);border:1px solid var(--border2)}
 </style>
 </head>
 <body>
@@ -729,6 +732,34 @@ footer{width:100%;max-width:1080px;margin:64px auto 0;padding:32px 4px;border-to
         <div class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg></div>
         <div class="feature-name">No Names on the Envelope</div>
         <div class="feature-desc">Every message uses a one-time key and an unlabelled mailbox that changes weekly, so relays never see either wallet address. They can see IP addresses and connection times, which could show which connections are talking.</div>
+      </div>
+    </div>
+  </div>
+  <!-- Developers -->
+  <div class="features anim-fade anim-d5" id="developers">
+    <div class="share">
+      <div>
+        <h2>Build on SendBloc</h2>
+        <p>Send and receive encrypted messages from your own programs. Yours gets its own wallet and chats like anyone else.</p>
+        <ul>
+          <li><span class="feature-icon fi-b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"/></svg></span><span><b>A bot in a few lines</b>One JavaScript file with messages, replies, reactions, files, and groups. Other languages can use it over HTTP.</span></li>
+          <li><span class="feature-icon fi-g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><span><b>Still end-to-end encrypted</b>Messages are locked and opened where your program runs. No SendBloc server reads them.</span></li>
+          <li><span class="feature-icon fi-p"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></span><span><b>Free, with nothing to apply for</b>No API key and no sign-up. Make a wallet and start.</span></li>
+        </ul>
+        <a class="get-btn" href="developers.html">Read the guide</a>
+        <p class="guest-note">Whoever runs a program can read what people send to it, so say that they’re writing to one.</p>
+      </div>
+      <div class="code-win" role="img" aria-label="Example program that answers ping with pong, and the chat it makes">
+        <div class="code-bar"><i></i><i></i><i></i><span>bot.mjs</span></div>
+        <pre><em>const</em> me = <em>await</em> SendBloc.open({
+  words, accept: <em>true</em>
+});
+
+me.on(<b>'message'</b>, <em>async</em> m =&gt; {
+  <em>if</em> (m.text === <b>'ping'</b>)
+    <em>await</em> m.reply(<b>'pong'</b>);
+});</pre>
+        <div class="code-chat"><span>ping</span><span>pong</span></div>
       </div>
     </div>
   </div>

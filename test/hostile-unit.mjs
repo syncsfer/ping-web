@@ -37,5 +37,5 @@ assert.equal(C.cleanName('\u3164\u115f'), ''); assert.equal(C.cleanName('Zoe\u03
 
 // A relay that gives at most 60 at a time, with the real event buried under later junk
 const junk = Array.from({ length: 200 }, (_, i) => ({ id: 'j' + i, pubkey: 'junk', created_at: 5000 - i })), good = await C.wrapDrop(C.newSigner(), hex() + hex(), new Uint8Array(32), new Uint8Array(4), Date.now() + DAY); let asked = 0;
-const pool = new Pool({}); pool.relays = [{ up: true, url: 'x', ask: async (f, sink) => { asked++; [...junk, { ...good }].filter(e => e === junk[0] || (e.pubkey === 'junk' ? e.created_at : 10) <= (f.until || 1e12)).slice(0, 60).forEach(sink); } }]; const found = await pool.collect({}, 0, async e => e.id, e => e.pubkey === good.pubkey); assert.equal(found, good.id); assert(asked < 8); step('a file link still opens when others have flooded it');
+const pool = new Pool({}); pool.relays = [{ up: true, url: 'x', ask: async (f, sink) => { asked++; [...junk, { ...good }].filter(e => e === junk[0] || (e.pubkey === 'junk' ? e.created_at : 10) <= (f.until || 1e12)).slice(0, 60).forEach(sink); } }]; const found = await pool.collect({}, ['x'], async e => e.id, e => e.pubkey === good.pubkey); assert.equal(found, good.id); assert(asked < 8); step('a file link still opens when others have flooded it');
 console.log('HOSTILE UNIT PASSED'); process.exit();

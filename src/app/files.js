@@ -5,6 +5,7 @@ import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, randomBytes, utf8ToBytes } from '@noble/hashes/utils';
 import * as C from './crypto.js';
+import { foundAt, piecesFrom, piecesTo } from './relays.js';
 
 export const MAX_FILE = 20 * 1024 * 1024, PIECE = 23000; // some relays refuse events above 32 KB
 export const MAX_VOICE = 300, SMALL = 1536 * 1024; // photos and voice messages up to this size are collected without asking
@@ -46,24 +47,25 @@ async function each(n, at, job) {
 }
 // sent collects the signing key and event ids, so that the pieces can be erased from the relays later.
 export async function upload(pool, f, bytes, sent, moved, stopped) {
-  const key = C.unb64(f.k), lock = derive(key, 'key'), of = piecesOf(f.s); let n = 0;
-  const done = new Set(sent.done); n = done.size; // carries on where a broken upload stopped
+  const key = C.unb64(f.k), home = boxOf(key, 0), lock = derive(key, 'key'), of = piecesOf(f.s); let n = 0;
+  sent.at ||= []; const done = new Set(sent.done); n = done.size; // carries on where a broken upload stopped
   await each(of, of > LARGE ? 8 : 4, async i => {
     if (stopped() || done.has(i)) return;
     const piece = new Uint8Array(PIECE); piece.set(bytes.subarray(i * PIECE, (i + 1) * PIECE));
     const ev = C.wrapPiece(sent.k, boxOf(key, i), await C.encrypt(lock, piece, label(i, of)), sent.until);
     sent.ids.push(ev.id);
     for (let tries = 0; ; tries++) {
-      try { await pool.store(ev, of > LARGE ? 2 : 3, i); break; } catch (e) { if (tries >= (e.message === 'No connection.' ? 1 : 3) || stopped()) throw e; await wait(4000 * 2 ** tries); } // public relays limit how fast we may go
+      try { await pool.store(ev, of > LARGE ? 2 : 3, piecesTo(home, of > LARGE, i), sent.at); break; } catch (e) { if (tries >= (e.message === 'No connection.' ? 1 : 3) || stopped()) throw e; await wait(4000 * 2 ** tries); } // public relays limit how fast we may go
     }
     (sent.done ||= []).push(i); moved(++n / of);
   });
 }
+export const pieceRelays = f => { const key = boxOf(C.unb64(f.k), 0), { main, old } = piecesTo(key, true, 0); return [...main, ...old]; };
 export async function download(pool, f, moved, ids) { // ids: collects the events they came in
-  const key = C.unb64(f.k), lock = derive(key, 'key'), of = piecesOf(f.s), out = new Uint8Array(of * PIECE); let n = 0;
+  const key = C.unb64(f.k), home = boxOf(key, 0), seen = {}, lock = derive(key, 'key'), of = piecesOf(f.s), out = new Uint8Array(of * PIECE); let n = 0;
   await each(of, of > LARGE ? 8 : 4, async i => {
-    const got = await pool.collect({ kinds: [1059], '#p': [boxOf(key, i)] }, i, async ev => {
-      const b = await C.decrypt(lock, C.pieceOf(ev), label(i, of)); if (b.length !== PIECE) throw new Error('Bad piece'); ids?.push(ev.id); return b;
+    const got = await pool.collect({ kinds: [1059], '#p': [boxOf(key, i)] }, piecesFrom(home, of > LARGE, i, seen), async (ev, url) => {
+      const b = await C.decrypt(lock, C.pieceOf(ev), label(i, of)); if (b.length !== PIECE) throw new Error('Bad piece'); ids?.push(ev.id); foundAt(home, url, seen); return b;
     });
     if (!got) throw new Error(pool.up ? 'It’s no longer available.' : 'No connection.');
     out.set(got, i * PIECE); moved(++n / of);

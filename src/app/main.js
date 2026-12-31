@@ -14,7 +14,7 @@ import { parseDrop } from './drops.js';
 import { findLinks } from './weblinks.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
-import { allRelays, customRelays, Pool } from './relays.js';
+import { allRelays, customRelays, Pool, SPREAD } from './relays.js';
 import { blocAvatar, COLORS, photoAvatar, photoToSend, presetAvatar, PRESETS, qrFromFile, safePhoto, scanCamera } from './images.js';
 import { BLOCS, blocUrl, HUES, namedBloc } from './blocs.js';
 import { Calls, callsOn, canCallHere, MAX_CALL, readySound, ringing } from './call.js';
@@ -431,7 +431,7 @@ const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, ge
 const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), ask, toast, form, field, saveAs, copy, ends, SITE, until: () => me.item?.until });
 // Someone opened a link to a file. It has connections of its own, so nothing ties it to an account on this device.
 function openDrop(link, asSheet) {
-  const pool = new Pool({ filters: () => [], onStatus() {}, onSynced() {}, onEvent() {} }); pool.open(allRelays());
+  const pool = new Pool();
   if (asSheet) { openSheet(() => ({ title: 'Someone sent you a file', body: [drops.receive(pool, link, closeSheet)] })); sheet.addEventListener('close', () => pool.close()); return; }
   card(h('h1', {}, 'Someone sent you a file'), h('p', {}, 'It’s end-to-end encrypted and opens only with your link. You don’t need an account.'), drops.receive(pool, link, () => { history.replaceState(history.state, '', location.pathname); restart(); }));
 }
@@ -1067,7 +1067,7 @@ function details(id) {
 }
 // Settings: the tab lists what there is, and each row opens one short screen.
 function settingsTab() {
-  const main = me === home, blocked = Object.values(chat.convs).filter(c => c.state === 'blocked').length, up = chat.pool.up;
+  const main = me === home, blocked = Object.values(chat.convs).filter(c => c.state === 'blocked').length, up = chat.pool.own.filter(r => r.up).length;
   return h('div', { class: 'tab-page' },
     h('button', { type: 'button', class: 'profile', 'aria-label': 'Edit profile', 'data-focus': 'profile', onclick: () => openSheet(picture) }, avatar(chat.me.pub), h('span', { class: 'grow' }, h('b', {}, handle(chat.me.pub) || 'Add your name'), h('small', {}, chat.username ? short(chat.me.pub) : 'Choose a username and picture')), drawn(ICONS.next, 16)),
     cells(cell(ICONS.qr, 'blue', 'Share my code', () => openSheet(share)), cell(ICONS.people, 'violet', 'Your identities', () => openSheet(identities), sessions.size > 1 ? String(sessions.size) : ''), !main && cell(ICONS.pen, 'orange', me.item.kind === 'alias' ? 'This alias' : 'This temporary identity', () => openSheet(thisIdentity), labelOf(me))),
@@ -1091,13 +1091,13 @@ const backupSheet = () => ({ title: 'Backup', cards: 1, body: backups() });
 const otherDevice = () => ({ title: 'Use another device', body: [h('ol', { class: 'steps' }, h('li', {}, 'Open SendBloc on the other device.'), h('li', {}, 'Choose “I already have a wallet”.'), h('li', {}, 'Use quick login or your 12 words.')), btn('Go to my 12 words', () => openSheet(signIn), 'primary'),
   h('p', { class: 'muted' }, 'Messages from the last 30 days and your aliases come along. Names you gave people, blocks, temporary identities and secret chats don’t. A backup brings back everything except temporary identities, secret chats and rooms.'),
   !isExtension && !isApple && h('a', { class: 'btn', href: '/downloads/sendbloc-chrome.zip', download: true }, 'Download the extension')] });
-const relaySettings = () => ({ title: 'Relays', cards: 1, body: [h('p', { class: 'muted' }, 'Independent servers that hold your encrypted messages until they’re collected. Any one is enough. You and your contacts need at least one in common.'),
-    h('ul', { class: 'members' }, chat.pool.relays.map(r => h('li', {}, h('span', { class: 'dot' + (r.up ? ' up' : '') }), h('span', { class: 'grow' }, r.url.replace(/^wss?:\/\//, ''), h('small', {}, r.up ? 'Connected' : 'Not connected')),
+const relaySettings = () => ({ title: 'Relays', cards: 1, body: [h('p', { class: 'muted' }, `Independent servers that hold encrypted messages until they’re collected. SendBloc spreads everyone over ${SPREAD.length} of them, and works out yours from your contact code, so people who write to you know where to leave a message. Any one of yours is enough.`),
+    h('ul', { class: 'members' }, chat.pool.own.map(r => h('li', {}, h('span', { class: 'dot' + (r.up ? ' up' : '') }), h('span', { class: 'grow' }, r.url.replace(/^wss?:\/\//, ''), h('small', {}, r.up ? 'Connected' : 'Not connected')),
       customRelays().includes(r.url) && btn('Remove', () => { localStorage.relays = JSON.stringify(customRelays().filter(x => x !== r.url)); restart(); })))),
-    form([field('Add a relay', { name: 'r', placeholder: 'wss://', required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' })], 'Add relay', async f => {
+    form([field('Add a relay', { name: 'r', placeholder: 'wss://', required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }, 'It helps with people who add the same one.')], 'Add relay', async f => {
       let u; try { u = new URL(f.get('r').trim()); } catch {}
       if (u?.protocol !== 'wss:') throw new Error('Enter an address that starts with wss://');
-      if (allRelays().some(x => new URL(x).href === u.href)) throw new Error('That relay is already in the list.');
+      if (allRelays().some(x => new URL(x).href === u.href)) throw new Error('SendBloc already uses that relay.');
       localStorage.relays = JSON.stringify([...customRelays(), u.href]); restart();
     })] });
 const protects = () => ({ title: 'How SendBloc protects you', cards: 1, body: [h('h3', {}, 'What’s encrypted'), h('p', { class: 'muted' }, 'Messages are encrypted on your device with AES-256-GCM. A second lock, ML-KEM-768, protects them from future quantum computers when both people have an up-to-date SendBloc. Calls have it too when everyone’s browser supports it, with new keys for every call; the call screen tells you. Each message is sent under a one-time key to an unlabelled mailbox that changes weekly, padded to a standard size and dated up to a day early. Relays never see your wallet address, your name or what you wrote.'),

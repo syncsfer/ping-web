@@ -1,7 +1,7 @@
 import { isEmoji } from './emoji.js';
 import * as C from './crypto.js';
 import { openDb } from './db.js';
-import { Pool, allRelays } from './relays.js';
+import { Pool, hears, everywhere, erasedAt } from './relays.js';
 import { shareWithBackground } from './platform.js';
 import { Links, isKey, linkKey } from './links.js';
 import { validAvatar } from './images.js';
@@ -25,9 +25,8 @@ const now = () => Math.floor(Date.now() / 1000);
 // State and protocol logic, no UI. Conversation ids are a public key, "g:<group id>" or "s:<secret chat id>".
 // For looking something up before anyone is signed in.
 export async function findOnce(box, check) {
-  const pool = new Pool({ filters: () => [], onStatus() {}, onSynced() {}, onEvent() {} });
-  pool.open(allRelays());
-  try { return { found: await pool.find({ kinds: [1059], '#p': [box] }, check), online: pool.up > 0 }; } finally { pool.close(); }
+  const pool = new Pool();
+  try { return { found: await pool.find({ kinds: [1059], '#p': [box] }, check, everywhere(box)), online: pool.up > 0 }; } finally { pool.close(); }
 }
 export class Chat {
   constructor(phrase, onChange, side) { // side: an alias or temporary identity
@@ -107,7 +106,7 @@ export class Chat {
         }).catch(() => {});
       },
     });
-    this.pool.open(allRelays());
+    this.pool.open(this.me.pub);
     this.week = C.weekOf(now());
     this.timer = setInterval(() => { this.pool.tend(); this.boards.remind().catch(() => {}); this.links.check(); this.drops.tick(); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); this.checkRooms(); }, 30000);
   }
@@ -128,7 +127,7 @@ export class Chat {
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
-    await shareWithBackground({ relays: allRelays(), boxes, seen: Object.keys(this.events).filter(e => this.events[e] > now() - 3 * DAY).map(e => e.replace('q', '')), since: now() - DAY, silent: localStorage.alerts === 'off' });
+    await shareWithBackground({ relays: hears(this.me.pub), boxes, seen: Object.keys(this.events).filter(e => this.events[e] > now() - 3 * DAY).map(e => e.replace('q', '')), since: now() - DAY, silent: localStorage.alerts === 'off' });
   }
   index(m) { this.seen.add(m.from + m.id); (this.msgs[m.conv] ||= []).push(m); }
 
@@ -259,7 +258,7 @@ export class Chat {
   async eraseFile(m) {
     const s = m.sent; if (!s) return; delete m.sent;
     if (!s.ids.length && m.id) { const kept = await this.db.getFile('ids:' + m.id).catch(() => null); if (kept) { s.ids = JSON.parse(new TextDecoder().decode(kept)); await this.db.delFile('ids:' + m.id); } }
-    for (let i = 0; i < s.ids.length; i += 100) { await this.pool?.publish(C.eraseEvent(s.k, s.ids.slice(i, i + 100))).catch(() => {}); await new Promise(r => setTimeout(r, 200)); }
+    for (let i = 0; i < s.ids.length; i += 100) { await this.pool?.publish(C.eraseEvent(s.k, s.ids.slice(i, i + 100)), erasedAt(s.at)).catch(() => {}); await new Promise(r => setTimeout(r, 200)); }
   }
   // Whether there's no room for another request from this person. When the list is full, the oldest makes way if it has
   // been there for a day, so that a flood of strangers can't shut out everyone who comes later.
@@ -461,7 +460,7 @@ export class Chat {
     await this.db.put('av:' + me, av);
     this.onChange(); this.keepInvite();
     // Our other devices get it now. If that fails, it goes along with the next message.
-    this.seal(me, this.boxFor(me), { id: C.newId(), ts: Date.now(), body: { av } }).then(ev => this.pool.publish(ev)).catch(() => {});
+    this.seal(me, this.boxFor(me), { id: C.newId(), ts: Date.now(), body: { av } }).then(ev => this.pool.publish(ev, me)).catch(() => {});
   }
   get username() { return this.avatars[this.me.pub]?.u || ''; }
   // Works out our short code and renews it on the relays every 5 days, since they drop it after 30.
@@ -472,8 +471,8 @@ export class Chat {
     try {
       if (this.invite.u !== u) { this.invite = { ...await C.inviteFor(this.me.pub, u), at: 0 }; await this.save(); this.onChange(); }
       if (this.online && this.invite.at < now() - 5 * DAY) {
-        const code = this.invite;
-        await this.pool.publish(await C.sealInvite(await C.inviteKeys(code), this.me.pub));
+        const code = this.invite, keys = await C.inviteKeys(code);
+        await this.pool.publish(await C.sealInvite(keys, this.me.pub), keys.box);
         code.at = now(); await this.save(); this.onChange();
       }
     } catch {} // tried again when a relay next connects
@@ -484,13 +483,13 @@ export class Chat {
   async dropQuick(q) {
     if (!q?.k) return;
     const ids = new Set();
-    await this.pool.find({ kinds: [1059], '#p': [q.box], authors: [C.signerPub(q.k)] }, async ev => { ids.add(ev.id); }).catch(() => {});
-    if (ids.size) await this.pool.publish(C.eraseEvent(q.k, [...ids].slice(0, 100))).catch(() => {});
+    await this.pool.find({ kinds: [1059], '#p': [q.box], authors: [C.signerPub(q.k)] }, async ev => { ids.add(ev.id); }, everywhere(q.box)).catch(() => {});
+    if (ids.size) await this.pool.publish(C.eraseEvent(q.k, [...ids].slice(0, 100)), everywhere(q.box)).catch(() => {});
   }
   async keepCard() {
     if (this.carding || !this.online || this.card > now() - 5 * DAY) return;
     this.carding = true;
-    try { await this.pool.publish(await C.sealCard(this.me)); this.card = now(); await this.save(); } catch {} // tried again when a relay next connects
+    try { await this.pool.publish(await C.sealCard(this.me), this.me.pub); this.card = now(); await this.save(); } catch {} // tried again when a relay next connects
     this.carding = false;
   }
   // Someone's quantum-safe key. Once found it is kept, so nobody can later make us stop using it.
@@ -500,7 +499,7 @@ export class Chat {
     let ask = this.kemAsked[p];
     if (!ask || ask.at < now() - 300) {
       ask = this.kemAsked[p] = { at: now() };
-      ask.search = this.pool.find({ kinds: [1059], '#p': [C.cardBox(p)] }, ev => C.openCard(p, ev)).then(async k => { if (k) { this.kems[p] = k; await this.db.put('kem:' + p, C.b64(k)); this.onChange(); } else if (!this.online) delete this.kemAsked[p]; }).catch(() => {});
+      ask.search = this.pool.find({ kinds: [1059], '#p': [C.cardBox(p)] }, ev => C.openCard(p, ev), everywhere(p)).then(async k => { if (k) { this.kems[p] = k; await this.db.put('kem:' + p, C.b64(k)); this.onChange(); } else if (!this.online) delete this.kemAsked[p]; }).catch(() => {});
     }
     await Promise.race([ask.search, new Promise(r => setTimeout(r, 5000))]);
     return this.kems[p];
@@ -511,7 +510,7 @@ export class Chat {
     const q = this.side ? null : JSON.parse(localStorage.quick || 'null');
     if (!q || !this.online) return false;
     if (q.at > now() - 5 * DAY) return true;
-    try { await this.pool.publish(C.sealQuick(q)); } catch { return false; }
+    try { await this.pool.publish(C.sealQuick(q), q.box); } catch { return false; }
     if (localStorage.quick) localStorage.quick = JSON.stringify({ ...q, at: now() });
     return true;
   }
@@ -524,7 +523,7 @@ export class Chat {
     const invite = C.parseInvite(text);
     if (!invite) throw new Error('That code isn’t valid. It looks like maya.7k3f9-q2xma, or a long code that starts with sb1.');
     const { box, key } = await C.inviteKeys(invite);
-    const pub = await this.pool.find({ kinds: [1059], '#p': [box] }, ev => C.openInvite(invite, key, ev));
+    const pub = await this.pool.find({ kinds: [1059], '#p': [box] }, ev => C.openInvite(invite, key, ev), everywhere(box));
     if (!pub && !this.online) throw new Error('No connection. Try again in a moment.');
     if (!pub) throw new Error('Nobody was found for that code. Check each character, or ask them to open SendBloc and send you a new link.');
     await this.learnName(pub, invite.u);
@@ -716,7 +715,7 @@ export class Chat {
   // For group calls: to everyone at once, and not kept for later, because it would be out of date.
   async signal(people, body) {
     const id = C.newId(), ts = Date.now();
-    await Promise.all(people.map(async to => { try { await this.pool.publish(await this.seal(to, this.boxFor(to, true), { id, ts, body })); } catch {} }));
+    await Promise.all(people.map(async to => { try { await this.pool.publish(await this.seal(to, this.boxFor(to, true), { id, ts, body }), to); } catch {} }));
   }
   async flush() {
     if (this.flushing || !this.online) return;
@@ -724,7 +723,7 @@ export class Chat {
     try {
       while (this.outbox.length) {
         const { to, id, ts, body } = this.outbox[0], av = body.join && to !== this.me.pub ? this.avatarFor(to) : null;
-        await this.pool.publish(await this.seal(to, this.boxFor(to, !body.join, !!body.read), { id, ts, body: av ? { ...body, av } : body }));
+        await this.pool.publish(await this.seal(to, this.boxFor(to, !body.join, !!body.read), { id, ts, body: av ? { ...body, av } : body }), to);
         if (av) this.avSent[to] = { t: av.t, at: now() };
         this.outbox.shift(); this.stuck = 0; this.saveSoon();
       }
@@ -772,21 +771,21 @@ export class Chat {
       await this.db.put(key, m);
       if (!m.file.up) return this.onChange();
       // Kept apart from the message, because a large file has hundreds of pieces.
-      await this.db.putFile('ids:' + m.id, new TextEncoder().encode(JSON.stringify(sent.ids))); m.sent = { k: sent.k, ids: [] }; await this.db.put(key, m);
+      await this.db.putFile('ids:' + m.id, new TextEncoder().encode(JSON.stringify(sent.ids))); m.sent = { k: sent.k, ids: [], at: sent.at }; await this.db.put(key, m);
     }
     const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }), ...(m.card && { card: m.card }) };
     let body; try { if (secret) body = { sec: { id: m.conv.slice(2), k: 'msg', ...await this.secrets.box(m) } }; } catch (e) { m.status = 'failed'; m.error = e.message; return this.onChange(); }
     body ||= c.g ? { text: m.text, ...extra, g: C.packGroup(c.g) } : group ? { text: m.text, ...extra, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, ...extra, peer: m.conv, ...(c.via && { via: c.via }) };
     const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [c.peer || m.conv];
     try {
-      await Promise.all(others.map(p => this.kemFor(p)));
+      this.pool.warm(others); await Promise.all(others.map(p => this.kemFor(p)));
       // The last copy goes to our own mailbox so our other devices show the message too.
       // In a different order each time, so relays can't recognise a group by its sequence of mailboxes.
       for (const to of [...others.map(p => [Math.random(), p]).sort((x, y) => x[0] - y[0]).map(x => x[1]), ...(secret ? [] : [this.me.pub])]) {
         if (m.deleted) break; // deleted while it was still going out
         if (m.done.includes(to)) continue;
         const av = this.avatarFor(to);
-        await this.pool.publish(await this.seal(to, this.boxFor(to), { id: m.id, ts: m.ts, body: av ? { ...body, av } : body }));
+        await this.pool.publish(await this.seal(to, this.boxFor(to), { id: m.id, ts: m.ts, body: av ? { ...body, av } : body }), to);
         if (av) { this.avSent[to] = { t: av.t, at: now() }; this.saveSoon(); }
         m.done.push(to); if (to !== this.me.pub) this.wakeUp([to]);
       }

@@ -33,18 +33,18 @@ class R {
   stop() { if (!this.wss) return; for (const c of this.wss.clients) c.terminate(); this.wss.close(); this.wss = null; }
   freeze() { for (const c of this.wss.clients) c.frozen = true; } // existing connections go silent, new ones work
 }
-async function build(ports, dir) {
+async function build(ports, dir, old, src = REPO + '/src/app') { // src: another version of the app
   const { build } = require(REPO + '/node_modules/esbuild');
   fs.mkdirSync(dir + '/app', { recursive: true });
-  await build({ entryPoints: [REPO + '/src/app/main.js'], bundle: true, minify: true, format: 'iife', target: ['chrome116'], outfile: dir + '/app/app.js', define: { __SITE__: '"x"', __RELAYS__: JSON.stringify(ports.map(p => 'ws://localhost:' + p)) },
-    plugins: [{ name: 'x', setup(b) { b.onLoad({ filter: /src\/app\/main\.js$/ }, () => ({ contents: fs.readFileSync(REPO + '/src/app/main.js', 'utf8') + '\nglobalThis.__sb={get chat(){return chat},get home(){return home?.chat},get ids(){return ids},sessions,go,render,restart,C,get view(){return view}};import * as BB from "./boards.js";globalThis.__B=BB;', loader: 'js', resolveDir: REPO + '/src/app' })); } }] });
+  await build({ entryPoints: [src + '/main.js'], bundle: true, minify: true, format: 'iife', target: ['chrome116'], outfile: dir + '/app/app.js', define: { __SITE__: '"x"', __RELAYS__: JSON.stringify(ports.map(p => 'ws://localhost:' + p)), __OLD__: JSON.stringify(old.map(p => 'ws://localhost:' + p)) },
+    plugins: [{ name: 'x', setup(b) { b.onLoad({ filter: /src\/app\/main\.js$/ }, () => ({ contents: fs.readFileSync(src + '/main.js', 'utf8') + '\nglobalThis.__sb={get chat(){return chat},get home(){return home?.chat},get ids(){return ids},sessions,go,render,restart,C,get view(){return view}};import * as BB from "./boards.js";globalThis.__B=BB;import * as RR from "./relays.js";globalThis.__R=RR;', loader: 'js', resolveDir: src })); } }] });
   fs.writeFileSync(dir + '/app/index.html', fs.readFileSync(REPO + '/src/app/index.html', 'utf8').replace('<!--WEB-->', '<base href="/app/">'));
   for (const f of ['style.css', 'icon-192.png', 'media.js']) fs.copyFileSync(REPO + '/src/app/' + f, dir + '/app/' + f);
   fs.writeFileSync(dir + '/app/sw.js', fs.readFileSync(REPO + '/src/app/sw.js', 'utf8'));
 }
 async function lab(PORT, opts = {}) {
-  const ports = [1, 2, 3].map(n => PORT + n), dir = OUT + PORT; await build(ports, dir);
-  const relays = ports.map(p => new R(p)), T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }, rule = JSON.parse(fs.readFileSync(REPO + '/vercel.json')).headers[0].headers;
+  const ports = Array.from({ length: opts.relays || 3 }, (_, i) => PORT + 1 + i), old = (opts.old || []).map(n => PORT + n), dir = OUT + PORT; await build(ports, dir, old, opts.src); // old: the ones older versions use, which can be others too
+  const relays = [...new Set([...ports, ...old])].map(p => new R(p)), T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }, rule = JSON.parse(fs.readFileSync(REPO + '/vercel.json')).headers[0].headers;
   const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pathname; r.setHeader('Age', '7200'); for (const y of rule) r.setHeader(y.key, y.value.replace('wss:', 'ws:')); if (p.endsWith('/')) p += 'index.html'; const f = path.join(dir, path.normalize(p)); if (!fs.existsSync(f)) { r.statusCode = 404; return r.end(); } r.setHeader('Content-Type', T[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(r); });
   await new Promise(r => srv.listen(PORT, '127.0.0.1', r));
   const b = await chromium.launch({ args: ['--js-flags=--expose-gc', ...(opts.args || [])] }), errors = [], SITE = 'http://localhost:' + PORT;
@@ -63,4 +63,4 @@ async function lab(PORT, opts = {}) {
   L.end = async () => { await b.close(); relays.forEach(r => r.stop()); srv.close(); srv.closeAllConnections(); };
   return L;
 }
-module.exports = { lab, wait };
+module.exports = { lab, wait, build };

@@ -5,10 +5,12 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 const SITE = process.env.SITE || 'https://www.sendbloc.com';
-const RELAYS = process.env.RELAYS?.split(',') || ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub', 'wss://nostr.mom'];
+const RELAYS = process.env.RELAYS?.split(',') || ['nos.lol', 'relay.primal.net', 'offchain.pub', 'nostr.mom', 'nostr.bitcoiner.social', 'nostr.data.haus', 'relay.ditto.pub', 'nostr-01.yakihonne.com', 'freelay.sovbit.host', 'no.str.cr', 'nostr.azzamo.net', 'airfry.utxo.one', 'relay.dreamith.to', 'relay.satlantis.io', 'relay.bnos.space'].map(h => 'wss://' + h);
+// The ones that versions before spreading use (see relays.js).
+const OLD = process.env.RELAYS ? process.env.OLD?.split(',') || [] : ['relay.damus.io', 'nos.lol', 'relay.primal.net', 'offchain.pub', 'nostr.mom'].map(h => 'wss://' + h);
 const RELEASE = !process.env.RELAYS; // test builds stay inside dist/
 const EXT = RELEASE ? 'dist/extension' : 'dist/test-extension' + (process.env.PORT || ''), WEB = RELEASE ? 'app' : `dist/test-web${process.env.PORT || ''}/app`;
-const js = (await build({ entryPoints: ['src/app/main.js'], bundle: true, minify: true, write: false, format: 'iife', target: ['safari16.4', 'chrome116'], define: { __SITE__: JSON.stringify(SITE), __RELAYS__: JSON.stringify(RELAYS) } })).outputFiles[0].contents;
+const js = (await build({ entryPoints: ['src/app/main.js'], bundle: true, minify: true, write: false, format: 'iife', target: ['safari16.4', 'chrome116'], define: { __SITE__: JSON.stringify(SITE), __RELAYS__: JSON.stringify(RELAYS), __OLD__: JSON.stringify(OLD) } })).outputFiles[0].contents;
 const media = fs.readFileSync('src/app/media.js');
 const html = fs.readFileSync('src/app/index.html', 'utf8');
 const web = `<base href="/app/">

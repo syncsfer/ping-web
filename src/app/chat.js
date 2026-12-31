@@ -16,6 +16,9 @@ export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '�
 const MAX_TEXT = 8000, DAY = 86400, KEEP = 30 * DAY;
 const MAX_REQUESTS = 200, EACH = 3; // from strangers, waiting to be accepted: altogether, and from one person
 const AHEAD = 10 * 60000; // how far ahead of ours someone's clock can be before we stop going by it
+const MORE = 1000; // how many more messages from one request are left on the relays until it's accepted
+// Oldest first. at is the sender's own time, when their clock is ahead of ours.
+const inOrder = (x, y) => x.ts - y.ts || (x.at || x.ts) - (y.at || y.ts) || (x.id < y.id ? -1 : 1);
 const now = () => Math.floor(Date.now() / 1000);
 
 // State and protocol logic, no UI. Conversation ids are a public key, "g:<group id>" or "s:<secret chat id>".
@@ -56,6 +59,7 @@ export class Chat {
     this.waker = null;   // the same for this device, if alerts are on
     this.wakeSent = {}; // person -> which one of ours they were given
     this.woke = {};     // person -> when we last alerted them
+    this.doing = new Set(); // relay events being handled, or left for later
     this.moving = {};   // files on their way: sender + message id -> how much is done
     this.missed = {};   // files that couldn't be collected -> why
     this.queue = Promise.resolve(); this.lastActivity = this.opened = Date.now();
@@ -80,31 +84,44 @@ export class Chat {
       if (m.status === 'sending') m.status = 'failed'; // the app closed mid-send
       if (this.convs[m.conv]) this.index(m); // otherwise it is collected again from the relays
     }
-    for (const list of Object.values(this.msgs)) list.sort((a, b) => a.ts - b.ts);
+    for (const list of Object.values(this.msgs)) list.sort(inOrder);
     this.watchPeople();
     await this.secrets.expire(); await this.endRooms();
     this.pool = new Pool({
       filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepWake(); this.checkBoards(); this.keepInvite(); this.keepQuick(); this.flush(); },
-      onSynced: (url, started) => { this.queue = this.queue.then(() => { this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); for (const k in this.missed) if (this.missed[k] === 'No connection.') delete this.missed[k]; this.collectFiles(); },
+      onSynced: (url, started) => { this.queue = this.queue.then(() => { if (this.full) return; this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); for (const k in this.missed) if (this.missed[k] === 'No connection.') delete this.missed[k]; this.collectFiles(); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
         // An old event could be a relay replaying something that has since been deleted here.
         // Named apart, so messages an earlier version saw but couldn't open are read after it updates.
         const seen = C.isHybrid(ev) ? 'q' + id : id;
-        if (this.events[seen] || !(ev.created_at > now() - KEEP - 2 * DAY && ev.created_at < now() + DAY) || !this.watching.has(ev.tags?.find(t => t[0] === 'p')?.[1]) || !C.isEvent(ev)) return;
-        this.events[seen] = now();
-        this.queue = this.queue.then(() => this.receive(ev)).catch(() => {}).then(() => this.saveSoon());
+        if (this.events[seen] || this.doing.has(seen) || !(ev.created_at > now() - KEEP - 2 * DAY && ev.created_at < now() + DAY) || !this.watching.has(ev.tags?.find(t => t[0] === 'p')?.[1]) || !C.isEvent(ev)) return;
+        // It counts as handled only once it has been, so that nothing is lost if the app closes, or can't store it.
+        this.doing.add(seen);
+        this.queue = this.queue.then(async () => {
+          if (this.stopped) return;
+          let r; try { r = await this.receive(ev); } catch (e) { if (this.isFull(e)) { this.synced = {}; return; } }
+          if (r === 'later') return;
+          this.events[seen] = now(); this.doing.delete(seen); this.saveSoon();
+        }).catch(() => {});
       },
     });
     this.pool.open(allRelays());
     this.week = C.weekOf(now());
-    this.timer = setInterval(() => { this.boards.remind().catch(() => {}); this.links.check(); this.drops.tick(); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); this.checkRooms(); }, 30000);
+    this.timer = setInterval(() => { this.pool.tend(); this.boards.remind().catch(() => {}); this.links.check(); this.drops.tick(); if (this.week !== C.weekOf(now())) { this.week = C.weekOf(now()); this.pool.resubscribe(); } this.flush(); this.queue = this.queue.then(() => this.secrets.expire()).catch(() => {}); this.checkRooms(); }, 30000);
   }
   checkRooms() { return this.queue = this.queue.then(() => this.endRooms()).catch(() => {}); }
   stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.saveTimer); clearTimeout(this.readTimer); this.pool?.close(); }
   get online() { return this.pool?.up > 0; }
   wake() { this.pool?.wake(); }
+  // Whether something couldn't be stored because there's no space. The person is told, once until it works again.
+  isFull(e) { const yes = /quota|space|disk/i.test(`${e?.name} ${e?.message}`); if (yes && !this.full) { this.full = true; this.onFull?.(); } return yes; }
+  saveNow() { return this.savingNow ||= Promise.resolve().then(() => { this.savingNow = null; return this.save(); }).catch(() => {}); }
   async save() {
+    if (this.stopped) return; // another window may be writing now
+    try { await this.store(); this.full = false; } catch (e) { this.isFull(e); throw e; }
+  }
+  async store() {
     await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent, linkList: this.linkList, linksAt: this.linksAt });
     if (this.side) return;
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
@@ -191,7 +208,7 @@ export class Chat {
     const c = this.convs[conv];
     if (c.state === 'blocked' || (!mine && this.convs[m.from]?.state === 'blocked')) return;
     if (mine) c.state = 'ok';
-    if (c.state === 'request' && this.msgs[conv]?.length >= 100) return;
+    if (c.state === 'request' && this.msgs[conv]?.length >= 100) { c.more = (c.more || 0) + 1; return c.more > MORE ? undefined : 'later'; }
     const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Math.min(m.ts, Date.now()), status: 'sent' };
     const file = F.readFile(b.file), re = this.readReply(b.re); if (file) msg.file = file; else if (readKey(b.card)?.by === m.from) msg.card = b.card; if (re) msg.re = re;
     if (m.ts > msg.ts) msg.at = m.ts; // their clock is ahead of ours; receipts use their time
@@ -201,8 +218,10 @@ export class Chat {
   // Shows and stores a message that has arrived. sent: when, by the sender's clock.
   async keep(msg, sent) {
     const { conv, from } = msg, c = this.convs[conv];
+    // Several that came at once from someone whose clock is ahead stay in the order they were written
+    if (msg.at) for (const m of this.msgs[conv] || []) if (m.from === from && m.at > msg.at && m.ts < msg.ts) msg.ts = m.ts;
     this.index(msg);
-    this.msgs[conv].sort((x, y) => x.ts - y.ts);
+    this.msgs[conv].sort(inOrder);
     const looking = this.active === conv && this.visible;
     if (from !== this.me.pub && !looking && !(this.told[conv]?.[from] >= sent)) { c.unread++; if (sent > this.opened - 5 * 60000) this.onNew?.(conv); }
     if (looking) this.readSoon();
@@ -304,8 +323,8 @@ export class Chat {
   canChange(m) { return !m.deleted && !m.notice && m.status === 'sent' && this.convs[m.conv]?.state === 'ok'; }
   canEdit(m) { return this.canChange(m) && m.from === this.me.pub && !m.file && !m.card && m.ts > Date.now() - EDIT_FOR; }
   async change(m, b) {
-    this.applyChange(m, this.me.pub, Date.now(), b); await this.db.put('m:' + m.from + m.id, m); this.onChange();
-    if (isSecret(m.conv)) await this.secrets.change(m.conv, b); else this.post([...this.audience(m.conv), this.me.pub], b);
+    this.applyChange(m, this.me.pub, Date.now(), b);
+    await Promise.all([isSecret(m.conv) ? this.secrets.change(m.conv, b) : this.post([...this.audience(m.conv), this.me.pub], b), this.db.put('m:' + m.from + m.id, m)]); this.onChange();
   }
   async react(m, e) { if (this.canChange(m)) await this.change(m, { react: { id: m.id, of: m.from, e: m.rx?.[this.me.pub]?.e === e ? '' : e } }); }
   async edit(m, text) {
@@ -609,7 +628,7 @@ export class Chat {
     const c = this.convs[conv];
     if (c?.state !== 'ok' || this.wiped['notice' + id] || this.seen.has('notice' + id)) return false;
     const n = { id, conv, from: 'notice', text: '', notice: { kind: 'call', who: [], r, sec, v: !!video }, ts: Math.min(ts, Date.now()), status: 'sent' };
-    this.index(n); this.msgs[conv].sort((x, y) => x.ts - y.ts);
+    this.index(n); this.msgs[conv].sort(inOrder);
     // Calls from before this device was set up are old news.
     if (r === 'missed' && ts / 1000 > (this.listening[conv] || 0) && (this.active !== conv || !this.visible)) c.unread++;
     await this.db.put('m:notice' + id, n); await this.save(); this.onChange();
@@ -687,11 +706,11 @@ export class Chat {
     if (c.members.length >= MAX_GROUP) return no('full');
     await this.changeGroup(conv, { members: [...c.members, m.from] });
   }
-  // Group changes wait here until a relay has them, even if the app is closed in between.
+  // Group changes wait here until a relay has them, even if the app is closed in between. Resolves once they're stored here.
   post(people, body) {
     const id = C.newId(), ts = Date.now();
     for (const to of people) this.outbox.push({ to, id, ts, body });
-    this.flush();
+    this.flush(); return this.saveNow();
   }
   // For group calls: to everyone at once, and not kept for later, because it would be out of date.
   async signal(people, body) {
@@ -721,10 +740,11 @@ export class Chat {
   }
   async send(conv, text, more) {
     if (text.length > MAX_TEXT) throw new Error(`Messages can be up to ${MAX_TEXT} characters.`);
-    const m = { id: C.newId(), conv, from: this.me.pub, text, ts: Date.now(), status: 'sending', done: [], ...more };
+    const m = { id: C.newId(), conv, from: this.me.pub, text, ts: this.lastSent = Math.max(Date.now(), (this.lastSent || 0) + 1), status: 'sending', done: [], ...more };
     if (isSecret(conv)) { if (this.convs[conv].state !== 'ok') return; if (this.convs[conv].x) m.x = this.convs[conv].x; }
-    if (this.convs[conv]) this.convs[conv].accepted = 1;
-    this.index(m);
+    if (!this.convs[conv]) return; // a room that ended meanwhile
+    this.convs[conv].accepted = 1;
+    this.index(m); this.msgs[conv].sort(inOrder);
     await this.deliver(m);
   }
   // The private pair mailbox is used only while we know the other side is watching it.
@@ -735,14 +755,14 @@ export class Chat {
   async deliver(m) {
     m.status = 'sending'; delete m.error; this.onChange();
     const key = 'm:' + m.from + m.id;
-    await this.db.put(key, m);
-    const c = this.convs[m.conv], group = m.conv.startsWith('g:'), secret = isSecret(m.conv);
+    try { await this.db.put(key, m); } catch (e) { m.status = 'failed'; m.error = this.isFull(e) ? 'This device is out of space.' : e.message; return this.onChange(); }
+    const c = this.convs[m.conv], group = m.conv.startsWith('g:'), secret = isSecret(m.conv); if (!c) { await this.db.del(key); return; }
     if (m.file && !m.file.up) {
-      const sent = m.sent;
+      const sent = m.sent; let kept = Date.now();
       try {
         const bytes = await this.db.getFile(m.from + m.id); if (!bytes) throw new Error('The file is gone from this device.');
         this.moved(m, 0);
-        await F.upload(this.pool, m.file, bytes, sent, n => this.moved(m, n), () => m.deleted || this.stopped);
+        await F.upload(this.pool, m.file, bytes, sent, n => { this.moved(m, n); if (Date.now() - kept > 200 && !m.deleted) { kept = Date.now(); this.db.put(key, m).catch(() => {}); } }, () => m.deleted || this.stopped);
         if (!m.deleted && !this.stopped) m.file.up = 1;
       } catch (e) { if (!m.deleted) { m.status = 'failed'; m.error = e.message; } }
       delete this.moving[m.from + m.id];
@@ -772,7 +792,7 @@ export class Chat {
       m.status = 'sent'; delete m.done; delete m.box;
     } catch (e) { m.status = 'failed'; m.error = e.message; }
     if (m.deleted) m.status = 'sent';
-    if (!m.dropped) await this.db.put(key, m);
+    if (!m.dropped) await this.db.put(key, m).catch(e => this.isFull(e));
     this.onChange();
   }
   async openConv(conv) {
@@ -781,6 +801,7 @@ export class Chat {
   }
   async update(conv, patch) {
     const c = Object.assign(this.convs[conv], patch), pass = c.pass;
+    if (patch.state === 'ok' && c.more) { delete c.more; this.doing.clear(); this.synced = {}; this.pool?.resubscribe(); } // now for the ones that were left on the relays
     if (patch.state === 'ok') { c.accepted = 1; delete c.pass; if (pass && c.g) await this.changeGroup(conv, { members: c.members.filter(p => !c.gone.includes(p)), h: [...c.g.h, pass] }); }
     if (conv === this.active) this.readSoon(); this.watchPeople(); await this.save(); this.onChange(); if (patch.state === 'ok') { this.collectFiles(); this.keepWake(); } }
   // One at a time, because it runs often.

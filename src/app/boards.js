@@ -54,7 +54,8 @@ export class Boards {
     for (const op of ops) {
       if (!Array.isArray(op)) continue;
       const [key, field, v, ts] = op, k = readKey(key);
-      if (!k || typeof field !== 'string' || !Number.isSafeInteger(ts) || ts > Date.now() + 3600000 || !allowed(k, field, v, from)) continue;
+      if (!k || typeof field !== 'string' || !Number.isSafeInteger(ts) || ts > Date.now() + 26 * 3600000 || // a clock can be set to the wrong part of the world
+         !allowed(k, field, v, from)) continue;
       if (!b.e[key] && Object.keys(b.e).length >= MAX_ENTRIES) continue;
       const e = b.e[key] ||= {}, was = e[field];
       if (was && (was[1] > ts || was[1] === ts && was[2] >= from)) continue;
@@ -72,16 +73,17 @@ export class Boards {
     const added = new Set(ops.map(o => o[0]).filter(k => !b.e[k])).size;
     if (added && Object.keys(b.e).length + added > MAX_ENTRIES) throw new Error('There’s no more room for plans in this conversation.');
     this.merge(conv, me, ops);
-    this.share(conv, [...this.chat.audience(conv), me], ops);
-    this.chat.onChange(); await this.keep(conv);
+    const sent = this.share(conv, [...this.chat.audience(conv), me], ops);
+    this.chat.onChange(); await Promise.all([sent, this.keep(conv)]);
   }
   share(conv, to, ops) {
-    const where = conv.startsWith('g:') ? { g: conv.slice(2) } : { peer: conv };
+    const where = conv.startsWith('g:') ? { g: conv.slice(2) } : { peer: conv }; let stored;
     for (let part = [], size = 0, i = 0; i <= ops.length; i++) {
       const n = i < ops.length ? JSON.stringify(ops[i]).length : 0;
-      if (part.length && (i === ops.length || size + n > 8000)) { this.chat.post(to, { board: { ...where, o: part } }); part = []; size = 0; }
+      if (part.length && (i === ops.length || size + n > 8000)) { stored = this.chat.post(to, { board: { ...where, o: part } }); part = []; size = 0; }
       if (i < ops.length) { part.push(ops[i]); size += n; }
     }
+    return stored;
   }
   async take(m, mine) {
     const b = m.body.board; if (!plain(b) || !Array.isArray(b.o) || b.o.length > 500) return;
@@ -90,9 +92,9 @@ export class Boards {
     if (this.fits(conv, m.from)) { if (this.merge(conv, m.from, b.o)) { await this.keep(conv); this.chat.onChange(); } return; }
     if (['blocked', 'left'].includes(this.chat.convs[conv]?.state)) return;
     // It can come before we know the group, know they're in it, or have accepted the conversation. It waits, within limits.
-    if (this.late.filter(l => l.from === m.from).length >= 60) return;
+    if (this.late.filter(l => l.from === m.from).length >= 150) return;
     // When there are too many, those of strangers go first.
-    this.late.push({ conv, from: m.from, o: b.o, at: Date.now() }); if (this.late.length > 400) { const known = new Set(this.chat.people()), i = this.late.findIndex(l => !known.has(l.from)); this.late.splice(Math.max(i, 0), 1); }
+    this.late.push({ conv, from: m.from, o: b.o, at: Date.now() }); if (this.late.length > 600) { const known = new Set(this.chat.people()), i = this.late.findIndex(l => !known.has(l.from)); this.late.splice(Math.max(i, 0), 1); }
     await this.keepLate();
   }
   fits(conv, from) { return this.usable(conv) && this.chat.convs[from]?.state !== 'blocked' && (from === this.chat.me.pub || this.chat.audience(conv).includes(from)); }

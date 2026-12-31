@@ -69,7 +69,7 @@ export class Secrets {
   constructor(chat) { this.chat = chat; this.all = {}; this.saving = Promise.resolve(); }
   load(id, v) { if (this.chat.convs['s:' + id]) this.all[id] = v; }
   save(id) { return this.saving = this.saving.catch(() => {}).then(() => this.all[id] ? this.chat.db.put('sec:' + id, this.all[id]) : this.chat.db.del('sec:' + id)); }
-  tell(to, id, k, more) { this.chat.post([to], { sec: { id, k, ...more } }); }
+  tell(to, id, k, more) { return this.chat.post([to], { sec: { id, k, ...more } }); }
   tellParts(to, id, k, d, t) { const of = Math.ceil(d.length / PART); for (let i = 0; i < of; i++) this.tell(to, id, k, { i, of, d: d.slice(i * PART, (i + 1) * PART), ...(t && { t }) }); }
   with(peer) { return Object.entries(this.chat.convs).filter(([id, c]) => isSecret(id) && c.peer === peer); }
   who(id) { const c = this.chat.convs['s:' + id], me = this.chat.me.pub; return { id, asker: c.mine ? me : c.peer, answerer: c.mine ? c.peer : me }; }
@@ -79,8 +79,7 @@ export class Secrets {
     if (chat.convs[peer]?.state !== 'ok') throw new Error('Add them as a contact first.');
     chat.convs[conv] = { name: '', peer, mine: 1, unread: 0, state: 'asking', at: Date.now() };
     this.all[id] = { ...keep, early: [] };
-    await this.save(id); await chat.save();
-    this.tellParts(peer, id, 'ask', pay); chat.wakeUp([peer]);
+    await this.save(id); this.tellParts(peer, id, 'ask', pay); chat.wakeUp([peer]); await chat.save(); // the chat and the request are stored together
     chat.onChange(); return conv;
   }
   async accept(conv) {
@@ -88,8 +87,8 @@ export class Secrets {
     if (c?.state !== 'request' || !s?.ask) return;
     let answer; try { answer = answerAsk(this.who(id), s.ask); } catch { await this.drop(conv); throw new Error('That request was damaged, so it’s gone. Ask them to start again.'); }
     const { pay, keys } = answer;
-    this.all[id] = keys; c.state = 'ok'; c.unread = 0; await this.save(id); await this.chat.save();
-    this.tellParts(c.peer, id, 'yes', pay, keys.tag); this.tell(this.chat.me.pub, id, 'taken', { t: keys.tag });
+    this.all[id] = keys; c.state = 'ok'; c.unread = 0; await this.save(id);
+    this.tellParts(c.peer, id, 'yes', pay, keys.tag); this.tell(this.chat.me.pub, id, 'taken', { t: keys.tag }); await this.chat.save();
     this.chat.onChange();
   }
   // Removes the chat, its keys and its messages here, and tells the other side.
@@ -115,7 +114,7 @@ export class Secrets {
     await this.save(id); return m.box;
   }
   // Reactions and edits, locked like any other secret message.
-  async change(conv, body) { const id = conv.slice(2), keys = this.all[id]; if (!keys?.out) return; const box = await lock(keys, id, body); await this.save(id); this.tell(this.chat.convs[conv].peer, id, 'msg', box); }
+  async change(conv, body) { const id = conv.slice(2), keys = this.all[id]; if (!keys?.out) return; const box = await lock(keys, id, body); await this.save(id); await this.tell(this.chat.convs[conv].peer, id, 'msg', box); }
   join(s, k, { i, of, d }) {
     if (!(Number.isInteger(i) && Number.isInteger(of) && i >= 0 && i < of && of <= 3) || typeof d !== 'string' || d.length > PART) return null;
     const p = (s.parts ||= {})[k] ||= {}; p[i] = d;

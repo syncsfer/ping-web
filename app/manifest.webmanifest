@@ -2,7 +2,7 @@
   "id": "/app/",
   "name": "SendBloc",
   "short_name": "SendBloc",
-  "description": "End-to-end encrypted messages between wallets.",
+  "description": "Connect without giving yourself away.",
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",

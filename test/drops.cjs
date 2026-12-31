@@ -38,7 +38,7 @@ const shot = (p, n) => process.env.SHOTS && p.screenshot({ path: `${process.env.
     // Kept across a restart
     await a.reload(); await btn(a, 'New conversation').waitFor(); await list(a); await a.locator('.who-row', { hasText: 'Later.txt' }).waitFor(); await a.locator('.who-row', { hasText: 'Later.txt' }).click(); await btn(a, 'Copy link').click(); assert.equal(await a.evaluate(() => window.copied), l3); await close(a); step('the list survives a restart');
     // Leaving
-    await btn(a, 'Settings').first().click(); await btn(a, 'End guest session and erase chats').click(); await a.getByText('Private messages, wallet to wallet').waitFor(); const z = await visit(l3); await z.getByText('The sender has turned off this link.').waitFor(); step('removing the account turns its links off');
+    await btn(a, 'Settings').first().click(); await btn(a, 'End guest session and erase chats').click(); await a.getByText('Connect without giving yourself away.').waitFor(); const z = await visit(l3); await z.getByText('The sender has turned off this link.').waitFor(); step('removing the account turns its links off');
     const raw = JSON.stringify(await log()); for (const x of ['Contract', 'Later.txt', 'PLAINTEXTMARKER', 'sign page']) assert(!raw.includes(x), x); for (const e of await log()) assert(!Buffer.from(e.content, 'base64').includes('PLAINTEXTMARKER')); step('relays see no names or contents');
     assert.deepEqual(errors, []); console.log('DROPS PASSED');
   } catch (e) { console.error(e); console.error(errors); process.exitCode = 1; } finally { await b.close(); srv.kill(); }

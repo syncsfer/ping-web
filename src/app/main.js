@@ -162,7 +162,7 @@ function welcome() {
   if (!hasVault()) forgetQuick(); // left over if someone stopped halfway
   const needsInstall = isApple && !isInstalled, join = C.parseJoin(location.hash), link = join || invited(), who = invited() && (C.parseInvite(invited())?.u || invited().match(/&u=([a-z0-9_]+)/)?.[1]);
   const guest = btn(join ? 'Join as a guest' : link ? `Message ${who ? '@' + who : 'them'} as a guest` : 'Try it as a guest', async () => { guest.disabled = true; try { await startGuest(link); } catch (e) { guest.disabled = false; toast(e.message); } }, link ? 'primary' : '');
-  card(h('h1', {}, join ? `You’re invited to ${join.name ? `“${join.name}”` : join.x ? 'a room' : 'a group'}` : link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Private messages, wallet to wallet'),
+  card(h('h1', {}, join ? `You’re invited to ${join.name ? `“${join.name}”` : join.x ? 'a room' : 'a group'}` : link ? `${who ? '@' + who : 'Someone'} invited you to chat` : 'Connect without giving yourself away.'),
     join?.x && h('p', {}, join.x <= Date.now() ? 'This room has already ended.' : `This room ends ${ends(join.x)}, and its messages are then erased from everyone’s SendBloc.`), h('p', {}, link ? 'Your messages are end-to-end encrypted. You don’t need an account, a phone number or an email.' : 'Your wallet address is your identity. No phone number and no email.'),
     link && !(join?.x <= Date.now()) && [guest, h('hr'), h('p', { class: 'muted' }, 'Or use your own account:')],
     needsInstall && h('div', { class: 'note' }, h('strong', {}, 'Install it first. '), 'In Safari tap Share, then “Add to Home Screen”, and open SendBloc from there. The installed app keeps its own data, so create or open your wallet there.'),

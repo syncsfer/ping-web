@@ -5,7 +5,7 @@ const box = p => p.getByLabel('Message', { exact: true }), msg = (p, t) => p.loc
 const shot = (p, n) => process.env.SHOTS && p.screenshot({ path: `${process.env.SHOTS}/${n}.png` }), back = async p => { if (await btn(p, 'Back').isVisible()) await btn(p, 'Back').click(); };
 (async () => {
   const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); const b = await chromium.launch({ channel: 'chromium' }), errors = [];
-  const page = async o => { const x = await b.newContext(o), p = await x.newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); await o?.before?.(x, p); await p.goto(SITE + '/app/'); return p; };
+  const page = async o => { const x = await b.newContext(o), p = await x.newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errors.push(e.message)); require('./yes.cjs')(p); await o?.before?.(x, p); await p.goto(SITE + '/app/'); return p; };
   const code = async p => { await btn(p, 'Share my code').click(); p.code = await p.locator('.sheet .addr').textContent(); await btn(p, 'Close').click(); return p; };
   const guest = async o => { const p = await page(o); await btn(p, 'Try it as a guest').click(); return code(p); };
   const account = async o => { const p = await page(o); await btn(p, 'Create a new wallet').click(); p.words = await p.locator('.phrase li').allTextContents(); await btn(p, 'I saved them').click(); for (const i of [2, 6, 10]) await p.getByLabel(`Word ${i + 1}`, { exact: true }).fill(p.words[i]); await btn(p, 'Finish').click(); return code(p); };

@@ -5,7 +5,7 @@ const say = async (p, t) => { await p.getByLabel('Message', { exact: true }).fil
 const menu = (p, t) => p.locator('.msg', { hasText: t }).getByRole('button', { name: 'Message options' }).click(), shot = (p, n) => process.env.SHOTS && p.screenshot({ path: `${process.env.SHOTS}/${n}.png` });
 (async () => {
   const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); const b = await chromium.launch(), errors = [];
-  const page = async o => { const p = await (await b.newContext(o)).newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); await p.goto(SITE + '/app/'); return p; };
+  const page = async o => { const p = await (await b.newContext(o)).newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errors.push(e.message)); require('./yes.cjs')(p); await p.goto(SITE + '/app/'); return p; };
   const guest = async o => { const p = await page(o); await btn(p, 'Try it as a guest').click(); await btn(p, 'Share my code').click(); p.code = await p.locator('.sheet .addr').textContent(); await btn(p, 'Close').click(); return p; };
   const add = async (p, code, n) => { await btn(p, 'New conversation').click(); await p.getByLabel('Contact code or invite link').fill(code); await p.getByLabel(/^Name/).first().fill(n); await btn(p, 'Start chat').click(); await p.getByLabel('Message', { exact: true }).waitFor(); };
   try {

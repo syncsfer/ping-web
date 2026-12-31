@@ -5,7 +5,7 @@ const box = p => p.getByLabel('Message', { exact: true }), say = async (p, t) =>
 const back = async p => { if (await btn(p, 'Back').first().isVisible()) await btn(p, 'Back').first().click(); }, close = p => btn(p, 'Close').click();
 (async () => {
   const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); const b = await chromium.launch(), errors = [];
-  const page = async (o, hash = '') => { const x = await b.newContext({ acceptDownloads: true, ...o }), p = await x.newPage(); p.setDefaultTimeout(10000); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); await p.goto(SITE + '/app/' + hash); return p; };
+  const page = async (o, hash = '') => { const x = await b.newContext({ acceptDownloads: true, ...o }), p = await x.newPage(); p.setDefaultTimeout(10000); p.on('pageerror', e => errors.push(e.message)); require('./yes.cjs')(p); await p.goto(SITE + '/app/' + hash); return p; };
   const visit = async link => { const p = await page({}, link.slice(link.indexOf('#'))); await p.getByRole('button', { name: /^Message .* as a guest$/ }).click(); await box(p).waitFor(); return p; };
   const open = async p => { await btn(p, 'My QR code').click(); await btn(p, 'Links and codes to print').click(); };
   const make = async (p, name, set) => { await open(p); await btn(p, 'New link').click(); await p.getByLabel('Name').fill(name); await set?.(); await btn(p, 'Create link').click(); await btn(p, 'Copy link').click(); const l = await p.evaluate(() => window.copied); await close(p); return l; };

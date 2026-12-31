@@ -62,6 +62,7 @@ const opened = () => { // how to close each open thing, oldest first
     add(document.body.classList.contains('filming'), () => { if (calls.cur) { calls.cur.small = true; renderCall(); } });
   }
   add(sheet?.open, () => closeSheet());
+  add(asking?.open, () => asking.close());
   return list;
 };
 let settling = 0, stepping = 0, leaving = 0, depth = -1; // depth: the n we were last at
@@ -312,7 +313,7 @@ function offerQuick() {
   localStorage.quickAsked = 1; openSheet(quickSheet);
 }
 const quickSettings = () => canQuick() && !isGuest() && [h('h3', {}, 'Logging back in'), h('div', { class: 'line' }, h('span', { class: 'grow' }, quickOn() ? 'Quick login is on' : 'Quick login is off', h('small', {}, `Uses ${quickName}`)),
-  quickOn() ? btn('Turn off', async () => { if (!confirm('Turn off quick login? You’ll need your 12 words to log in again.')) return; const q = JSON.parse(localStorage.quick || 'null'); await turnOffQuick(); chat.dropQuick(q); openSheet(signIn); toast('Off. If your device still lists a SendBloc passkey, delete it there too.'); }) : btn('Turn on', () => openSheet(quickSheet)))];
+  quickOn() ? btn('Turn off', async () => { if (!await ask('Turn off quick login?', 'You’ll need your 12 words to log in again.', 'Turn off', 'danger')) return; const q = JSON.parse(localStorage.quick || 'null'); await turnOffQuick(); chat.dropQuick(q); openSheet(signIn); toast('Off. If your device still lists a SendBloc passkey, delete it there too.'); }) : btn('Turn on', () => openSheet(quickSheet)))];
 async function finish(phrase, how, pw) {
   await saveVault(how, phrase, pw);
   localStorage.offered = 1;
@@ -418,15 +419,15 @@ function newIdentity(short) {
     h('p', { class: 'muted' }, 'It hides who you are from the people you write to, not your connection: relays could notice that your identities share an IP address, and people you call can see it. Alerts for a closed app cover only your main account.')] };
 }
 async function deleteIdentity(s) {
-  if (!confirm(s.item.kind === 'alias' ? `Delete “${s.item.name}” and its chats from all your devices? This can’t be undone.` : `End “${s.item.name}” now and erase its chats? This can’t be undone.`)) return;
+  if (!await (s.item.kind === 'alias' ? ask(`Delete “${s.item.name}”?`, 'It and its chats will be deleted from all your devices. This can’t be undone.', 'Delete', 'danger') : ask(`End “${s.item.name}” now?`, 'Its chats will be erased. This can’t be undone.', 'End now', 'danger'))) return;
   try { await ids.remove(s.item); toast(s.item.kind === 'alias' ? 'Alias deleted' : 'Ended and erased'); } catch (e) { toast(e.message); }
 }
 
 // Main screen
 const sideAt = {}; // how far down each tab has been scrolled
 let tab = 'chats', shownSide = ''; // what the side shows: chats, calendar or plans
-const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), toast, personName, convName, form, field, saveAs, go, render, avatar });
-const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), toast, form, field, saveAs, copy, ends, SITE, until: () => me.item?.until });
+const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, convName, form, field, saveAs, go, render, avatar });
+const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), ask, toast, form, field, saveAs, copy, ends, SITE, until: () => me.item?.until });
 // Someone opened a link to a file. It has connections of its own, so nothing ties it to an account on this device.
 function openDrop(link, asSheet) {
   const pool = new Pool({ filters: () => [], onStatus() {}, onSynced() {}, onEvent() {} }); pool.open(allRelays());
@@ -808,7 +809,7 @@ function openSheet(build) {
   // Opening the sheet that's already showing updates it in place, so that it doesn't flash or lose its place.
   const again = sheet?.open && sheet.build === build && sheet;
   if (!again && sheet) { sheet.close(); sheet.remove(); }
-  const own = sheet = again || h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-name', onclick: e => { if (e.target === own) own.close(); }, onclose: () => { own.remove(); settle(); } }); // removed so the 12 words don't linger in the page
+  const own = sheet = again || h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-name', onclick: e => { if (e.target === own) own.close(); }, onclose: () => { own.remove(); if (sheet === own) asking?.close(); settle(); } }); // removed so the 12 words don't linger in the page
   const content = build();
   if (content.cards) { // each heading starts its own card
     const out = [h('section', { class: 'box' })];
@@ -820,7 +821,21 @@ function openSheet(build) {
   if (again) { own.scrollTop = top; const el = held && [...own.querySelectorAll(at.tagName)].find(x => markOf(x) === held); if (el) { if (typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); } el.focus({ preventScroll: true }); } } else { document.body.append(sheet); sheet.showModal(); settle(); }
 }
 const markOf = el => el.dataset.focus || el.getAttribute('aria-label') || el.name || el.textContent;
-const closeSheet = () => sheet?.close();
+const closeSheet = () => { asking?.close(); sheet?.close(); };
+// Asks before doing something, on top of whatever is open. Gives true or false, or the text typed if it asks for some.
+// Things can change while it's open, unlike with the browser's own confirm().
+let asking = null;
+function ask(title, text, yes, cls = 'primary', typed) {
+  asking?.close();
+  return new Promise(done => {
+    let answer = false; const danger = cls === 'danger';
+    const own = asking = h('dialog', { class: 'ask', role: 'alertdialog', 'aria-labelledby': 'ask-name', 'aria-describedby': text ? 'ask-text' : null, onclick: e => { if (e.target === own) own.close(); }, onclose: () => { own.remove(); if (asking === own) asking = null; settle(); done(answer); } },
+      h('form', { onsubmit: e => { e.preventDefault(); answer = typed ? new FormData(e.target).get('t').trim() : true; own.close(); } }, h('h2', { id: 'ask-name' }, title), text && h('p', { id: 'ask-text' }, text),
+        typed && h('input', { name: 't', 'aria-label': title, required: true, autocomplete: 'off', ...typed }),
+        h('div', { class: 'answers' }, btn('Cancel', () => own.close(), 'no', { autofocus: danger }), h('button', { type: 'submit', class: 'btn yes ' + cls, autofocus: !danger && !typed }, yes))));
+    document.body.append(own); own.showModal(); if (typed) own.querySelector('input').select(); settle();
+  });
+}
 function newChat(preset = '') {
   const own = chat, more = h('div', { class: 'plain', hidden: !preset }), typed = e => { more.hidden = !e.target.value.trim(); };
   const start = form([field('Contact code or invite link', { name: 'a', required: true, placeholder: 'maya.7k3f9-q2xma', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: preset, oninput: typed }), more], 'Start chat', async f => {
@@ -887,7 +902,7 @@ function linkSheet(k) {
   const give = async () => { try { await navigator.share({ title: 'SendBloc', text: 'Message me on SendBloc', url: link }); } catch (e) { if (e.name !== 'AbortError') copy(link, 'Link'); } };
   return { title: l.name, body: [cv, h('p', { role: 'status' }, linkState(l) + '.'), !over && [navigator.share && btn('Share link', give, 'primary'), btn('Copy link', () => copy(link, 'Link'), navigator.share ? '' : 'primary'), !l.one && btn('Print this code', () => openSheet(() => printSheet(k)))],
     form([field('Name', { name: 'n', required: true, maxlength: 40, value: l.name, autocomplete: 'off' }), !over && h('label', { class: 'opt' }, h('input', { type: 'checkbox', name: 'in', checked: !!l.in }), h('span', {}, 'Let them in without asking me'))], 'Save', async f => { await chat.links.change(k, { name: f.get('n').trim(), ...(!over && { in: f.get('in') ? 1 : 0 }) }); openSheet(links); toast('Saved'); }),
-    btn(over ? 'Remove from this list' : 'Turn off', async () => { if (!over && !confirm(`Turn off “${l.name}”? It can’t be turned back on, and printed copies will stop working. Chats you already have stay.`)) return; await chat.links.end(k); openSheet(links); }, over ? '' : 'danger'),
+    btn(over ? 'Remove from this list' : 'Turn off', async () => { if (!over && !await ask(`Turn off “${l.name}”?`, 'It can’t be turned back on, and printed copies will stop working. Chats you already have stay.', 'Turn off', 'danger')) return; await chat.links.end(k); openSheet(links); }, over ? '' : 'danger'),
     !over && h('p', { class: 'muted' }, 'New people who use it after it ends are told that it no longer works. It contains your address, so someone who has opened it could still send you an ordinary message request.'), btn('Back', () => openSheet(links))] };
 }
 function printSheet(k) {
@@ -973,7 +988,7 @@ function groupLink(id) {
   const room = chat.roomEnd(id);
   return { title: room ? `Invite people to “${convName(id)}”` : 'Group invite link', body: [cv, room && h('p', {}, `Ends ${ends(room)}.`), navigator.share && btn('Share link', give, 'primary'), btn('Copy link', () => copy(link, 'Link'), navigator.share ? '' : 'primary'),
     h('p', { class: 'muted' }, `Anyone with this link can join until the ${kindName(id)} is full. People are let in while you have SendBloc open. The link changes when someone leaves or is removed.`),
-    btn('Reset link', async () => { if (!confirm('Stop the current link from working and make a new one?')) return; await chat.changeGroup(id, { reset: true }); openSheet(() => groupLink(id)); toast('New link made'); }),
+    btn('Reset link', async () => { if (!await ask('Make a new link?', 'The current link will stop working.', 'Make a new link')) return; await chat.changeGroup(id, { reset: true }); openSheet(() => groupLink(id)); toast('New link made'); }),
     room ? btn('Open the room', closeSheet) : btn('Back', () => openSheet(() => details(id)))] };
 }
 function groupDetails(id) {
@@ -985,7 +1000,7 @@ function groupDetails(id) {
     room > 0 && h('p', {}, `This room ends ${ends(room)}. It’s then erased from everyone’s SendBloc.`),
     mine && btn('Invite with a link', () => openSheet(() => groupLink(id)), 'primary'),
     h('ul', { class: 'members' }, here.map(p => h('li', {}, avatar(p), h('span', { class: 'grow' }, personName(p), h('small', {}, (p === admin ? 'Admin · ' : '') + about(p))),
-      mine && p !== chat.me.pub && btn('Remove', async () => { if (confirm(`Remove ${personName(p)} from this ${what}? They keep the messages they already have.`)) { await chat.changeGroup(id, { members: c.members.filter(x => x !== p) }); again(); } }, '', { 'aria-label': 'Remove ' + personName(p) })))),
+      mine && p !== chat.me.pub && btn('Remove', async () => { if (await ask(`Remove ${personName(p)}?`, `They’ll leave this ${what}, but keep the messages they already have.`, 'Remove', 'danger')) { await chat.changeGroup(id, { members: c.members.filter(x => x !== p) }); again(); } }, '', { 'aria-label': 'Remove ' + personName(p) })))),
     mine && [h('h3', {}, 'Add people'), here.length >= MAX_GROUP ? h('p', { class: 'muted' }, `It’s full. There can be up to ${MAX_GROUP} people.`) : free.length ? form([h('div', { class: 'pick' }, free.map(p => h('label', {}, h('input', { type: 'checkbox', name: 'm', value: p }), avatar(p), personName(p))))], 'Add to ' + what, async f => {
       const m = f.getAll('m'); if (!m.length) throw new Error('Choose at least one person.');
       const all = [...here, ...m]; if (all.length > MAX_GROUP) throw new Error(`Groups can have up to ${MAX_GROUP} people.`);
@@ -993,8 +1008,8 @@ function groupDetails(id) {
     }) : h('p', { class: 'muted' }, 'All your contacts are already here. Use the link to invite someone new.'),
     form([field(room ? 'Room name' : 'Group name', { name: 'n', required: true, maxlength: 60, value: c.name, autocomplete: 'off' })], 'Rename ' + what, async f => { const name = f.get('n').trim(); if (!name) throw new Error('Enter a name.'); if (name !== c.name) await chat.changeGroup(id, { name }); again(); })],
     !mine && c.state === 'ok' && h('p', { class: 'muted' }, c.g ? `Only the admin, ${personName(admin)}, can change this ${what}.` : 'This group was made with an earlier version, so its members can’t be changed. Make a new group to do that.'),
-    h('hr'), btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
-    c.state !== 'left' && mine && room > 0 && btn('End room for everyone', async () => { if (!confirm(`End “${c.name}” now and erase it from everyone’s SendBloc? This can’t be undone.`)) return; closeSheet(); view = null; await chat.endRoom(id); render(); }, 'danger'), c.state !== 'left' && btn('Leave ' + what, async () => { if (confirm(mine && here.length > 1 ? `Leave this ${what}? ${personName(here.find(p => p !== chat.me.pub))} will become the admin.` : 'Leave this ' + what + '? Its messages will be cleared from this device.')) { await chat.leaveGroup(id); view = null; closeSheet(); render(); } }, 'danger')] };
+    h('hr'), btn('Clear messages on this device', async () => { if (await ask('Clear these messages?', 'They’ll be removed from this device. Other people keep their copies.', 'Clear', 'danger')) { await chat.clear(id); closeSheet(); render(); } }),
+    c.state !== 'left' && mine && room > 0 && btn('End room for everyone', async () => { if (!await ask(`End “${c.name}” now?`, 'It will be erased from everyone’s SendBloc. This can’t be undone.', 'End room', 'danger')) return; closeSheet(); view = null; await chat.endRoom(id); render(); }, 'danger'), c.state !== 'left' && btn('Leave ' + what, async () => { if (await ask(`Leave this ${what}?`, (mine && here.length > 1 ? personName(here.find(p => p !== chat.me.pub)) + ' will become the admin. ' : '') + `The ${what}’s messages will be cleared from this device.`, 'Leave', 'danger')) { await chat.leaveGroup(id); view = null; closeSheet(); render(); } }, 'danger')] };
 }
 // Comparing this code rules out a swapped contact code or key.
 function safety(id, kem) {
@@ -1015,7 +1030,7 @@ function secretDetails(id) {
       btn(done ? 'Remove the check' : 'They match', async () => { await chat.update(id, { checked: done ? '' : code }); again(); })),
     c.state === 'ok' && h('section', { class: 'box' }, h('h3', {}, 'Disappearing messages'), h('p', { class: 'muted' }, 'Your new messages are removed from both devices this long after you send them. They could still copy or photograph them.'),
       h('div', { class: 'pair chips', role: 'radiogroup', 'aria-label': 'Disappear after' }, TIMERS.map(([s, name]) => h('label', {}, h('input', { type: 'radio', name: 'x', checked: (c.x || 0) === s, onchange: () => chat.update(id, { x: s }) }), h('span', {}, name))))),
-    btn('End and delete', async () => { if (confirm('End this secret chat and delete it from this device? It can’t be recovered.')) { await chat.secrets.remove(id); view = null; closeSheet(); render(); } }, 'danger')] };
+    btn('End and delete', async () => { if (await ask('End this secret chat?', 'It will be deleted from this device and can’t be recovered.', 'End and delete', 'danger')) { await chat.secrets.remove(id); view = null; closeSheet(); render(); } }, 'danger')] };
 }
 function details(id) {
   if (id.startsWith('g:')) return groupDetails(id);
@@ -1027,8 +1042,8 @@ function details(id) {
   return { title: convName(id), cards: 1, body: [
     [h('p', { class: 'addr' }, address(id)), cameFrom(id) && h('p', { class: 'muted' }, cameFrom(id)), safe, btn('Copy contact code', () => copy(C.toCode(id), 'Code')), c.state === 'ok' && [btn('Start secret chat', () => openSheet(() => secretIntro(id)), 'primary')], check,
       form([field('Name (only you see this)', { name: 'n', maxlength: 60, value: c.name, autocomplete: 'off' })], 'Save name', async f => { await chat.update(id, { name: f.get('n').trim() }); closeSheet(); })],
-    btn('Clear messages on this device', async () => { if (confirm('Clear these messages from this device?')) { await chat.clear(id); closeSheet(); render(); } }),
-    btn('Block', async () => { if (confirm('Block this conversation and clear its messages here?')) { await chat.block(id); view = null; closeSheet(); render(); } }, 'danger')] };
+    btn('Clear messages on this device', async () => { if (await ask('Clear these messages?', 'They’ll be removed from this device. Other people keep their copies.', 'Clear', 'danger')) { await chat.clear(id); closeSheet(); render(); } }),
+    btn('Block', async () => { if (await ask(`Block ${convName(id)}?`, 'Their messages will be cleared from this device, and you won’t get new ones.', 'Block', 'danger')) { await chat.block(id); view = null; closeSheet(); render(); } }, 'danger')] };
 }
 // Settings: the tab lists what there is, and each row opens one short screen.
 function settingsTab() {
@@ -1080,7 +1095,8 @@ function backups() {
     localStorage.guest ? h('p', {}, 'Save your account first. A backup needs its 12 words.') : [h('label', { class: 'opt' }, files, h('span', {}, 'Include photos and files', h('small', {}, 'Makes the backup larger.'))), btn('Save a backup', save), btn('Restore from a backup', () => pick.click()), pick, state]];
 }
 async function removeAccount() {
-  if (!confirm(isGuest() ? 'Erase this guest identity, any others you made here, and all their chats? They can’t be recovered.' : `Erase your account and message history from this device${ids.live.length ? ', with your aliases and temporary identities' : ''}? You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`)) return;
+  if (!await (isGuest() ? ask('End this guest session?', 'This erases your guest identity, any others you made here, and all their chats. They can’t be recovered.', 'Erase', 'danger')
+    : ask('Remove your account?', `This erases your account and messages from this device${ids.live.length ? ', with your aliases and temporary identities' : ''}. You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`, 'Remove', 'danger'))) return;
   // Signing out comes first, so that nothing can leave the account behind on a shared computer.
   for (const s of sessions.values()) await s.calls.leave(); if (chat.waker) await unsubscribe(); await Promise.all([...sessions.values()].map(s => s.chat.drops.endAll().catch(() => {}))); ids.stop(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
   await ids.eraseAll(); await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; restart();

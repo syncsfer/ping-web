@@ -19,7 +19,7 @@ async function rules() {
   const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] }); let b; const errors = [];
   try {
     await Promise.all([rules(), new Promise(r => srv.stdout.once('data', r))]); b = await chromium.launch();
-    const page = async (hash = '', o = {}) => { const p = await (await b.newContext(o)).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); await p.goto(SITE + '/app/' + hash); return p; };
+    const page = async (hash = '', o = {}) => { const p = await (await b.newContext(o)).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', e => errors.push(e.message)); require('./yes.cjs')(p); await p.goto(SITE + '/app/' + hash); return p; };
     const guest = async o => { const p = await page('', o); await btn(p, 'Try it as a guest').click(); await btn(p, 'Share my code').click(); p.code = await p.locator('.sheet .addr').textContent(); await btn(p, 'Close').click(); return p; };
     const name = async (p, u) => { await btn(p, 'Settings').click(); await btn(p, 'Edit profile').first().click(); await p.getByLabel(/^Username/).fill(u); await btn(p, 'Save username').click(); await btn(p, 'Close').click(); await btn(p, 'Chats').click(); };
     const add = async (p, code, n) => { await btn(p, 'New conversation').click(); await p.getByLabel('Contact code or invite link').fill(code); await p.getByLabel(/^Name/).first().fill(n); await btn(p, 'Start chat').click(); await p.getByLabel('Message', { exact: true }).waitFor(); if (await btn(p, 'Back').isVisible()) await btn(p, 'Back').click(); };

@@ -9,7 +9,7 @@ const reopen = async (p, cancel) => { await p.evaluate(async c => { sessionStora
   const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r));
   const dir = path.resolve('dist/test-extension' + PORT), T = fs.mkdtempSync(os.tmpdir() + '/sbs-'), errors = [];
   const [b, ext] = await Promise.all([chromium.launch(), chromium.launchPersistentContext(T, { channel: 'chromium', args: ['--disable-extensions-except=' + dir, '--load-extension=' + dir] })]);
-  const watch = p => { p.setDefaultTimeout(10000); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); return p; }, page = async () => { const p = watch(await (await b.newContext(devices['iPhone 14'])).newPage()); return p; };
+  const watch = p => { p.setDefaultTimeout(10000); p.on('pageerror', e => errors.push(e.message)); require('./yes.cjs')(p); return p; }, page = async () => { const p = watch(await (await b.newContext(devices['iPhone 14'])).newPage()); return p; };
   const web = async () => { const a = await page(); await a.goto(SITE + '/app/'); const words = await start(a); if (process.env.SHOTS) await a.screenshot({ path: process.env.SHOTS + '/how.png', fullPage: true });
     await btn(a, 'Finish').click(); await home(a); const saved = await a.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })); assert(!saved.includes(words.split(' ').slice(0, 2).join(' ')));
     await reopen(a); await home(a); step('stay signed in: reopens with no typing, and the words are not readable in storage');

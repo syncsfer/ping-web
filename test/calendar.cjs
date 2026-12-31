@@ -4,7 +4,7 @@ const PORT = 4425, SITE = 'http://localhost:' + PORT, step = s => console.log('o
 const shot = (p, n) => process.env.SHOTS && p.screenshot({ path: `${process.env.SHOTS}/${n}.png` }), tabOf = (p, n) => p.locator('.tabs').getByRole('button', { name: n, exact: true }), close = p => btn(p, 'Close').click();
 (async () => {
   const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.once('data', r)); const b = await chromium.launch(), errors = [];
-  const page = async o => { const x = await b.newContext(o), p = await x.newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); await p.goto(SITE + '/app/'); return p; };
+  const page = async o => { const x = await b.newContext(o), p = await x.newPage(); p.setDefaultTimeout(12000); p.on('pageerror', e => errors.push(e.message)); require('./yes.cjs')(p); await p.goto(SITE + '/app/'); return p; };
   const words = require('../node_modules/@scure/bip39/index.js').generateMnemonic(require('../node_modules/@scure/bip39/wordlists/english.js').wordlist);
   const login = async p => { await btn(p, 'I already have a wallet').click(); await p.getByLabel('Recovery phrase').fill(words); await btn(p, 'Log in').click(); await tabOf(p, 'Calendar').waitFor(); };
   try {

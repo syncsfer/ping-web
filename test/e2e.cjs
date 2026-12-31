@@ -33,7 +33,7 @@ const shot = (page, n) => OUT && page.screenshot({ path: `${OUT}/${n}.png` });
   const srv = spawn('node', ['scripts/dev.mjs'], { env: { ...process.env, PORT }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise(r => srv.stdout.once('data', r));
   const errors = []; let browser, ext;
-  const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => m.type() === 'error' && !/WebSocket connection|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED/.test(m.text()) && errors.push(n + ': ' + m.text())); p.on('dialog', d => d.accept()); };
+  const watch = (p, n) => { p.on('pageerror', e => errors.push(n + ': ' + e.message)); p.on('console', m => m.type() === 'error' && !/WebSocket connection|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED/.test(m.text()) && errors.push(n + ': ' + m.text())); require('./yes.cjs')(p); };
   try {
     browser = await chromium.launch();
     const phoneCtx = await browser.newContext(devices['iPhone 14']); const phone = await phoneCtx.newPage(); watch(phone, 'iphone');

@@ -11,7 +11,7 @@ const clockOf = t => { const [h, m] = t.split(':'); return new Date(2000, 0, 1, 
 const when = x => longDay(x.d) + (x.h ? ', ' + clockOf(x.h) : ''), plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 export function makePlans(ui) {
-  const { h, btn, icon, drawn, openSheet, closeSheet, toast, personName, convName, form, field, saveAs, go, render, avatar } = ui;
+  const { h, btn, icon, drawn, openSheet, closeSheet, ask, toast, personName, convName, form, field, saveAs, go, render, avatar } = ui;
   const ICONS = new Proxy({}, { get: (_, k) => ui.ICONS[k] }); // drawn later than this is set up
   const me = () => ui.chat.me.pub, board = conv => ui.chat.boards.view(conv), set = (conv, changes) => ui.chat.boards.set(conv, changes).catch(e => toast(e.message)), members = conv => [me(), ...ui.chat.audience(conv)];
   const alone = conv => conv === me(), nameOf = conv => alone(conv) ? 'Just me' : convName(conv);
@@ -24,7 +24,7 @@ export function makePlans(ui) {
     closeSheet(); if (alone(conv)) return toast('Saved. Only you can see it.');
     ui.chat.send(conv, text, { card: key }).catch(e => toast(e.message));
   }
-  const remove = (conv, key, what) => btn(`Delete ${what}`, async () => { if (confirm(alone(conv) ? `Delete this ${what}?` : `Delete this ${what} for everyone?`)) { closeSheet(); await set(conv, [[key, 'x', 1]]); } }, 'danger');
+  const remove = (conv, key, what) => btn(`Delete ${what}`, async () => { if (await ask(`Delete this ${what}?`, alone(conv) ? 'This can’t be undone.' : 'It will be deleted for everyone in this chat. This can’t be undone.', 'Delete', 'danger')) { closeSheet(); await set(conv, [[key, 'x', 1]]); } }, 'danger');
   const line = (path, title, sub, onclick, more) => h('button', { type: 'button', class: 'plan-row', onclick }, h('i', {}, typeof path === 'string' ? drawn(path, 20) : path), h('span', { class: 'grow' }, h('b', {}, title), h('small', {}, sub)), more);
   const leaf = d => h('span', { class: 'leaf', 'aria-hidden': 'true' }, h('small', {}, dateOf(d).toLocaleDateString([], { month: 'short' })), String(+d.slice(8)));
 
@@ -40,7 +40,7 @@ export function makePlans(ui) {
       l.items.length ? h('div', { class: 'todos' }, l.items.map(i => h('div', { class: 'line' }, tick(conv, i), i.done && h('small', { class: 'muted by' }, personName(i.who)), icon(`Remove ${i.text}`, drawn(ICONS.close, 16), () => set(conv, [[i.key, 'x', 1]]))))) : h('p', { class: 'muted' }, 'Nothing on this list yet.'),
       h('form', { class: 'add', onsubmit: e => { e.preventDefault(); const box = e.target.elements.entry, t = box.value.trim(); if (t) { box.value = ''; addItem(conv, key, t); } } }, h('input', { name: 'entry', id: 'entry', 'data-focus': 'item', maxlength: 200, placeholder: 'Add an item', 'aria-label': 'Add an item', autocomplete: 'off', enterkeyhint: 'done' }), h('button', { class: 'btn primary', type: 'submit' }, 'Add')),
       h('p', { class: 'muted' }, alone(conv) ? 'Only you can see this list.' : 'Everyone here can add, tick off and remove items.'),
-      h('hr'), btn('Rename', () => { const t = prompt('Name of the checklist', l.title)?.trim(); if (t) set(conv, [[key, 't', t.slice(0, 80)]]); }), remove(conv, key, 'checklist')] };
+      h('hr'), btn('Rename', async () => { const t = await ask('Rename checklist', '', 'Save', 'primary', { value: l.title, maxlength: 80 }); if (t) await set(conv, [[key, 't', t.slice(0, 80)]]); }), remove(conv, key, 'checklist')] };
   });
   const newList = conv => openSheet(() => ({ title: 'New checklist', body: [form([field('Name', { name: 't', maxlength: 80, required: true, autocomplete: 'off', placeholder: 'Packing' }), field('Items', { name: 'items', rows: 5, placeholder: 'Tent\nSleeping bags' }, 'One on each line. You can add more later.')], 'Create checklist', async f => {
     const t = f.get('t').trim(), items = f.get('items').split('\n').map(x => x.trim().slice(0, 200)).filter(Boolean).slice(0, 50); if (!t) throw new Error('Give the checklist a name.');
@@ -107,7 +107,9 @@ export function makePlans(ui) {
   const debtText = d => d.f === me() ? `You owe ${personName(d.o)}` : d.o === me() ? `${personName(d.f)} owes you` : `${personName(d.f)} owes ${personName(d.o)}`;
   const standing = b => { const mine = debts(b).filter(d => d.f === me() || d.o === me()); if (!mine.length) return b.bills.length || b.pays.length ? (debts(b).length ? 'You’re settled up' : 'All settled up') : ''; const sum = {}; for (const d of mine) sum[d.c] = (sum[d.c] || 0) + (d.o === me() ? d.a : -d.a); return Object.entries(sum).filter(x => x[1]).map(([c, a]) => (a > 0 ? 'You’re owed ' : 'You owe ') + money(Math.abs(a), c)).join(' · ') || 'You’re even overall'; };
   async function settle(conv, d) {
-    if (!confirm(d.f === me() ? `Record that you paid ${personName(d.o)} ${money(d.a, d.c)}? SendBloc doesn’t move any money.` : `Record that ${personName(d.f)} paid you ${money(d.a, d.c)}?`)) return;
+    const mine = d.f === me();
+    if (!await ask(mine ? `Did you pay ${money(d.a, d.c)}?` : `Did you get ${money(d.a, d.c)}?`, mine ? `This records that you paid ${personName(d.o)}. SendBloc doesn’t move any money.` : `This records that ${personName(d.f)} paid you.`, mine ? 'Yes, I paid' : 'Yes, I got it')) return;
+    if (!debts(board(conv)).some(x => ['f', 'o', 'a', 'c'].every(k => x[k] === d[k]))) { showMoney(conv); return toast('The amounts have just changed. Check them again.'); }
     await create(conv, 's', key => [[key, 'i', { f: d.f, o: d.o, a: d.a, c: d.c }]], `Payment recorded: ${money(d.a, d.c)}`).catch(e => toast(e.message)); showMoney(conv);
   }
   const showMoney = conv => live(() => {

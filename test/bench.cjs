@@ -49,7 +49,7 @@ async function lab(PORT, opts = {}) {
   await new Promise(r => srv.listen(PORT, '127.0.0.1', r));
   const b = await chromium.launch({ args: ['--js-flags=--expose-gc', ...(opts.args || [])] }), errors = [], SITE = 'http://localhost:' + PORT;
   const L = { relays, b, errors, SITE, wait };
-  L.watch = p => { p.setDefaultTimeout(30000); p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => d.accept()); return p; };
+  L.watch = p => { p.setDefaultTimeout(30000); p.on('pageerror', e => errors.push(e.message)); require('./yes.cjs')(p); return p; };
   L.page = async (o, ctx) => { ctx ||= await b.newContext(o); const p = L.watch(await ctx.newPage()); await p.goto(SITE + '/app/'); return p; };
   L.guest0 = ctx => L.guest(null, ctx);
   L.guest = async (o, ctx) => { const p = await L.page(o, ctx); await p.getByRole('button', { name: 'Try it as a guest', exact: true }).click(); await p.waitForFunction(() => window.__sb?.chat?.pool); p.pub = await p.evaluate(() => __sb.chat.me.pub); return p; };

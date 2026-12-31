@@ -471,6 +471,8 @@ function render() {
   document.title = (unread ? `(${unread}) ` : '') + 'SendBloc';
   if (navigator.setAppBadge) (unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
 }
+// A New Year greeting from December 31 to January 4, by this device's calendar, until it's closed. Nothing is sent to anyone.
+const newYear = () => { const d = new Date(), y = d.getMonth() === 11 && d.getDate() === 31 ? d.getFullYear() + 1 : d.getMonth() === 0 && d.getDate() < 5 ? d.getFullYear() : 0; return y && localStorage.greeted !== String(y) ? y : 0; };
 const TITLES = { chats: 'Chats', calendar: 'Calendar', plans: 'Plans', settings: 'Settings' };
 function sidebar(side) {
   const last = id => chat.msgs[id]?.at(-1), when = id => last(id)?.ts || chat.convs[id].at || 0;
@@ -487,7 +489,8 @@ function sidebar(side) {
       tab === 'chats' ? icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat())) : tab === 'calendar' ? icon('New event', drawn(ICONS.plus), () => plans.newEvent()) : tab === 'plans' && icon('New plan', drawn(ICONS.plus), () => plans.newPlan()),
       h('span', { class: 'swap' }, h('button', { type: 'button', class: 'face', 'aria-label': 'Switch identity', title: 'Switch identity', onclick: () => openSheet(identities) }, avatar(chat.me.pub)), [...sessions.values()].some(s => s !== me && unreadOf(s.chat)) && h('i', { role: 'img', 'aria-label': 'New messages for another identity' }))),
     tab !== 'chats' && h('div', { class: 'convs', 'data-key': side, onscroll }, tab === 'calendar' ? plans.calendarTab() : tab === 'plans' ? plans.plansTab() : settingsTab()),
-    ...(tab !== 'chats' ? [] : [isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, h('b', {}, 'You’re a guest'), 'Your chats are only in this browser. Save your account so you don’t lose them.'), btn('Save account', saveAccount)),
+    ...(tab !== 'chats' ? [] : [newYear() > 0 && h('div', { class: 'guest cheer', role: 'note', 'aria-label': 'New Year greeting' }, h('span', { class: 'grow' }, h('b', {}, '🎉 Happy New Year from SendBloc!'), `Thank you for being here. Wishing you a safe, happy and private ${newYear()}.`), icon('Hide greeting', drawn(ICONS.close, 18), () => { localStorage.greeted = newYear(); render(); })),
+    isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, h('b', {}, 'You’re a guest'), 'Your chats are only in this browser. Save your account so you don’t lose them.'), btn('Save account', saveAccount)),
     me === home && canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
       turning ? h('span', { role: 'status' }, 'Turning on…') : btn('Turn on', async () => { turning = true; render(); let on; try { on = await turnOnAlerts(); localStorage.alertsAsked = 1; if (on && canPush) await alertsWhenClosed(true); } catch (e) { return toast(e.message); } finally { turning = false; render(); } localStorage.closedAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), !turning && btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),

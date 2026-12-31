@@ -45,3 +45,7 @@ Everything it can do, with an example in Python: https://www.sendbloc.com/develo
 - Tell people they're writing to a program. Whoever runs it can read what they send.
 - Don't send messages people didn't ask for, and don't send in bulk.
 - Anyone who has the 12 words can read your program's messages and write in its name.
+
+## License
+
+[MIT](LICENSE). The licenses of the software it includes are at the end of `sendbloc.mjs`.

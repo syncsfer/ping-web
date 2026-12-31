@@ -1,4 +1,5 @@
 // SendBloc for Node 22 or later. How to use it: https://www.sendbloc.com/developers.html
+// Copyright (c) 2026 SendBloc. MIT License: https://www.sendbloc.com/sdk/LICENSE
 var define_OLD_default=["wss://relay.damus.io","wss://nos.lol","wss://relay.primal.net","wss://offchain.pub","wss://nostr.mom"];var define_RELAYS_default=["wss://nos.lol","wss://relay.primal.net","wss://offchain.pub","wss://nostr.mom","wss://nostr.bitcoiner.social","wss://nostr.data.haus",
 "wss://relay.ditto.pub","wss://nostr-01.yakihonne.com","wss://freelay.sovbit.host","wss://no.str.cr","wss://nostr.azzamo.net","wss://airfry.utxo.one","wss://rel\
 ay.dreamith.to","wss://relay.satlantis.io","wss://relay.bnos.space"];var kept={},__localStorage=new Proxy(kept,{deleteProperty:(o,k)=>delete o[k],get:(o,k)=>k==="removeItem"?n=>{delete o[n]}:o[k]}),__document={hidden:!0,createElement:()=>({

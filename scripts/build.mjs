@@ -49,7 +49,7 @@ for (const f of fs.readdirSync('extension')) {
   const uses = ['@noble/curves', '@noble/hashes', '@noble/post-quantum', '@scure/base', '@scure/bip32', '@scure/bip39']; // their licenses ask to be included
   const { metafile } = await build({ metafile: true, entryPoints: ['src/sdk/index.js'], outfile: SDK + '/sendbloc.mjs', bundle: true, minifySyntax: true, minifyWhitespace: true, lineLimit: 160, legalComments: 'none', platform: 'node', format: 'esm', target: 'node22', plugins: [swap], inject: ['src/sdk/shim.js'],
     footer: { js: '/*\nThis file includes the following software.\n\n' + uses.map(n => n + '\n' + fs.readFileSync(`node_modules/${n}/LICENSE`, 'utf8').trim()).join('\n\n') + '\n*/' },
-    banner: { js: '// SendBloc for Node 22 or later. How to use it: https://www.sendbloc.com/developers.html' }, define: { __SITE__: JSON.stringify(SITE), __RELAYS__: JSON.stringify(RELAYS), __OLD__: JSON.stringify(OLD), localStorage: '__localStorage', document: '__document', window: 'globalThis' } });
+    banner: { js: '// SendBloc for Node 22 or later. How to use it: https://www.sendbloc.com/developers.html\n// Copyright (c) 2026 SendBloc. MIT License: https://www.sendbloc.com/sdk/LICENSE' }, define: { __SITE__: JSON.stringify(SITE), __RELAYS__: JSON.stringify(RELAYS), __OLD__: JSON.stringify(OLD), localStorage: '__localStorage', document: '__document', window: 'globalThis' } });
   for (const f of Object.keys(Object.values(metafile.outputs)[0].inputs)) if (f.startsWith('node_modules/') && !uses.some(n => f.startsWith(`node_modules/${n}/`))) throw new Error('Add the license of ' + f);
   fs.copyFileSync('src/sdk/server.js', SDK + '/sendbloc-server.mjs'); fs.copyFileSync('src/sdk/sendbloc.d.mts', SDK + '/sendbloc.d.mts');
 }

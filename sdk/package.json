@@ -1,9 +1,8 @@
 {
   "name": "sendbloc",
   "version": "0.1.0",
-  "private": true,
   "description": "Send and receive end-to-end encrypted SendBloc messages from your own programs.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "author": "SendBloc",
   "homepage": "https://www.sendbloc.com/developers.html",
   "keywords": ["sendbloc", "messaging", "encrypted", "end-to-end-encryption", "bot", "chat", "wallet", "nostr", "post-quantum"],

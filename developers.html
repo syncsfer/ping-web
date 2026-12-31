@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SendBloc for Developers</title>
+<meta name="description" content="Send and receive end-to-end encrypted SendBloc messages from your own programs, with a JavaScript library or over HTTP.">
+<link rel="icon" type="image/png" href="sendbloc-icon.png">
+<link rel="apple-touch-icon" href="sendbloc-icon.png">
+<style>
+@font-face{font-family:Outfit;src:url(/app/outfit.woff2) format('woff2');font-weight:100 900;font-display:swap}
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#f5f6fc;--bg2:#ffffff;--surface:#ffffff;
+  --text:#222238;--text2:#7d7d9c;--text3:#a4a4b8;--text4:#c4c4d4;
+  --accent:#00d68f;--accent-hover:#00c080;--accent-dark:#00a86e;
+  --accent-glow:rgba(0,214,143,.12);--accent-glow2:rgba(0,214,143,.25);
+  --border:rgba(34,34,56,.06);--border2:rgba(34,34,56,.1);
+  --radius:24px;--radius-md:16px;--radius-sm:12px;--radius-xs:8px;
+  --shadow-card:0 4px 32px rgba(34,34,56,.06);
+  --font:'Outfit',system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,Menlo,Consolas,monospace;
+  --transition:all .25s cubic-bezier(.4,0,.2,1);
+}
+html{scroll-behavior:smooth}
+body{font-family:var(--font);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;min-height:100vh}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+::selection{background:var(--accent);color:#fff}
+::-webkit-scrollbar{width:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(0,0,0,.08);border-radius:6px}
+/* NAV */
+nav{position:fixed;top:0;left:0;right:0;z-index:100;height:72px;padding:0 16px;display:flex;align-items:center;background:rgba(245,246,252,.8);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+.nav-brand{display:flex;align-items:center;gap:10px;padding:8px 12px 8px 8px;text-decoration:none;color:inherit}
+.nav-logo{width:32px;height:32px;border-radius:8px;box-shadow:0 2px 8px var(--accent-glow2)}
+.nav-logo-text{font-weight:700;font-size:17px;letter-spacing:-.3px}
+/* CONTENT */
+.page-wrap{max-width:780px;margin:0 auto;padding:100px 24px 60px}
+.page-header{margin-bottom:40px}
+.page-title{font-size:clamp(32px,5vw,48px);font-weight:800;letter-spacing:-1.5px;line-height:1.1;margin-bottom:8px}
+.page-subtitle{font-size:16px;color:var(--text2);line-height:1.6;margin-bottom:16px}
+.page-meta{font-size:14px;color:var(--text2);display:flex;flex-wrap:wrap;gap:16px}
+.page-meta span{display:flex;align-items:center;gap:6px}
+.badge-active{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--accent);background:var(--accent-glow);padding:4px 10px;border-radius:100px}
+.badge-active::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent)}
+/* CONTENT CARD */
+.content-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:40px;box-shadow:var(--shadow-card)}
+.content-card h2{font-size:20px;font-weight:700;letter-spacing:-.3px;margin:32px 0 12px;color:var(--text)}
+.content-card h2:first-child{margin-top:0}
+.content-card h3{font-size:16px;font-weight:600;margin:20px 0 8px;color:var(--text)}
+.content-card p{font-size:15px;line-height:1.7;color:var(--text2);margin-bottom:12px}
+.content-card ul,.content-card ol{margin:8px 0 16px 20px;font-size:15px;line-height:1.7;color:var(--text2)}
+.content-card li{margin-bottom:6px}
+.content-card strong{color:var(--text);font-weight:600}
+.content-card a{color:var(--accent);font-weight:500}
+.content-card a:hover{text-decoration:underline}
+/* FOOTER */
+footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:16px}
+.footer-left{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text3)}
+.footer-links{display:flex;gap:20px}
+.footer-links a{font-size:13px;color:var(--text3);transition:color .2s;font-weight:500;text-decoration:none}
+.footer-links a:hover{color:var(--accent)}
+@media(max-width:768px){
+  .page-wrap{padding:88px 16px 40px}
+  .content-card{padding:24px;border-radius:var(--radius-md)}
+  footer{flex-direction:column;align-items:flex-start}
+}
+.content-card code{font-family:var(--mono);font-size:13px;color:var(--text);overflow-wrap:anywhere}
+.content-card pre{background:#f1f3fa;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:16px;margin:0 0 16px;overflow-x:auto;font-family:var(--mono);font-size:13px;line-height:1.6;color:var(--text)}
+.content-card pre code{overflow-wrap:normal}
+.content-card td:first-child code{overflow-wrap:normal}.content-card table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.6;color:var(--text2);margin-bottom:16px}.content-card td,.content-card th{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--border2);vertical-align:top}.content-card th{color:var(--text)}
+</style>
+</head>
+<body>
+<nav>
+  <a href="index.html" class="nav-brand">
+    <img src="sendbloc-icon.png" alt="SendBloc" class="nav-logo" />
+    <span class="nav-logo-text">SendBloc</span>
+  </a>
+</nav>
+<div class="page-wrap">
+  <div class="page-header">
+    <h1 class="page-title">SendBloc for Developers</h1>
+    <p class="page-subtitle">Send and receive end-to-end encrypted messages from your own programs: bots, alerts, support desks, and tools for your team.</p>
+    <div class="page-meta"><span class="badge-active">Beta</span></div>
+  </div>
+  <div class="content-card">
+    <h2>How it works</h2>
+    <p>SendBloc has no message server, so there is no API key to apply for and no central API to call. Your program gets its own SendBloc wallet and is a user like any other. Messages are encrypted and opened where your program runs, by the same code as the app, and travel over the same independent relays.</p>
+    <p>It's free. You need <a href="https://nodejs.org">Node.js</a> 22 or later on a computer or server that stays on.</p>
+
+    <h2>Download</h2>
+    <ul>
+      <li><a href="/sdk/sendbloc.mjs" download>sendbloc.mjs</a>: the library, in one file. It needs no other packages.</li>
+      <li><a href="/sdk/sendbloc.d.mts" download>sendbloc.d.mts</a>: types for TypeScript. Optional.</li>
+      <li><a href="/sdk/sendbloc-server.mjs" download>sendbloc-server.mjs</a>: for other programming languages. Put it in the same folder as the library.</li>
+    </ul>
+
+    <h2>Start in JavaScript</h2>
+    <p>Make a wallet for your program. Don't use your own, because whoever runs the program can read everything in it.</p>
+    <pre tabindex="0"><code>node -e "import('./sendbloc.mjs').then(s =&gt; console.log(s.SendBloc.newWallet()))" </code></pre>
+    <p>Keep those 12 words in an environment variable called <code>SENDBLOC_WORDS</code>, not in your code. Then save this as <code>bot.mjs</code> and run <code>node bot.mjs</code>:</p>
+    <pre tabindex="0"><code>import { SendBloc } from './sendbloc.mjs';
+
+const me = await SendBloc.open({ words: process.env.SENDBLOC_WORDS, username: 'helper', accept: true });
+console.log('Write to me:', me.code);
+
+me.on('message', async m =&gt; {
+  if (m.text === 'ping') await m.reply('pong');
+});</code></pre>
+    <p>Open SendBloc, start a new conversation with the code it prints, and send "ping".</p>
+
+    <h2>The library</h2>
+    <h3>SendBloc.open(options)</h3>
+    <table><tr><th>Option</th><th>What it does</th></tr><tr><td><code>words</code></td><td>The 12 words of the wallet. Required.</td></tr><tr><td><code>folder</code></td><td>Where its encrypted history is kept. The default is <code>./sendbloc-data</code>. Keep this folder between restarts. One program at a time can use it.</td></tr><tr><td><code>username</code></td><td>Gives it a short code, like <code>helper.7k3f9-q2xma</code>.</td></tr><tr><td><code>accept</code></td><td><code>true</code> lets anyone start a chat. Otherwise you get a <code>request</code> first.</td></tr><tr><td><code>history</code></td><td><code>true</code> also hands over messages from before the folder was first used.</td></tr></table>
+    <h3>Receiving</h3>
+    <table><tr><th>Event</th><th>You get</th></tr><tr><td><code>message</code></td><td><code>id</code>, <code>chat</code>, <code>group</code>, <code>from</code>, <code>text</code>, <code>time</code>, <code>file</code>, <code>replyTo</code>, and <code>reply(text)</code> and <code>react(emoji)</code>. If there is a file, <code>await m.file.download()</code> gives its bytes.</td></tr><tr><td><code>request</code></td><td>Someone new wants to chat: <code>from</code>, <code>text</code>, <code>accept()</code>, and <code>block()</code>.</td></tr><tr><td><code>error</code></td><td>One of your handlers failed.</td></tr></table>
+    <p>Messages in one chat arrive in order, and the next one waits until your handler has finished. If your program stops halfway, it gets that message again at the next start, so make sure handling a message twice does no harm. Relays keep messages for about 30 days while your program is off.</p>
+    <h3>Sending</h3>
+    <table><tr><th>Call</th><th>What it does</th></tr><tr><td><code>send(to, text)</code></td><td><code>to</code> is a contact code, an invite link, or the <code>chat</code> of a message. It finishes once a relay has the message, and throws an error if that fails.</td></tr><tr><td><code>sendFile(to, { path })</code></td><td>Sends a file of up to 20 MB. You can also pass <code>{ name, bytes }</code>.</td></tr><tr><td><code>createGroup(name, people)</code></td><td>Starts a group of up to 20, counting your program.</td></tr><tr><td><code>chats()</code>, <code>messages(chat)</code></td><td>What it has stored.</td></tr><tr><td><code>accept(chat)</code>, <code>block(chat)</code>, <code>clear(chat)</code></td><td>Lets someone in, keeps them out, or removes the messages stored here.</td></tr><tr><td><code>close()</code></td><td>Finishes sending, saves, and disconnects.</td></tr></table>
+
+    <h2>Other languages, over HTTP</h2>
+    <p><code>sendbloc-server.mjs</code> runs next to your program and speaks plain HTTP. It can only be reached from the same computer. Don't open it to the internet, because the messages are readable on that side.</p>
+    <pre tabindex="0"><code>node sendbloc-server.mjs new     # prints 12 words for a new wallet
+
+export SENDBLOC_WORDS="your twelve words"
+export SENDBLOC_TOKEN="$(openssl rand -hex 24)"
+export SENDBLOC_WEBHOOK="http://127.0.0.1:9000"
+export SENDBLOC_ACCEPT=all
+node sendbloc-server.mjs</code></pre>
+    <p>Send the token with every request, as <code>Authorization: Bearer</code> followed by the token.</p>
+    <table><tr><th>Request</th><th>What it does</th></tr><tr><td><code>GET /me</code></td><td>The code and link others use to write to it.</td></tr><tr><td><code>POST /messages</code></td><td>Sends <code>{"to", "text", "replyTo"}</code>. <code>replyTo</code> is optional.</td></tr><tr><td><code>GET /messages?chat=</code></td><td>The latest 100 messages of a chat. Add <code>&amp;after=</code> and a message id for the ones that follow it.</td></tr><tr><td><code>POST /files?to=&amp;name=</code></td><td>Sends the body of the request as a file.</td></tr><tr><td><code>GET /files?chat=&amp;message=</code></td><td>The file in a message.</td></tr><tr><td><code>POST /reactions</code></td><td><code>{"chat", "message", "emoji"}</code></td></tr><tr><td><code>GET /chats</code></td><td>Everyone it talks to.</td></tr><tr><td><code>POST /accept</code>, <code>POST /block</code></td><td><code>{"chat"}</code></td></tr></table>
+    <p>New messages are sent to your webhook as JSON, with a signature so you know they're real. If your program doesn't answer with a 2xx status, it tries again for about four minutes. You can also set <code>SENDBLOC_USERNAME</code>, <code>SENDBLOC_FOLDER</code>, and <code>PORT</code>.</p>
+    <h3>An example in Python</h3>
+    <pre tabindex="0"><code>import hashlib, hmac, json, os, urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+TOKEN = os.environ['SENDBLOC_TOKEN']
+
+def send(to, text):
+    body = json.dumps({'to': to, 'text': text}).encode()
+    urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8787/messages', body,
+        {'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json'}))
+
+class Hook(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers['Content-Length']))
+        signed = self.headers['X-SendBloc-Time'].encode() + b'.' + body
+        right = hmac.new(TOKEN.encode(), signed, hashlib.sha256).hexdigest()
+        good = hmac.compare_digest(right, self.headers['X-SendBloc-Signature'])
+        self.send_response(200 if good else 401)
+        self.end_headers()
+        if good:
+            data = json.loads(body)
+            if data['type'] == 'message':
+                send(data['message']['chat'], 'You said: ' + data['message']['text'])
+
+HTTPServer(('127.0.0.1', 9000), Hook).serve_forever()</code></pre>
+
+    <h2>Good to know</h2>
+    <ul>
+      <li><strong>Tell people they're writing to a program.</strong> Encryption protects messages on the way. Whoever runs the program can read what people send it.</li>
+      <li><strong>Don't send messages people didn't ask for.</strong> The <a href="terms.html">Terms</a> forbid spam. Messages from someone new arrive as a request, and people can block your program.</li>
+      <li><strong>Don't send in bulk.</strong> The relays are run by volunteers and other companies, and limit how fast one computer can send. The library sends one message at a time.</li>
+      <li><strong>Guard the 12 words.</strong> Anyone who has them can read your program's messages and write in its name.</li>
+      <li><strong>Relays see your server's IP address</strong> and when it connects, like for any user.</li>
+      <li><strong>Not included:</strong> calls, secret chats, read receipts, and shared plans.</li>
+      <li><strong>This is beta software.</strong> It hasn't had an independent security audit, and names may still change.</li>
+    </ul>
+  </div>
+</div>
+
+<footer>
+  <div class="footer-left">
+    <img src="sendbloc-icon.png" alt="SendBloc" style="width:24px;height:24px;border-radius:6px" />
+    <span>&copy; 2026 SendBloc Protocol</span>
+  </div>
+  <div class="footer-links">
+    <a href="index.html">Home</a>
+    <a href="blog.html">Blog</a>
+    <a href="privacy.html">Privacy</a>
+    <a href="terms.html">Terms</a>
+  </div>
+</footer>
+</body>
+</html>

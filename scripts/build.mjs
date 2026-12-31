@@ -3,7 +3,7 @@
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
+import fs from 'node:fs'; import path from 'node:path';
 const SITE = process.env.SITE || 'https://www.sendbloc.com';
 const RELAYS = process.env.RELAYS?.split(',') || ['nos.lol', 'relay.primal.net', 'offchain.pub', 'nostr.mom', 'nostr.bitcoiner.social', 'nostr.data.haus', 'relay.ditto.pub', 'nostr-01.yakihonne.com', 'freelay.sovbit.host', 'no.str.cr', 'nostr.azzamo.net', 'airfry.utxo.one', 'relay.dreamith.to', 'relay.satlantis.io', 'relay.bnos.space'].map(h => 'wss://' + h);
 // The ones that versions before spreading use (see relays.js).
@@ -40,6 +40,14 @@ shared(EXT, '');
 for (const f of fs.readdirSync('extension')) {
   const b = fs.readFileSync('extension/' + f);
   fs.writeFileSync(`${EXT}/${f}`, /\.js(on)?$/.test(f) ? b.toString().replaceAll('__SITE__', SITE).replace('connect-src wss:', RELEASE ? 'connect-src wss:' : 'connect-src ws:') : b);
+}
+// The library for developers: the app's own code, with a folder for its history in place of a browser's storage.
+{
+  const SDK = RELEASE ? 'sdk' : `dist/test-sdk${process.env.PORT || ''}`; fs.mkdirSync(SDK, { recursive: true });
+  const swap = { name: 'node', setup(b) { b.onResolve({ filter: /^\.\/(db|platform)\.js$/ }, a => ({ path: path.resolve('src/sdk', a.path === './db.js' ? 'store.js' : 'platform.js') })); } };
+  await build({ entryPoints: ['src/sdk/index.js'], outfile: SDK + '/sendbloc.mjs', bundle: true, minifySyntax: true, minifyWhitespace: true, legalComments: 'none', platform: 'node', format: 'esm', target: 'node22', plugins: [swap], inject: ['src/sdk/shim.js'],
+    banner: { js: '// SendBloc for Node 22 or later. How to use it: https://www.sendbloc.com/developers.html' }, define: { __SITE__: JSON.stringify(SITE), __RELAYS__: JSON.stringify(RELAYS), __OLD__: JSON.stringify(OLD), localStorage: '__localStorage', document: '__document', window: 'globalThis' } });
+  fs.copyFileSync('src/sdk/server.js', SDK + '/sendbloc-server.mjs'); fs.copyFileSync('src/sdk/sendbloc.d.mts', SDK + '/sendbloc.d.mts');
 }
 if (RELEASE) {
   fs.mkdirSync('downloads', { recursive: true }); fs.rmSync('downloads/sendbloc-chrome.zip', { force: true });

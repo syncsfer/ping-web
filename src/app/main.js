@@ -849,8 +849,10 @@ function openSheet(build) {
     for (const el of [content.body].flat(9).filter(Boolean)) { if (el.tagName === 'H3') out.push(h('section', { class: 'box' })); out.at(-1).append(el); }
     content.body = out.filter(x => x.childNodes.length);
   }
-  own.build = build; own.rev = chat?.boards.rev; const top = own.scrollTop, at = again && document.activeElement, held = at && own.contains(at) && markOf(at), typed = held && at.type === 'text' && [at.value, at.selectionStart, at.selectionEnd];
+  own.build = build; own.rev = chat?.boards.rev; const half = again ? [...own.querySelectorAll('input[type=text],input:not([type]),textarea')].filter(x => x.value !== (x._val ?? '')).map(x => [markOf(x), x.value]) : []; // typed but not saved yet
+  const top = own.scrollTop, at = again && document.activeElement, held = at && own.contains(at) && markOf(at), typed = held && at.type === 'text' && [at.value, at.selectionStart, at.selectionEnd];
   sheet.replaceChildren(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', { id: 'sheet-name' }, content.title), icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
+  for (const [mark, v] of half) { const el = [...own.querySelectorAll('input,textarea')].find(x => markOf(x) === mark); if (el) el.value = v; }
   if (again) { own.scrollTop = top; const el = held && [...own.querySelectorAll(at.tagName)].find(x => markOf(x) === held); if (el) { if (typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); } el.focus({ preventScroll: true }); } } else { document.body.append(sheet); sheet.showModal(); settle(); }
 }
 const markOf = el => el.dataset.focus || el.getAttribute('aria-label') || el.name || el.textContent;

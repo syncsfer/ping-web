@@ -6,7 +6,8 @@ module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Allow-Headers', 'content-type'); res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-  let b = req.body, url; try { if (typeof b === 'string') b = JSON.parse(b); url = new URL(b.e); } catch { return res.status(400).json({ error: 'Bad request' }); }
+  let b, url; // reading the body throws when it isn't valid JSON
+  try { b = req.body; if (typeof b === 'string') b = JSON.parse(b); url = new URL(b.e); } catch { return res.status(400).json({ error: 'Bad request' }); }
   const text = (s, re, max) => typeof s === 'string' && s.length <= max && re.test(s);
   if (url.protocol !== 'https:' || url.port || url.username || url.password || !HOSTS.test(url.hostname) || url.href.length > 1200 || !text(b.auth, /^vapid t=[\w.-]+, k=[\w-]+$/, 800) || !text(b.body, /^[\w-]+$/, 1000) || typeof b.call !== 'boolean' || ![undefined, true].includes(b.remind)) return res.status(400).json({ error: 'Bad request' });
   try {

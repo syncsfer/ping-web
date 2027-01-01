@@ -3,7 +3,7 @@ import assert from 'node:assert';
 globalThis.window = globalThis; globalThis.location = { protocol: 'https:', origin: 'https://www.sendbloc.com' }; globalThis.matchMedia = () => ({ matches: false });
 const B = await import('../src/app/boards.js'), C = await import('../src/app/crypto.js');
 const words = await import('@scure/bip39'), { wordlist } = await import('@scure/bip39/wordlists/english'), who = () => C.identity(words.generateMnemonic(wordlist)).pub, [a, b, c, z] = [who(), who(), who(), who()].sort();
-const G = 'g:' + '0'.repeat(32), make = (me, members) => { const sent = [], chat = { me: { pub: me }, convs: { [G]: { state: 'ok' } }, members, audience: () => chat.members.filter(p => p !== me), post: (to, body) => sent.push([to, JSON.parse(JSON.stringify(body))]), onChange() {}, db: { put: async () => {}, del: async () => {} } }; const x = new B.Boards(chat); x.sent = sent; x.chat = chat; return x; };
+const G = 'g:' + '0'.repeat(32), make = (me, members) => { const sent = [], chat = { me: { pub: me }, convs: { [G]: { state: 'ok' } }, members, audience: () => chat.members.filter(p => p !== me), mates: () => chat.members, post: (to, body) => sent.push([to, JSON.parse(JSON.stringify(body))]), onChange() {}, db: { put: async () => {}, del: async () => {} } }; const x = new B.Boards(chat); x.sent = sent; x.chat = chat; return x; };
 const pass = async (from, to, sent = from.sent) => { for (const [p, body] of sent) if (p.includes(to.chat.me.pub)) await to.take({ from: from.chat.me.pub, body, ts: Date.now() }, false); };
 const all = [a, b, c], A = make(a, all), Bo = make(b, all), Ca = make(c, all);
 // Changes made at once and delivered in different orders

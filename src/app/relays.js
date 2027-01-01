@@ -95,7 +95,8 @@ class Relay {
     } else if (type === 'EOSE' && !p.done) {
       p.done = true;
       // Relays cap replies, so keep stepping back until a page is short or no longer moves.
-      if (p.n >= 50 && p.oldest < (p.filter.until ?? Infinity)) this.request({ ...p.filter, until: p.oldest }, false);
+      // A page that's all from one second is passed over, or someone could hide everything older behind a pile of junk.
+      if (p.n >= 50 && p.oldest <= (p.filter.until ?? Infinity)) this.request({ ...p.filter, until: p.oldest - (p.oldest === p.filter.until) }, false);
       if (!p.live) { this.tell(['CLOSE', id]); this.pages.delete(id); }
       if (--this.pending === 0) this.pool.onSynced(this.url, this.started);
     } else if (type === 'CLOSED') { // it refused, so it's asked again after a while
@@ -193,8 +194,8 @@ export class Pool {
       do {
         last = until; let n = 0, oldest = Infinity;
         const ok = await r.ask(until ? { ...filter, until } : filter, ev => { n++; oldest = Math.min(oldest, ev?.created_at || Infinity); if (got.length < 5 && (!want || want(ev))) got.push(ev); }, 20000); if (!ok) r.late = Date.now() + 120000;
-        until = want && !got.length && n >= 50 && oldest < Infinity ? oldest : 0;
-      } while (until && until !== last && (r.dug = (r.dug || 0) + 1) < 200);
+        until = want && !got.length && n >= 50 && oldest < Infinity ? oldest - (oldest === last) : 0;
+      } while (until && !(until >= last) && (r.dug = (r.dug || 0) + 1) < 200);
       for (const ev of got) if (isEvent(ev)) try { return { v: await check(ev, r.url) }; } catch {}
     };
     return new Promise(done => {

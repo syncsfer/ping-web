@@ -1,4 +1,4 @@
-import { readPay } from './pay.js';
+import { packPay, readPay } from './pay.js';
 import { isEmoji } from './emoji.js';
 import * as C from './crypto.js';
 import { openDb } from './db.js';
@@ -774,7 +774,7 @@ export class Chat {
       // Kept apart from the message, because a large file has hundreds of pieces.
       await this.db.putFile('ids:' + m.id, new TextEncoder().encode(JSON.stringify(sent.ids))); m.sent = { k: sent.k, ids: [], at: sent.at }; await this.db.put(key, m);
     }
-    const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }), ...(m.card && { card: m.card }), ...(m.pay && { pay: readPay(m.pay) }) };
+    const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }), ...(m.card && { card: m.card }), ...(m.pay && { pay: packPay(m.pay) }) };
     let body; try { if (secret) body = { sec: { id: m.conv.slice(2), k: 'msg', ...await this.secrets.box(m) } }; } catch (e) { m.status = 'failed'; m.error = e.message; return this.onChange(); }
     body ||= c.g ? { text: m.text, ...extra, g: C.packGroup(c.g) } : group ? { text: m.text, ...extra, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, ...extra, peer: m.conv, ...(c.via && { via: c.via }) };
     const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [c.peer || m.conv];

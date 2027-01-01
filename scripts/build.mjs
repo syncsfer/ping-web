@@ -10,7 +10,9 @@ const RELAYS = process.env.RELAYS?.split(',') || ['nos.lol', 'relay.primal.net',
 const OLD = process.env.RELAYS ? process.env.OLD?.split(',') || [] : ['relay.damus.io', 'nos.lol', 'relay.primal.net', 'offchain.pub', 'nostr.mom'].map(h => 'wss://' + h);
 const RELEASE = !process.env.RELAYS; // test builds stay inside dist/
 const EXT = RELEASE ? 'dist/extension' : 'dist/test-extension' + (process.env.PORT || ''), WEB = RELEASE ? 'app' : `dist/test-web${process.env.PORT || ''}/app`;
-const draft = (await build({ entryPoints: ['src/app/main.js'], bundle: true, minify: true, write: false, format: 'iife', target: ['safari16.4', 'chrome116'], define: { __VERSION__: '"@VERSION@"', __SITE__: JSON.stringify(SITE), __RELAYS__: JSON.stringify(RELAYS), __OLD__: JSON.stringify(OLD) } })).outputFiles[0].contents;
+// Payments with real money. Before this is true: the owner's go-ahead, and the Terms and Privacy Policy brought up to date.
+const REAL_MONEY = false;
+const draft = (await build({ entryPoints: ['src/app/main.js'], bundle: true, minify: true, write: false, format: 'iife', target: ['safari16.4', 'chrome116'], define: { __REAL__: String(REAL_MONEY), __VERSION__: '"@VERSION@"', __SITE__: JSON.stringify(SITE), __RELAYS__: JSON.stringify(RELAYS), __OLD__: JSON.stringify(OLD) } })).outputFiles[0].contents;
 const media = fs.readFileSync('src/app/media.js');
 const html = fs.readFileSync('src/app/index.html', 'utf8');
 const web = `<base href="/app/">

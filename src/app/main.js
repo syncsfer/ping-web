@@ -7,7 +7,6 @@ import { canPush, once, stillOn, subscribe, unsubscribe, wake } from './push.js'
 import { makeBackup, restoreBackup } from './backup.js';
 import { Identities, LASTS, MOST } from './identities.js';
 import { LINK_ENDS } from './links.js';
-import { payOn } from './pay.js';
 import { makePay, wantsPay } from './payviews.js';
 import { design, drawingUrl, printMany, SIZES, TINTS, toPng } from './connect.js';
 import { makePlans } from './plans.js';
@@ -369,7 +368,7 @@ async function begin(phrase) {
   ids = new Identities(chat, phrase, { run: startSide, ended: endSide, change: () => { if (sheet?.open && sheet.build === identities) openSheet(identities); render(); } });
   readySound();
   await chat.start(); Object.assign(drafts, chat.drafts);
-  render(); followLink(); if (showPay) { showPay = false; openSheet(pays.wallet); } pays.resume(chat); checkClock(); checkWake().catch(() => {}); ids.start().catch(() => toast('Your other identities couldn’t be opened. Reopen SendBloc to try again.'));
+  render(); followLink(); if (showPay) { pays.open(showPay); showPay = null; } pays.resume(chat); checkClock(); checkWake().catch(() => {}); ids.start().catch(() => toast('Your other identities couldn’t be opened. Reopen SendBloc to try again.'));
   if (localStorage.offered) offerQuick();
 }
 async function lock() { dropVoice(); closeMedia(); for (const s of sessions.values()) await s.calls.leave(); ids.stop(); home.chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; restart(); }
@@ -431,7 +430,8 @@ async function deleteIdentity(s) {
 const sideAt = {}; // how far down each tab has been scrolled
 let tab = 'chats', shownSide = ''; // what the side shows: chats, calendar or plans
 const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, convName, form, field, saveAs, go, render, avatar, get pays() { return pays; } });
-const pays = makePay({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, form, copy, SITE, render: () => render(), settled: (c, d) => plans.settled(c, d) });
+const pays = makePay({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, form, copy, SITE, render: () => render(), settled: (c, d) => plans.settled(c, d), signIn: () => signIn(),
+  account: () => me !== home ? 'Real payments work only in your main account. Switch to it first.' : isGuest() ? 'Save your account first. A guest’s money would be lost with the browser’s data.' : '' });
 const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), ask, toast, form, field, saveAs, copy, ends, SITE, until: () => me.item?.until });
 // Someone opened a link to a file. It has connections of its own, so nothing ties it to an account on this device.
 function openDrop(link, asSheet) {
@@ -800,7 +800,7 @@ function conversation() {
     if (m.notice || m.deleted) return [day, h('p', { class: 'notice' }, m.notice ? noticeText(m.notice) : deletedText(m))];
     const mine = m.from === chat.me.pub, next = !fresh && prev.from === m.from && !prev.notice && !prev.deleted && m.ts - prev.ts < 5 * 60000; // follows on from the one above
     return [day, h('div', { class: 'msg' + (mine ? ' mine' : '') + (next ? ' next' : ''), 'data-id': m.from + m.id },
-    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : m.pay && pays.can(id) ? pays.card(m) : m.file ? fileBubble(m) : h('p', { dir: 'auto' }, c.state === 'request' ? m.text : linked(m.text)), reactions(m),
+    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : pays.shows(m) ? pays.card(m) : m.file ? fileBubble(m) : h('p', { dir: 'auto' }, c.state === 'request' ? m.text : linked(m.text)), reactions(m),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : [m.x && drawn(ICONS.timer, 13), m.ed && 'Edited · ', hour(m.ts), mine && ticks(receipt(m))], h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, drawn(ICONS.dots, 16))))]; };
   const forget = label => btn(label, async () => { await chat.secrets.remove(id); view = null; render(); }, c.state === 'request' ? 'danger' : '');
   const compose = secret && c.state === 'asking' ? h('div', { class: 'request' }, h('p', { role: 'status' }, `Waiting for ${convName(id)} to accept. They need the latest version of SendBloc. You can start writing once they do.`), forget('Cancel'))
@@ -1079,7 +1079,7 @@ function settingsTab() {
   return h('div', { class: 'tab-page' },
     h('button', { type: 'button', class: 'profile', 'aria-label': 'Edit profile', 'data-focus': 'profile', onclick: () => openSheet(picture) }, avatar(chat.me.pub), h('span', { class: 'grow' }, h('b', {}, handle(chat.me.pub) || 'Add your name'), h('small', {}, chat.username ? short(chat.me.pub) : 'Choose a username and picture')), drawn(ICONS.next, 16)),
     cells(cell(ICONS.qr, 'blue', 'Share my code', () => openSheet(share)), cell(ICONS.people, 'violet', 'Your identities', () => openSheet(identities), sessions.size > 1 ? String(sessions.size) : ''), !main && cell(ICONS.pen, 'orange', me.item.kind === 'alias' ? 'This alias' : 'This temporary identity', () => openSheet(thisIdentity), labelOf(me))),
-    cells(cell(ICONS.link, 'violet', 'Links and codes to print', () => openSheet(links)), cell(ICONS.file, 'blue', 'Files sent with a link', drops.list), payOn() && cell(ICONS.money, 'green', 'Test payments', () => openSheet(pays.wallet), 'Play money')),
+    cells(cell(ICONS.link, 'violet', 'Links and codes to print', () => openSheet(links)), cell(ICONS.file, 'blue', 'Files sent with a link', drops.list), pays.cells(cell)),
     main && cells(cell(ICONS.bell, 'red', 'Notifications', () => openSheet(alertSettings), canAlert ? alertsOn() ? 'On' : 'Off' : ''), cell(ICONS.hand, 'green', 'Calls and privacy', () => openSheet(privacySettings), blocked ? blocked + ' blocked' : ''), cell(ICONS.half, 'gray', 'Appearance', () => openSheet(appearance), { light: 'Light', dark: 'Dark' }[localStorage.theme] || 'Automatic')),
     cells(main && cell(ICONS.key, 'orange', 'Sign-in and 12 words', () => openSheet(signIn)), me.item?.kind !== 'temporary' && cell(ICONS.save, 'green', 'Backup', () => openSheet(backupSheet), !main ? '' : localStorage.backupAt ? new Date(+localStorage.backupAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'None yet'), main && cell(ICONS.phone2, 'gray', 'Use another device', () => openSheet(otherDevice)), !main && blocked > 0 && cell(ICONS.hand, 'green', 'Calls and privacy', () => openSheet(privacySettings), blocked + ' blocked')),
     cells(cell(ICONS.lock, 'blue', 'How SendBloc protects you', () => openSheet(protects)), main && cell(ICONS.globe, 'gray', 'Relays', () => openSheet(relaySettings), `${up} connected`)),
@@ -1176,13 +1176,14 @@ const idle = () => !sheet && !view && !rec && !starting && !document.querySelect
   && [...sessions.values()].every(s => !s.calls?.cur && !Object.values(s.drafts).some(t => t?.trim()) && !Object.values(s.chat.msgs).some(l => l.slice(-20).some(m => m.status === 'sending')));
 if (!isExtension) keepUpdated({ safe: () => !!chat && !document.querySelector('.gate') && idle(), reload: () => restart(), ready: () => { if (chat) render(); } });
 
-let showPay = false; // opened with the link to test payments, before signing in
+let showPay = null; // opened with the link to test payments, before signing in
 const invitedBy = hash => hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
 function followLink(hash) {
   if (typeof hash !== 'string') hash = location.hash; // also called by the browser when the address changes
   if (chat && hash === '#scan') { history.replaceState(history.state, '', location.pathname); scan(); return; }
   const file = parseDrop(hash); if (file) { if (!chat) return openDrop(file); history.replaceState(history.state, '', location.pathname); return openDrop(file, true); }
-  if (wantsPay(hash) && !isExtension) { localStorage.testPay = '1'; history.replaceState(history.state, '', location.pathname); if (chat) { render(); openSheet(pays.wallet); } else showPay = true; return; }
+  const kind = !isExtension && wantsPay(hash);
+  if (kind) { if (kind === 'test') localStorage.testPay = '1'; history.replaceState(history.state, '', location.pathname); if (chat) { render(); pays.open(kind); } else showPay = kind; return; }
   const join = C.parseJoin(hash), link = join || invitedBy(hash);
   if (!chat) { if (link && !hasVault() && document.querySelector('.gate')) welcome(); return; }
   if (!link && /^#(add|join|drop)=/.test(hash)) { history.replaceState(history.state, '', location.pathname); return toast('That link is damaged or incomplete. Ask for it again.'); }

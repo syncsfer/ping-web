@@ -117,8 +117,8 @@ export function makePlans(ui) {
   const showMoney = conv => live(() => {
     const b = board(conv), owed = debts(b).sort((x, y) => [y.f, y.o].includes(me()) - [x.f, x.o].includes(me())), all = [...b.bills, ...b.pays].sort((x, y) => y.at - x.at);
     return { title: 'Expenses', cards: 1, body: [h('p', { class: 'standing' }, standing(b) || 'No expenses yet.'),
-      owed.map(d => h('div', { class: 'line' }, h('span', { class: 'grow' }, debtText(d) + ' ', h('b', {}, money(d.a, d.c))), d.f === me() && d.c === 'USD' && ui.pays.can(d.o) && btn('Pay (test)', () => ui.pays.send(d.o, { a: d.a * UNIT, debt: { conv, d } }), 'small'), [d.f, d.o].includes(me()) && btn(d.f === me() ? 'I paid' : 'I got it', () => settle(conv, d), 'small'))),
-      btn('Add an expense', () => newBill(conv), 'primary'), h('p', { class: 'muted' }, 'SendBloc keeps count. It doesn’t move any money.' + (ui.pays.on() ? ' Test payments use play money, but they do mark expenses as paid.' : '')),
+      owed.map(d => h('div', { class: 'line' }, h('span', { class: 'grow' }, debtText(d) + ' ', h('b', {}, money(d.a, d.c))), d.f === me() && d.c === 'USD' && ui.pays.payers(d.o).map(([name, send]) => btn(name, () => send(d.o, { a: d.a * UNIT, debt: { conv, d } }), 'small')), [d.f, d.o].includes(me()) && btn(d.f === me() ? 'I paid' : 'I got it', () => settle(conv, d), 'small'))),
+      btn('Add an expense', () => newBill(conv), 'primary'), h('p', { class: 'muted' }, (ui.pays.real() ? 'SendBloc keeps count. Money moves only when you press Pay and confirm it.' : 'SendBloc keeps count. It doesn’t move any money.') + (ui.pays.test() ? ' Test payments use play money, but they do mark expenses as paid.' : '')),
       all.length > 0 && [h('h3', {}, 'History'), h('div', { class: 'plan-rows' }, all.map(x => line(ICONS.money, x.t || `${personName(x.f)} paid ${x.o === me() ? 'you' : personName(x.o)}`, x.t ? `${x.p === me() ? 'You' : personName(x.p)} paid · ${!Array.isArray(x.s) ? 'custom split' : x.s.length === 1 ? 'for 1 person' : `split ${x.s.length} ways`}` : 'Payment', () => show(conv, x.key), h('b', {}, money(x.a, x.c)))))]] };
   });
   const showBill = (conv, key) => live(() => {

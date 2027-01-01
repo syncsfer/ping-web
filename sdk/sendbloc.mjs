@@ -2692,11 +2692,11 @@ sulate: secretKey does not match prepared publicKey");let sponge=newSponge();try
 cleanSponge(sponge)}},clean:()=>{cleaned||(cleanBytes(tHat,A),cleaned=!0)}})}})}var ml_kem768=createKyber(PARAMS[768],{cPackU:compressPack10,uDecompU:unpackDecompress10,cPackV:compressPack4,uDecompV:unpackDecompress4,cbd1:sampleCBD2});var WEEK=7*86400,GIFT_WRAP=1059,b64=b=>{let s="";for(let x of b)s+=String.fromCharCode(x);return btoa(s)},unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),newId=()=>bytesToHex(
 randomBytes(16)),newPhrase=()=>generateMnemonic(wordlist),cleanPhrase=p=>p.trim().toLowerCase().split(/\s+/).join(" "),validPhrase=p=>validateMnemonic(cleanPhrase(
 p),wordlist),points=new Set;function isPub(p){if(typeof p!="string"||!/^0[23][0-9a-f]{64}$/.test(p))return!1;if(points.has(p))return!0;try{secp256k1.ProjectivePoint.
-fromHex(p)}catch{return!1}return points.size>5e3&&points.clear(),points.add(p),!0}function address(pub){let a=bytesToHex(keccak_256(secp256k1.ProjectivePoint.fromHex(
-pub).toRawBytes(!1).slice(1)).slice(12)),h=bytesToHex(keccak_256(utf8ToBytes(a)));return"0x"+[...a].map((c,i)=>parseInt(h[i],16)>=8?c.toUpperCase():c).join("")}
-var toCode=pub=>bech32.encode("sb",bech32.toWords(hexToBytes(pub)),100);function fromCode(s){try{let d=bech32.decode(s.trim().replace(/^.*#add=/,"").replace(/&.*$/,
-"").toLowerCase(),100),pub=bytesToHex(bech32.fromWords(d.words));return d.prefix!=="sb"||!isPub(pub)?null:(secp256k1.ProjectivePoint.fromHex(pub),pub)}catch{return null}}
-function ethHash(message){let m=utf8ToBytes(message);return keccak_256(concatBytes(utf8ToBytes(`Ethereum Signed Message:
+fromHex(p)}catch{return!1}return points.size>5e3&&points.clear(),points.add(p),!0}function address(pub){return spelled(bytesToHex(keccak_256(secp256k1.ProjectivePoint.
+fromHex(pub).toRawBytes(!1).slice(1)).slice(12)))}function spelled(a){let h=bytesToHex(keccak_256(utf8ToBytes(a)));return"0x"+[...a].map((c,i)=>parseInt(h[i],16)>=
+8?c.toUpperCase():c).join("")}var toCode=pub=>bech32.encode("sb",bech32.toWords(hexToBytes(pub)),100);function fromCode(s){try{let d=bech32.decode(s.trim().replace(
+/^.*#add=/,"").replace(/&.*$/,"").toLowerCase(),100),pub=bytesToHex(bech32.fromWords(d.words));return d.prefix!=="sb"||!isPub(pub)?null:(secp256k1.ProjectivePoint.
+fromHex(pub),pub)}catch{return null}}function ethHash(message){let m=utf8ToBytes(message);return keccak_256(concatBytes(utf8ToBytes(`Ethereum Signed Message:
 `+m.length),m))}function sign(priv,message){let s=secp256k1.sign(ethHash(message),priv);return"0x"+bytesToHex(s.toCompactRawBytes())+(27+s.recovery).toString(16)}
 function signedBy(pub,message,sig){try{let b=hexToBytes(sig.slice(2));return b.length===65&&secp256k1.Signature.fromCompact(b.slice(0,64)).addRecoveryBit(b[64]-
 27).recoverPublicKey(ethHash(message)).toHex(!0)===pub}catch{return!1}}function identity(phrase){let seed=mnemonicToSeedSync(cleanPhrase(phrase)),root=HDKey.fromMasterSeed(seed).derive("m/44'/60'/0'/0"),priv=root.deriveChild(0).privateKey,
@@ -2846,10 +2846,12 @@ label2(i,of)),sent.until);sent.ids.push(ev.id);for(let tries=0;;tries++)try{awai
 await each(of,of>LARGE?8:4,async i=>{let got=await pool.collect({kinds:[1059],"#p":[boxOf(key,i)]},piecesFrom(home,of>LARGE,i,seen),async(ev,url)=>{let b=await decrypt(
 lock2,pieceOf(ev),label2(i,of));if(b.length!==PIECE)throw new Error("Bad piece");return ids?.push(ev.id),foundAt(home,url,seen),b});if(!got)throw new Error(pool.
 up?"It\u2019s no longer available.":"No connection.");out.set(got,i*PIECE),moved(++n/of)});let bytes=out.slice(0,f.s);if(bytesToHex(sha256(bytes))!==f.h)throw new Error(
-"It arrived damaged.");return bytes}var SITE="https://www.sendbloc.com";var MOST=1e8;var GWEI=10n**9n,TINY=10n**12n;var isAddress=a=>typeof a=="string"&&/^0x[0-9a-f]{40}$/.test(a)&&!/^0x0{40}$/.test(a),isTx=t=>typeof t=="string"&&/^0x[0-9a-f]{64}$/.test(t),isSum=a=>Number.isSafeInteger(
-a)&&a>0&&a<=MOST,isId=s=>typeof s=="string"&&/^[0-9a-f]{16,64}$/.test(s);function readPay(p){return!p||typeof p!="object"?null:p.k==="want"?{k:"want"}:p.k==="ad\
-dr"&&isAddress(p.to)?{k:"addr",to:p.to}:p.k==="ask"&&isAddress(p.to)&&isSum(p.a)&&isId(p.id)?{k:"ask",to:p.to,a:p.a,id:p.id}:p.k==="sent"&&isSum(p.a)&&isTx(p.tx)&&
-typeof p.sig=="string"&&/^0x[0-9a-f]{130}$/.test(p.sig)&&(p.id===void 0||isId(p.id))?{k:"sent",a:p.a,tx:p.tx,sig:p.sig,...p.id&&{id:p.id}}:null}var EMOJI=Object.entries({Smileys:"\u{1F600} grin happy smile|\u{1F603} happy smile|\u{1F604} happy laugh smile|\u{1F601} beaming grin|\u{1F606} laugh|\u{1F605} sweat relief laugh|\u{1F602} tears joy laugh lol\
+"It arrived damaged.");return bytes}var SITE="https://www.sendbloc.com";var ARC={key:"real",wire:"arc:",flag:"realPay",hash:"#payments",chain:5042n,node:typeof __REAL__>"u"||!__REAL__?"":typeof __ARC_REAL__>"u"?"wss://rpc.mainnet.ar\
+c.io":__ARC_REAL__,site:"https://explorer.arc.io/tx/",slot:"paying-real",words:"SendBloc payment",most:2e7,day:5e7,real:!0};var READ=1e9;var GWEI=10n**9n,TINY=10n**12n;var isAddress=a=>typeof a=="string"&&/^0x[0-9a-f]{40}$/.test(a)&&!/^0x0{40}$/.test(a),isTx=t=>typeof t=="string"&&/^0x[0-9a-f]{64}$/.test(t),isSum=a=>Number.isSafeInteger(
+a)&&a>0,isId=s=>typeof s=="string"&&/^[0-9a-f]{16,64}$/.test(s);function readPay(p){if(!p||typeof p!="object"||typeof p.k!="string")return null;let real=p.k.startsWith("arc:"),k=real?p.k.slice(4):p.k,out=x=>({k,...x,...real&&
+{real:1}}),sum=isSum(p.a)&&p.a<=READ;return k==="want"?out({}):k==="addr"&&isAddress(p.to)?out({to:p.to}):k==="ask"&&isAddress(p.to)&&sum&&isId(p.id)?out({to:p.
+to,a:p.a,id:p.id}):k==="sent"&&sum&&isTx(p.tx)&&typeof p.sig=="string"&&/^0x[0-9a-f]{130}$/.test(p.sig)&&(p.id===void 0||isId(p.id))?out({a:p.a,tx:p.tx,sig:p.sig,
+...p.id&&{id:p.id}}):null}function packPay(p){let{real,ok,...x}=p,w=real?{...x,k:"arc:"+x.k}:x;return readPay(w)?w:void 0}var EMOJI=Object.entries({Smileys:"\u{1F600} grin happy smile|\u{1F603} happy smile|\u{1F604} happy laugh smile|\u{1F601} beaming grin|\u{1F606} laugh|\u{1F605} sweat relief laugh|\u{1F602} tears joy laugh lol\
 |\u{1F923} rolling laugh lol|\u{1F60A} blush smile|\u{1F642} slight smile|\u{1F643} upside down silly|\u{1F609} wink|\u{1F607} angel innocent|\u{1F970} love hearts adore|\u{1F60D} love heart eyes|\u{1F929} star eyes wow exc\
 ited|\u{1F618} kiss|\u{1F60B} yum tasty|\u{1F61C} wink tongue silly|\u{1F92A} crazy silly|\u{1F917} hug|\u{1F92D} giggle oops|\u{1F92B} quiet secret shh|\u{1F914} think hmm|\u{1F928} doubt really|\u{1F610} neutral|\u{1F611} blank|\u{1F60F} smir\
 k|\u{1F644} eye roll|\u{1F62C} awkward grimace|\u{1F60C} relieved calm|\u{1F634} sleep tired|\u{1F971} yawn bored|\u{1F60E} cool sunglasses|\u{1F913} nerd smart|\u{1F9D0} inspect monocle|\u{1F973} party celebrate birthday|\u{1F62E}\
@@ -2890,7 +2892,7 @@ files,fileId(key)),async put(key,value){let id=recordName(me,key),plain2=text([k
 let id=recordName(me,key),box=await read2(rec,id);return box?parse(await decrypt(me.localKey,box,text(id)))[1]:null},del:key=>gone(rec,recordName(me,key)),async all(){
 let out=new Map;for(let id of await fs.readdir(rec)){if(id.endsWith(".tmp")){await fs.rm(path.join(rec,id),{force:!0});continue}try{let[k,v]=parse(await decrypt(
 me.localKey,await read2(rec,id),text(id)));out.set(k,v)}catch{}}return out},async close(){await Promise.allSettled([...turn.values()]),await fs.rm(lock2,{force:!0})},
-async destroy(){await Promise.allSettled([...turn.values()]),await fs.rm(dir,{recursive:!0,force:!0})}}}var DAY=864e5,MOST2=50,LINK_ENDS=[["Never",0],["1 day",DAY],["1 week",7*DAY],["1 month",30*DAY]],isKey=k=>typeof k=="string"&&/^[0-9a-f]{16}$/.test(k),linkKey=text4=>String(
+async destroy(){await Promise.allSettled([...turn.values()]),await fs.rm(dir,{recursive:!0,force:!0})}}}var DAY=864e5,MOST=50,LINK_ENDS=[["Never",0],["1 day",DAY],["1 week",7*DAY],["1 month",30*DAY]],isKey=k=>typeof k=="string"&&/^[0-9a-f]{16}$/.test(k),linkKey=text4=>String(
 text4).match(/&k=([0-9a-f]{16})(?![\w])/)?.[1],validName2=n=>typeof n=="string"&&!!n.trim()&&n.length<=40,when=t=>Number.isSafeInteger(t)&&t>=0,read=l=>l&&typeof l==
 "object"&&isKey(l.k)&&when(l.at)&&l.at<Date.now()+DAY&&(l.gone?{k:l.k,at:l.at,name:validName2(l.name)?l.name:"Old link",gone:1}:validName2(l.name)&&when(l.x||0)?
 {k:l.k,at:l.at,name:l.name,one:l.one?1:0,in:l.in?1:0,x:l.x||0,...l.one&&{who:(Array.isArray(l.who)?l.who:[]).filter(isPub).slice(0,5)}}:null),Links=class{constructor(chat){
@@ -2898,7 +2900,7 @@ this.chat=chat}get list(){return this.chat.linkList}get live(){return this.list.
 k)}people(k){return Object.values(this.chat.convs).filter(c=>c.came===k).length}ended(l){return!!(l.gone||l.x&&l.x<=Date.now()||l.one&&l.who.length)}arrive(from,k,ts){
 let l=this.find(k);return l?l.gone||l.x&&ts>l.x||l.one&&l.who.length&&!l.who.includes(from)?"shut":l.x&&Date.now()>l.x?"ask":(l.one&&!l.who.length&&(l.who.push(
 from),this.tell([l])),l.in?"in":"ask"):"ask"}async add({name,one,in:open2,x}){if(!validName2(name))throw new Error("Give it a name of up to 40 characters.");if(this.
-live.length>=MOST2)throw new Error(`You can have up to ${MOST2} at a time. Turn one off first.`);let l=read({k:newId().slice(0,16),at:Date.now(),name:name.trim(),
+live.length>=MOST)throw new Error(`You can have up to ${MOST} at a time. Turn one off first.`);let l=read({k:newId().slice(0,16),at:Date.now(),name:name.trim(),
 one,in:open2,x,who:[]});return this.list.push(l),await this.changed(l),l}async change(k,patch){let l=this.find(k);if(patch.name!==void 0&&!validName2(patch.name))
 throw new Error("Give it a name of up to 40 characters.");Object.assign(l,patch,{at:Math.max(Date.now(),l.at+1)}),await this.changed(l)}async end(k){let i=this.
 list.findIndex(l=>l.k===k),{name,at}=this.list[i];await this.changed(this.list[i]={k,name,at:Math.max(Date.now(),at+1),gone:1})}async changed(l){this.tell([l]),
@@ -3319,7 +3321,7 @@ key);return}if(m.file&&!m.file.up){let sent=m.sent,kept2=Date.now();try{let byte
 key,m).catch(()=>{}))},()=>m.deleted||this.stopped),!m.deleted&&!this.stopped&&(m.file.up=1)}catch(e){m.deleted||(m.status="failed",m.error=e.message)}if(delete this.
 moving[m.from+m.id],m.deleted)return this.eraseFile({sent});if(this.stopped)return;if(await this.db.put(key,m),!m.file.up)return this.onChange();await this.db.putFile(
 "ids:"+m.id,new TextEncoder().encode(JSON.stringify(sent.ids))),m.sent={k:sent.k,ids:[],at:sent.at},await this.db.put(key,m)}let extra=secret?{}:{...m.file&&{file:wire(
-m.file)},...m.re&&{re:m.re},...m.card&&{card:m.card},...m.pay&&{pay:readPay(m.pay)}},body;try{secret&&(body={sec:{id:m.conv.slice(2),k:"msg",...await this.secrets.
+m.file)},...m.re&&{re:m.re},...m.card&&{card:m.card},...m.pay&&{pay:packPay(m.pay)}},body;try{secret&&(body={sec:{id:m.conv.slice(2),k:"msg",...await this.secrets.
 box(m)}})}catch(e){return m.status="failed",m.error=e.message,this.onChange()}body||=c.g?{text:m.text,...extra,g:packGroup(c.g)}:group?{text:m.text,...extra,g:{
 id:m.conv.slice(2),name:c.name,members:c.members}}:{text:m.text,...extra,peer:m.conv,...c.via&&{via:c.via}};let others=group?c.members.filter(a=>a!==this.me.pub&&
 !c.gone?.includes(a)):[c.peer||m.conv];try{this.pool.warm(others),await Promise.all(others.map(p=>this.kemFor(p)));for(let to of[...others.map(p=>[Math.random(),

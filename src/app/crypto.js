@@ -31,7 +31,10 @@ export function isPub(p) {
   return true;
 }
 export function address(pub) {
-  const a = bytesToHex(keccak_256(secp256k1.ProjectivePoint.fromHex(pub).toRawBytes(false).slice(1)).slice(12));
+  return spelled(bytesToHex(keccak_256(secp256k1.ProjectivePoint.fromHex(pub).toRawBytes(false).slice(1)).slice(12)));
+}
+// The usual spelling of an address, where capitals work as a check for typing mistakes. a: 40 small hex digits
+export function spelled(a) {
   const h = bytesToHex(keccak_256(utf8ToBytes(a)));
   return '0x' + [...a].map((c, i) => parseInt(h[i], 16) >= 8 ? c.toUpperCase() : c).join('');
 }

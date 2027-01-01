@@ -77,6 +77,7 @@ export function identity(phrase) {
     pub: bytesToHex(secp256k1.getPublicKey(priv)), priv,
     // Made from the words, not from the wallet key: a quantum computer could work out that one from the public key.
     kem: ml_kem768.keygen(hkdf(sha256, seed, undefined, 'sendbloc/kem/v1', 64)),
+    backupKey: hkdf(sha256, seed, undefined, 'sendbloc/backup/v2', 32), // from the words as well, because backups are kept for years
     localKey: hkdf(sha256, priv, undefined, 'sendbloc/local/v1', 32),
     sign: m => sign(priv, m),
     // For payments (see pay.js). Other wallet apps show it as the second account of the same 12 words.

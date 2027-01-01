@@ -7,11 +7,12 @@ import { concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils';
 import * as C from './crypto.js';
 import { isSecret } from './secret.js';
 
-const MAGIC = utf8ToBytes('SendBloc backup 1\n'), HEAD = MAGIC.length + 16, u32 = n => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; }, num = b => new DataView(b.buffer, b.byteOffset).getUint32(0);
-const keyOf = me => hkdf(sha256, me.localKey, undefined, 'sendbloc/backup/v1', 32), json = v => utf8ToBytes(JSON.stringify(v)), parse = b => JSON.parse(new TextDecoder().decode(b));
+// Version 1 had a key made from the wallet key, which a quantum computer could work out from a contact code. Those still open.
+const MAGIC1 = utf8ToBytes('SendBloc backup 1\n'), MAGIC = utf8ToBytes('SendBloc backup 2\n'), HEAD = MAGIC.length + 16, u32 = n => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; }, num = b => new DataView(b.buffer, b.byteOffset).getUint32(0);
+const oldKey = me => hkdf(sha256, me.localKey, undefined, 'sendbloc/backup/v1', 32), json = v => utf8ToBytes(JSON.stringify(v)), parse = b => JSON.parse(new TextDecoder().decode(b));
 
 export async function makeBackup(chat, files, moved = () => {}) {
-  const key = keyOf(chat.me), id = randomBytes(16), out = [MAGIC, id]; let n = 0;
+  const key = chat.me.backupKey, id = randomBytes(16), out = [MAGIC, id]; let n = 0;
   const add = async (type, bytes) => { const box = await C.encrypt(key, concatBytes(new Uint8Array([type]), bytes), concatBytes(id, u32(n++))); out.push(new Blob([u32(box.length), box])); };
   const skip = k => isSecret(k) || chat.roomEnd(k), plain = o => Object.fromEntries(Object.entries(o).filter(([k]) => !skip(k)));
   const msgs = Object.entries(chat.msgs).filter(([c]) => !skip(c)).flatMap(x => x[1]);
@@ -24,8 +25,9 @@ export async function makeBackup(chat, files, moved = () => {}) {
 }
 async function* parts(me, blob) {
   const read = async (a, b) => new Uint8Array(await blob.slice(a, b).arrayBuffer()), head = await read(0, HEAD);
-  if (head.length !== HEAD || !MAGIC.every((x, i) => head[i] === x)) throw new Error('That isn’t a SendBloc backup.');
-  const key = keyOf(me), id = head.slice(MAGIC.length); let at = HEAD, n = 0;
+  const is = magic => head.length === HEAD && magic.every((x, i) => head[i] === x), old = is(MAGIC1);
+  if (!old && !is(MAGIC)) throw new Error(new TextDecoder().decode(head).startsWith('SendBloc backup ') ? 'This backup was made by a newer SendBloc. Update this one first.' : 'That isn’t a SendBloc backup.');
+  const key = old ? oldKey(me) : me.backupKey, id = head.slice(MAGIC.length); let at = HEAD, n = 0;
   while (at < blob.size) {
     const size = num(await read(at, at + 4).then(b => b.length === 4 ? b : u32(0)));
     let b; try { b = await C.decrypt(key, await read(at + 4, at + 4 + size), concatBytes(id, u32(n))); } catch { throw new Error(n ? 'This backup is damaged.' : 'This backup belongs to a different account. Log in with that account’s 12 words first.'); }

@@ -838,11 +838,13 @@ function conversation() {
 }
 
 // Sheets
+// A press beside a window closes it, but not one that began inside, as when selecting text.
+let pressed = null; const outside = { onpointerdown: e => { pressed = e.target; }, onclick: e => { if (e.target === e.currentTarget && pressed === e.target) e.target.close(); } };
 function openSheet(build) {
   // Opening the sheet that's already showing updates it in place, so that it doesn't flash or lose its place.
   const again = sheet?.open && sheet.build === build && sheet;
   if (!again && sheet) { sheet.close(); sheet.remove(); }
-  const own = sheet = again || h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-name', onclick: e => { if (e.target === own) own.close(); }, onclose: () => { own.remove(); if (sheet === own) asking?.close(); settle(); } }); // removed so the 12 words don't linger in the page
+  const own = sheet = again || h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-name', ...outside, onclose: () => { own.remove(); if (sheet === own) asking?.close(); settle(); } }); // removed so the 12 words don't linger in the page
   const content = build();
   if (content.cards) { // each heading starts its own card
     const out = [h('section', { class: 'box' })];
@@ -864,7 +866,7 @@ function ask(title, text, yes, cls = 'primary', typed) {
   asking?.close();
   return new Promise(done => {
     let answer = false; const danger = cls === 'danger';
-    const own = asking = h('dialog', { class: 'ask', role: 'alertdialog', 'aria-labelledby': 'ask-name', 'aria-describedby': text ? 'ask-text' : null, onclick: e => { if (e.target === own) own.close(); }, onclose: () => { own.remove(); if (asking === own) asking = null; settle(); done(answer); } },
+    const own = asking = h('dialog', { class: 'ask', role: 'alertdialog', 'aria-labelledby': 'ask-name', 'aria-describedby': text ? 'ask-text' : null, ...outside, onclose: () => { own.remove(); if (asking === own) asking = null; settle(); done(answer); } },
       h('form', { onsubmit: e => { e.preventDefault(); answer = typed ? new FormData(e.target).get('t').trim() : true; own.close(); } }, h('h2', { id: 'ask-name' }, title), text && h('p', { id: 'ask-text' }, text),
         typed && h('input', { name: 't', 'aria-label': title, required: true, autocomplete: 'off', ...typed }),
         h('div', { class: 'answers' }, btn('Cancel', () => own.close(), 'no', { autofocus: danger }), h('button', { type: 'submit', class: 'btn yes ' + cls, autofocus: !danger && !typed }, yes))));

@@ -22,9 +22,11 @@ const steps = {
     }
   },
   async 'a payment the network keeps refusing for a reason we don’t know doesn’t block others for good'() {
-    const d = device(), q = await d.quote(shop, 1e6); net.answer = m => m === 'eth_sendRawTransaction' ? no('not today') : null; d.later = () => {};
+    for (const why of ['not today', 'unknown error', 'nonce already used']) {
+    const d = device(), q = await d.quote(shop, 1e6); net.answer = m => m === 'eth_sendRawTransaction' ? no(why) : null; d.later = () => {};
     assert.equal(await d.pay(null, q), 'waiting'); assert.equal(await d.finish(), 'waiting'); d.chat.store.set('paying-real', { ...slot(d), at: Date.now() - 3600000 });
     await assert.rejects(d.finish(), /Nothing was sent/); assert.ok(!slot(d)); net.answer = null; const q2 = await d.quote(shop, 1e6); assert.equal(q2.nonce, q.nonce);
+    }
   },
   async 'a window that was closed by another one leaves the payment to that one'() {
     const d = device(), q = await d.quote(bob.pay.address, 1e6); net.answer = m => { if (m === 'eth_getTransactionReceipt' && net.sent.length) d.chat.stopped = true; };

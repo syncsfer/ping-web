@@ -159,10 +159,10 @@ export class Pay {
     // Apart from that, nothing that goes wrong here says the payment didn't happen: a busy or broken network, or no space left
     try {
       await this.right(); let r = await this.call('eth_getTransactionReceipt', p.tx), refused;
-      if (!r) try { await this.call('eth_sendRawTransaction', p.raw); } catch (e) { if (!e.refused) throw e; if (!/already|known/i.test(e.message)) refused = e; }
+      if (!r) try { await this.call('eth_sendRawTransaction', p.raw); } catch (e) { if (!e.refused) throw e; refused = e; }
       // Only a clear no ends it. After anything else it might still go through, and giving up could lead to paying twice.
-      const no = refused && /insufficient|nonce|underpriced|fee|gas|block|invalid|revert/i.test(refused.message) || refused && Date.now() - p.at > 600000; // or ten minutes of any other no: the next payment takes the same turn, so only one of them can go through
-      for (let i = 0; !r && i < (refused ? 3 : 40) && !this.chat.stopped; i++) { await wait(500); r = await this.call('eth_getTransactionReceipt', p.tx); }
+      const has = refused && /already|\bknown/i.test(refused.message), no = refused && !has && /insufficient|nonce|underpriced|fee|gas|block|invalid|revert/i.test(refused.message) || refused && Date.now() - p.at > 600000; // or ten minutes of any other no: the next payment takes the same turn, so only one of them can go through
+      for (let i = 0; !r && i < (refused && !has ? 3 : 40) && !this.chat.stopped; i++) { await wait(500); r = await this.call('eth_getTransactionReceipt', p.tx); }
       // And even then only if the network doesn't know this payment. If its turn has been used, it may be this one that used it,
       // just not listed yet, so that is given a while. A payment made later in the same turn can never go through as well.
       if (!r && no && !await this.call('eth_getTransactionByHash', p.tx)) {

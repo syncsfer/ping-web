@@ -21,6 +21,11 @@ const steps = {
       assert.equal(await d.pay(null, q), 'waiting'); clearTimeout(d.timer); assert.ok(slot(d)); assert.equal(net.sent.length, 1); net.answer = null; assert.equal(await d.finish(), 'paid'); assert.equal(net.sent.length, 1); assert.ok(!slot(d));
     }
   },
+  async 'a payment the network keeps refusing for a reason we don’t know doesn’t block others for good'() {
+    const d = device(), q = await d.quote(shop, 1e6); net.answer = m => m === 'eth_sendRawTransaction' ? no('not today') : null; d.later = () => {};
+    assert.equal(await d.pay(null, q), 'waiting'); assert.equal(await d.finish(), 'waiting'); d.chat.store.set('paying-real', { ...slot(d), at: Date.now() - 3600000 });
+    await assert.rejects(d.finish(), /Nothing was sent/); assert.ok(!slot(d)); net.answer = null; const q2 = await d.quote(shop, 1e6); assert.equal(q2.nonce, q.nonce);
+  },
 };
 let failed = 0, n = 0; for (const [name, run] of Object.entries(steps)) { if (++n !== only && only) continue; reset(); try { await run(); console.log('ok  ' + name); } catch (e) { failed++; console.log(`FAILED ${n} ${name}\n   `, e.stack.split('\n').slice(0, 4).join('\n    ')); } }
 console.log(failed ? 'PAY TROUBLE FAILED' : 'PAY TROUBLE PASSED'); process.exit(failed ? 1 : 0);

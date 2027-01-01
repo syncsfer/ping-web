@@ -64,7 +64,7 @@ function makeKind(ui, net) {
     try { await review(conv, { ...what, to }); } catch (e) { toast(e.message); }
   }
   // Everyone confirms each payment with their password, fingerprint or face. Real money can't be sent without one.
-  const confirm = (q, title, rows, note, done, what, conv) => {
+  const confirmPay = (q, title, rows, note, done, what, conv) => {
     const own = pay(), mode = vaultMode();
     openSheet(() => ({ title, body: [rows, row('Network fee', 'about ' + usd(q.fee)), row('You have', usd(q.have)), h('p', { class: 'muted' }, NOTE + ' ' + note),
       form([mode === 'password' && h('label', { class: 'field' }, h('span', {}, 'Password'), h('input', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' }))], `Send ${usd(q.a)}`, async f => {
@@ -77,7 +77,7 @@ function makeKind(ui, net) {
   async function review(conv, what) {
     const own = pay(); await own.unpaid(conv, what.id); const q = await own.quote(what.to, what.a); if (pay() !== own) return;
     const before = net.real && ui.chat.msgs[conv]?.filter(m => m.from === conv && m.pay?.real && m.pay.to).some(m => m.pay.to !== q.to);
-    confirm(q, `Send ${usd(q.a)}?`, [row('To', personName(conv)), net.real ? halves(C.spelled(q.to.slice(2))) : row('Address', `${q.to.slice(0, 8)}…${q.to.slice(-6)}`), before && h('p', { class: 'error' }, `${personName(conv)} has used a different payment address before. If that surprises you, call them and ask.`)],
+    confirmPay(q, `Send ${usd(q.a)}?`, [row('To', personName(conv)), net.real ? halves(C.spelled(q.to.slice(2))) : row('Address', `${q.to.slice(0, 8)}…${q.to.slice(-6)}`), before && h('p', { class: 'error' }, `${personName(conv)} has used a different payment address before. If that surprises you, call them and ask.`)],
       'The amount and both addresses are public. Payments can’t be undone.' + (what.debt ? ' This also marks the expense as paid.' : ''), 'It’s on its way. SendBloc will tell them when it arrives.', what, conv);
   }
   // Paying an address, typed or scanned. If it belongs to someone we know, they're told in their chat as usual.
@@ -90,7 +90,7 @@ function makeKind(ui, net) {
       const to = readAddress(f.get('to')), a = (readMoney(f.get('a'), 'USD') || 0) * UNIT; if (!to) throw new Error('That address isn’t right. Copy it again.'); if (!a) throw new Error('Enter an amount.');
       const who = ownerOf(to); if (who) return review(who, { to, a });
       const own = pay(), q = await own.quote(to, a); if (pay() !== own) return;
-      confirm(q, `Send ${usd(q.a)}?`, [row('To', ownersOf(to).length ? 'More than one of your contacts gave this address' : 'Nobody in your chats'), halves(C.spelled(to.slice(2)))], 'Check the whole address. The amount and both addresses are public. Payments can’t be undone.', 'It’s on its way.', {}, null);
+      confirmPay(q, `Send ${usd(q.a)}?`, [row('To', ownersOf(to).length ? 'More than one of your contacts gave this address' : 'Nobody in your chats'), halves(C.spelled(to.slice(2)))], 'Check the whole address. The amount and both addresses are public. Payments can’t be undone.', 'It’s on its way.', {}, null);
     })] };
   };
   const people = (title, note, pick, more) => () => { const l = Object.keys(ui.chat.convs).filter(can).sort((x, y) => (ui.chat.msgs[y]?.at(-1)?.ts || 0) - (ui.chat.msgs[x]?.at(-1)?.ts || 0));
@@ -122,7 +122,7 @@ function makeKind(ui, net) {
       h('label', { class: 'agree' }, h('input', { type: 'checkbox', name: 'all' }), h('span', {}, 'Send everything')), h('p', { class: 'muted' }, 'It must accept USDC on the Arc network. If you’re not sure, send a small amount first: money sent to the wrong place can’t be brought back.')], 'Continue', async f => {
       const to = readAddress(f.get('to')), a = f.get('all') ? 'all' : (readMoney(f.get('a') || '', 'USD') || 0) * UNIT; if (!to) throw new Error('That address isn’t right. Copy it again from your wallet.'); if (!a) throw new Error('Enter an amount.');
       const own = pay(), q = await own.quote(to, a, true); if (pay() !== own) return;
-      confirm(q, `Send ${usd(q.a)}?`, [row('To', 'Another wallet'), halves(C.spelled(to.slice(2)))], 'Check the whole address. Payments can’t be undone.', 'It’s on its way.', {}, null);
+      confirmPay(q, `Send ${usd(q.a)}?`, [row('To', 'Another wallet'), halves(C.spelled(to.slice(2)))], 'Check the whole address. Payments can’t be undone.', 'It’s on its way.', {}, null);
     })] };
   };
   const request = conv => amount(T.ask, 'Ask', `${personName(conv)} gets your payment address with it. ${NOTE}`, async a => { closeSheet(); say(conv, T.please(usd(a), link()), { k: 'ask', to: pay().me.address, a, id: C.newId() }); });

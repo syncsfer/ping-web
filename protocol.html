@@ -138,7 +138,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
       <li>Each of the two devices makes new secp256k1 and ML-KEM-768 key material for this chat alone. It does not come from the 12 words and never leaves the device.</li>
       <li>Both exchanges are combined with everything said during setup, so a changed setup gives keys that do not match.</li>
       <li>Every message has its own key, made from a chain that only runs forwards. A key is deleted once it has been used, so later keys cannot open earlier messages.</li>
-      <li>Secret messages travel inside ordinary encrypted messages of the same kind, so relays cannot tell which are secret.</li>
+      <li>Secret messages travel inside ordinary encrypted messages of the same kind, so nothing in a message says that it is secret. Their timing could hint at it: an ordinary message also sends a copy to your own devices, and a secret one does not.</li>
       <li>Messages can be set to disappear from both devices after an hour, a day, or a week.</li>
     </ul>
     <p>A secret chat exists only on the two devices that opened it. It does not appear on other devices and cannot be restored. Someone who has the 12 words could still start a new secret chat in that person's name, which is why each secret chat has its own safety code. Someone who copies the keys from an unlocked device could read messages sent after that until the chat is ended.</p>

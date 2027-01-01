@@ -849,6 +849,7 @@ export class Chat {
   checkBoards() { return this.checking ||= Promise.resolve().then(() => this.boards.check()).catch(() => {}).finally(() => { this.checking = null; }); }
   async clear(conv) {
     if (this.convs[conv]?.state === 'left') await this.boards.drop(conv);
+    for (const m of this.msgs[conv] || []) m.dropped = true; // one that's still going out isn't stored again
     for (const m of this.msgs[conv] || []) { await this.db.del('m:' + m.from + m.id); if (m.file) { m.deleted = true; await this.db.delFile(m.from + m.id); } }
     delete this.msgs[conv];
   }

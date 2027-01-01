@@ -676,7 +676,7 @@ export class Chat {
     const c = this.convs[conv], old = c.g, list = members || old.members, v = old.v + 1, everyone = new Set([...old.members, ...list]);
     const fewer = old.members.some(p => !list.includes(p)); // people who are out shouldn't get back in with an old link
     const g = C.signGroup(this.me, { ...old, h: h || old.h, name: name || old.name, members: list, w: list.map(p => p !== renew && old.members.includes(p) ? old.w[old.members.indexOf(p)] : v), v, j: old.j + (fewer || reset ? 1 : 0) });
-    if (!C.readGroup(C.packGroup(g))) return; // a forged handover
+    try { if (!C.readGroup(C.packGroup(g))) return; } catch { return; } // a forged handover
     await this.applyGroup(conv, g);
     this.post([...everyone], { g: C.packGroup(g) });
     await this.save(); this.onChange();

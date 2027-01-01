@@ -26,7 +26,7 @@ export function makePay(ui) {
 }
 function makeKind(ui, net) {
   const { h, btn, drawn, openSheet, closeSheet, ask, toast, personName, form, copy } = ui, T = WORDS[net.key], NOTE = T.note;
-  const of = chat => (chat.payers ||= {})[net.key] ||= Object.assign(new Pay(chat, net), { onDebt: d => ui.settled(chat, d), onEnd: e => toast(e ? e.message : 'Your payment arrived') }), pay = () => of(ui.chat), me = () => ui.chat.me.pub, link = () => ui.SITE + '/app/' + HASH[net.key];
+  const of = chat => (chat.payers ||= {})[net.key] ||= Object.assign(new Pay(chat, net), { onDebt: (d, p) => ui.settled(chat, d, p), onEnd: e => toast(e ? e.message : 'Your payment arrived') }), pay = () => of(ui.chat), me = () => ui.chat.me.pub, link = () => ui.SITE + '/app/' + HASH[net.key];
   // Real money only where it can't be lost by clearing a browser or reaching the end of a temporary identity
   const on = () => payOn(net) && (!net.real || !ui.account());
   const can = conv => on() && /^0[23]/.test(conv) && conv !== me() && ui.chat.convs[conv]?.state === 'ok';
@@ -69,7 +69,8 @@ function makeKind(ui, net) {
     openSheet(() => ({ title, body: [rows, row('Network fee', 'about ' + usd(q.fee)), row('You have', usd(q.have)), h('p', { class: 'muted' }, NOTE + ' ' + note),
       form([mode === 'password' && h('label', { class: 'field' }, h('span', {}, 'Password'), h('input', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' }))], `Send ${usd(q.a)}`, async f => {
         if (mode !== 'device') await openVault(f.get('pw')); else if (net.real) throw new Error('Set a password for SendBloc first, in Settings.');
-        const r = await own.pay(conv, q, what); closeSheet(); toast(r === 'paid' ? `${usd(q.a)} sent` : done);
+        const debt = what.debt && ui.owed(own.chat, what.debt); if (what.debt && !debt) throw new Error('This expense has just changed. Close this and look at the amounts again.');
+        const r = await own.pay(conv, q, { ...what, debt }); closeSheet(); toast(r === 'paid' ? `${usd(q.a)} sent` : done);
       })] }));
   };
   const halves = a => h('p', { class: 'addr' }, a);

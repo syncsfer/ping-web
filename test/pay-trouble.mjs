@@ -47,6 +47,16 @@ const steps = {
   async 'a payment to someone who was blocked or removed meanwhile is kept in the history, and they aren’t written to'() {
     for (const gone of [d => { d.chat.convs[bob.pub].state = 'blocked'; }, d => { delete d.chat.convs[bob.pub]; }]) { const d = device(), q = await d.quote(bob.pay.address, 1e6); gone(d); assert.equal(await d.pay(bob.pub, q), 'paid'); assert.equal(d.chat.said.length, 0); assert.equal(d.history().length, 1); assert.equal(d.history()[0].to, bob.pay.address); }
   },
+  async 'a payment for an expense: trouble marking it isn’t reported as trouble paying, and closing the app midway can’t skip it'() {
+    const d = device(); let held; d.onDebt = async () => { held = !!slot(d); throw new Error('You can’t change plans in this conversation.'); }; assert.equal(await d.pay(bob.pub, await d.quote(bob.pay.address, 1e6), { debt: { conv: bob.pub } }), 'paid'); assert.equal(held, true); assert.ok(!slot(d));
+  },
+  async 'an expense that was paid is marked once, also when it changed while the payment was on its way'() {
+    const plans = makePlans({ ICONS: {}, h: () => ({}) }), d = device(), { boards } = d.chat, conv = bob.pub, bill = a => boards.set(conv, [[B.newKey(me.pub, 'b'), 'i', { t: 'x', a, c: 'USD', p: bob.pub, s: [me.pub] }]]), owed = () => B.debts(boards.view(conv))[0]?.a;
+    await bill(400); const debt = plans.owed(d.chat, { conv, d: B.debts(boards.view(conv))[0] }), paid = n => plans.settled(d.chat, debt, { tx: '0x' + String(n).repeat(64), at: Date.now() }); assert.ok(debt);
+    await bill(300); assert.equal(plans.owed(d.chat, debt), null); await paid(1); assert.equal(owed(), 300); await paid(1); assert.equal(owed(), 300); // closed midway and finished again
+    await boards.merge(conv, bob.pub, [[B.newKey(bob.pub, 's'), 'i', { ...debt.d }, Date.now()]]); assert.equal(B.debts(boards.view(conv))[0].f, bob.pub);
+    const f = device(); const k = B.newKey(me.pub, 'b'); await f.chat.boards.set(conv, [[k, 'i', { t: 'x', a: 400, c: 'USD', p: bob.pub, s: [me.pub] }]]); const owe = plans.owed(f.chat, { conv, d: B.debts(f.chat.boards.view(conv))[0] }); f.chat.boards.merge(conv, bob.pub, [[B.newKey(bob.pub, 's'), 'i', { ...owe.d }, Date.now()]]); await plans.settled(f.chat, owe, { tx: '0x' + '3'.repeat(64), at: Date.now() }); assert.deepEqual(B.debts(f.chat.boards.view(conv)), []); // they pressed “I got it” first
+  },
 };
 let failed = 0, n = 0; for (const [name, run] of Object.entries(steps)) { if (++n !== only && only) continue; reset(); try { await run(); console.log('ok  ' + name); } catch (e) { failed++; console.log(`FAILED ${n} ${name}\n   `, e.stack.split('\n').slice(0, 4).join('\n    ')); } }
 console.log(failed ? 'PAY TROUBLE FAILED' : 'PAY TROUBLE PASSED'); process.exit(failed ? 1 : 0);

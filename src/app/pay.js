@@ -175,8 +175,9 @@ export class Pay {
       // To an address, or someone who was blocked or removed meanwhile
       if (this.chat.convs[p.conv]?.state !== 'ok') { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
       else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
+      if (p.debt) await Promise.resolve(this.onDebt?.(p.debt, p)).catch(() => {}); // before it's forgotten here, or closing the app now would leave the expense unpaid
       if (p.id) await this.chat.db.put(`gave-${this.net.key}${p.conv}${p.id}`, p.tx);
-      await this.chat.db.del(this.net.slot); this.lookedAt = 0; if (p.debt) await this.onDebt?.(p.debt);
+      await this.chat.db.del(this.net.slot); this.lookedAt = 0;
       return 'paid';
     } catch (e) { if (e.over) throw e; return 'waiting'; }
   }

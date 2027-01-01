@@ -6,6 +6,7 @@ import { balances, byDay, debts, decimals, money, newKey, newOption, readKey, re
 
 const KINDS = { l: 'Checklist', p: 'Poll', e: 'Event', b: 'Expense', s: 'Payment' };
 const REGION = { GB: 'GBP', CA: 'CAD', AU: 'AUD', NZ: 'NZD', JP: 'JPY', IN: 'INR', CH: 'CHF', BR: 'BRL', MX: 'MXN', NG: 'NGN', ZA: 'ZAR', KE: 'KES', GH: 'GHS', CN: 'CNY', KR: 'KRW', SG: 'SGD', HK: 'HKD', IL: 'ILS', PL: 'PLN', SE: 'SEK', NO: 'NOK', DK: 'DKK', TR: 'TRY', AE: 'AED', PH: 'PHP', ID: 'IDR', TH: 'THB', VN: 'VND', ...Object.fromEntries('DE FR ES IT NL BE AT IE PT FI GR'.split(' ').map(c => [c, 'EUR'])) };
+const alike = (x, y) => ['f', 'o', 'a', 'c'].every(k => x[k] === y[k]); // two debts, or a debt and a payment
 const pad = n => String(n).padStart(2, '0'), dayOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, dateOf = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const EARLY = ['When it starts', '10 minutes before', '1 hour before', '1 day before', '1 week before'];
 const longDay = s => dateOf(s).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(s.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) });
@@ -111,7 +112,7 @@ export function makePlans(ui) {
   async function settle(conv, d) {
     const mine = d.f === me();
     if (!await ask(mine ? `Did you pay ${money(d.a, d.c)}?` : `Did you get ${money(d.a, d.c)}?`, mine ? `This records that you paid ${personName(d.o)}. SendBloc doesn’t move any money.` : `This records that ${personName(d.f)} paid you.`, mine ? 'Yes, I paid' : 'Yes, I got it')) return;
-    if (!debts(board(conv)).some(x => ['f', 'o', 'a', 'c'].every(k => x[k] === d[k]))) { showMoney(conv); return toast('The amounts have just changed. Check them again.'); }
+    if (!debts(board(conv)).some(x => alike(x, d))) { showMoney(conv); return toast('The amounts have just changed. Check them again.'); }
     await create(conv, 's', key => [[key, 'i', { f: d.f, o: d.o, a: d.a, c: d.c }]], `Payment recorded: ${money(d.a, d.c)}`).catch(e => toast(e.message)); showMoney(conv);
   }
   const showMoney = conv => live(() => {
@@ -176,10 +177,14 @@ export function makePlans(ui) {
     },
     sheet(conv) { live(() => { const all = rows(conv, true); return { title: 'Plans', cards: 1, body: [all.length ? h('div', { class: 'plan-rows' }, all) : h('p', { class: 'muted' }, 'Nothing planned here yet.'), btn('Calendar', () => showCalendar(conv)), h('h3', {}, 'Add'), tiles(tools(conv))] }; }); },
     add(conv, file) { openSheet(() => ({ title: 'Add', body: [tiles([['Photo or file', ICONS.clip, () => { closeSheet(); file(); }], ...tools(conv), ...ui.pays.tools(conv)]), h('p', { class: 'muted' }, 'Everyone in this chat sees plans and can take part. They’re end-to-end encrypted, like your messages.')] })); },
-    // After a debt was paid with a test payment, unless it has changed meanwhile
-    async settled(chat, { conv, d }) {
-      if (!chat.convs[conv] || !debts(chat.boards.view(conv)).some(x => ['f', 'o', 'a', 'c'].every(k => x[k] === d[k]))) return;
-      const key = newKey(chat.me.pub, 's'); await chat.boards.set(conv, [[key, 'i', { f: d.f, o: d.o, a: d.a, c: d.c }]]); await chat.send(conv, `Payment recorded: ${money(d.a, d.c)}`, { card: key });
+    // A debt as it's about to be paid, or null if it has changed. n: how many payments like it were recorded before
+    owed(chat, { conv, d }) { const b = chat.boards.view(conv); return debts(b).some(x => alike(x, d)) ? { conv, d, n: b.pays.filter(x => alike(x, d)).length } : null; },
+    // After a debt was paid. It's recorded even if the amounts changed meanwhile, because the money has moved, but not if the
+    // other person recorded it first. Named after the payment, so that it can't be recorded twice.
+    async settled(chat, { conv, d, n = 0 }, { tx, at }) {
+      const key = chat.me.pub + 's' + at.toString(16).padStart(12, '0') + tx.slice(2, 10), { e = {} } = chat.boards.all[conv] || {};
+      if (!chat.convs[conv] || e[key] || chat.boards.view(conv).pays.filter(x => alike(x, d)).length > n) return;
+      await chat.boards.set(conv, [[key, 'i', { f: d.f, o: d.o, a: d.a, c: d.c }]]); await chat.send(conv, `Payment recorded: ${money(d.a, d.c)}`, { card: key });
     },
     // In place of the message that announced it
     card(m) {

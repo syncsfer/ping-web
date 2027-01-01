@@ -10,7 +10,7 @@ const shot = (p, n) => process.env.SHOTS && p.screenshot({ path: `${process.env.
   const guest = async o => { const p = await page(o); await btn(p, 'Try it as a guest').click(); await btn(p, 'New conversation').waitFor(); return p; };
   const add = async (p, c, n) => { await back(p); await btn(p, 'New conversation').click(); await p.getByLabel('Contact code or invite link').fill(c); await p.getByLabel(/^Name/).first().fill(n); await btn(p, 'Start chat').click(); await box(p).waitFor(); };
   const use = async (p, n) => { await back(p); await btn(p, 'Switch identity').click(); await p.locator('.who-row', { hasText: n }).click(); await p.locator('.sheet').waitFor({ state: 'detached' }); };
-  const dbs = p => p.evaluate(async () => (await indexedDB.databases()).map(d => d.name).filter(n => n.startsWith('sendbloc3-')).length);
+  const dbs = p => p.evaluate(async () => (await indexedDB.databases()).map(d => d.name).filter(n => n.startsWith('sendbloc4-')).length);
   try {
     const a = await page(devices['iPhone 14']); await btn(a, 'Create a new wallet').click(); const words = await a.locator('.phrase li').allTextContents(); await btn(a, 'I saved them').click(); for (const i of [2, 6, 10]) await a.getByLabel(`Word ${i + 1}`, { exact: true }).fill(words[i]); await btn(a, 'Finish').click(); await btn(a, 'Switch identity').waitFor();
     const [bo, ca] = await Promise.all([guest(), guest()]), mainCode = await code(a), boCode = await code(bo);

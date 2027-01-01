@@ -164,7 +164,8 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>These are optional. A device that turns them on gives its push address and a signing key made for that purpose to the person's accepted contacts and group members, inside encrypted messages. The sender's app encrypts and signs each alert itself, following the Web Push standards. An alert says only "message", "call", or "event", with a random-looking label so that the same reminder is shown once.</p>
     <p>A small forwarder on our website passes alerts to the push service, because browsers cannot do that directly. It has no database and holds no keys. It can see the sender's IP address and the push address being alerted, and both it and the push service can see that a device was alerted, when, and whether it was for a message, a call, or an event. People who do not want this can leave alerts off, and can stop their own app from alerting others.</p>
 
-    <h2>11. Backups</h2>
+    <h2>11. Saved history and backups</h2>
+    <p>On your device, messages and files are encrypted with AES-256-GCM under a key made from the 12 words directly, and the names of the records are scrambled with it, so they do not show who you talk to. The app can also be set to open without a password. Whoever can use the device can then open it too.</p>
     <p>A backup is a file encrypted with AES-256-GCM under a key made from the 12 words. Each part is tied to its place, so a file that was changed or cut short is refused. Secret chats and rooms are never included. The key is made from the words directly, and a quantum computer could not work it out from a contact code. Backups made before January 2, 2027 used the wallet key instead and don't have that protection: make a new one and delete them.</p>
 
     <h2>12. Shared plans</h2>
@@ -180,7 +181,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
       <li><strong>Hide your IP address.</strong> Relays see it, along with connection times and which mailboxes a connection uses. They could use that to work out which connections are talking. People in a call see each other's IP address.</li>
       <li><strong>Protect past messages if your 12 words are stolen.</strong> The words can open messages that relays still hold, or that someone recorded. Secret chats and quantum-safe calls are the exceptions.</li>
       <li><strong>Make signatures or mailbox labels quantum-safe.</strong> These use secp256k1. A quantum computer could one day forge a signature or, for someone who already has both contact codes, work out mailbox labels.</li>
-      <li><strong>Protect the history on your device, or backups made before January 2, 2027, from quantum computers.</strong> Their keys depend on the wallet key, which a quantum computer could one day work out from a contact code. It would also need the device or the file.</li>
+      <li><strong>Protect backups made before January 2, 2027 from quantum computers.</strong> Their key depends on the wallet key, which a quantum computer could one day work out from a contact code. It would also need the file. The history on your device used that key too, until an up-to-date SendBloc was first opened there. A browser may keep traces of deleted data for a while.</li>
       <li><strong>Hide a few details of a call.</strong> The first bytes of each frame, frame sizes, timing, and whether a camera is on have only the browser's own encryption.</li>
       <li><strong>Protect a device that is already compromised.</strong></li>
     </ul>

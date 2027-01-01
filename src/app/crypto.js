@@ -78,7 +78,8 @@ export function identity(phrase) {
     // Made from the words, not from the wallet key: a quantum computer could work out that one from the public key.
     kem: ml_kem768.keygen(hkdf(sha256, seed, undefined, 'sendbloc/kem/v1', 64)),
     backupKey: hkdf(sha256, seed, undefined, 'sendbloc/backup/v2', 32), // from the words as well, because backups are kept for years
-    localKey: hkdf(sha256, priv, undefined, 'sendbloc/local/v1', 32),
+    historyKey: hkdf(sha256, seed, undefined, 'sendbloc/local/v2', 32), // and what's stored on the device
+    localKey: hkdf(sha256, priv, undefined, 'sendbloc/local/v1', 32), // what it was stored with before January 2027, and version 1 backups
     sign: m => sign(priv, m),
     // For payments (see pay.js). Other wallet apps show it as the second account of the same 12 words.
     get pay() { return pay ||= (k => { const shown = address(bytesToHex(secp256k1.getPublicKey(k))); return { priv: k, shown, address: shown.toLowerCase(), sign: m => sign(k, m) }; })(root.deriveChild(1).privateKey); },
@@ -89,7 +90,7 @@ export function identity(phrase) {
 // An alias's own 12 words, worked out from the main ones. Its keys say nothing about the main account or other aliases.
 export const aliasPhrase = (phrase, tag) => entropyToMnemonic(hkdf(sha256, mnemonicToSeedSync(cleanPhrase(phrase)), undefined, 'sendbloc/alias/v1/' + tag, 16), wordlist);
 
-export const recordName = (me, key) => bytesToHex(hmac(sha256, me.localKey, utf8ToBytes('sendbloc/record/v1/' + key))).slice(0, 40);
+export const recordName = (key, name) => bytesToHex(hmac(sha256, key, utf8ToBytes('sendbloc/record/v1/' + name))).slice(0, 40);
 
 // Mailboxes are random-looking labels that change every week.
 // intro: computable by anyone holding the contact code, used until the other side has replied.

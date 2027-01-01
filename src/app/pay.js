@@ -138,6 +138,7 @@ export class Pay {
   // The signed payment is stored before it's sent. If the app closes midway, sending the same one again can't pay twice.
   async pay(conv, q, { id, debt } = {}) {
     if (this.busy || await this.pending()) throw new Error('Your last payment is still on its way. Wait for it to finish.');
+    if (this.chat.stopped) throw new Error('SendBloc is open in another window.');
     if (q.chain !== this.net.chain) throw new Error('That payment was for another network.');
     const { raw, tx } = signTransfer(this.me.priv, q); await this.chat.db.put(this.net.slot, { raw, tx, conv, to: q.to, a: q.a, nonce: Number(q.nonce), at: Date.now(), ...(q.own && { own: 1 }), ...(id && { id }), ...(debt && { debt }) });
     if (!q.own) await this.chat.db.put('paid-' + this.net.key, [...await this.today(), { at: Date.now(), a: q.a, tx }]);
@@ -151,7 +152,7 @@ export class Pay {
   finish() { return this.busy ||= this.follow().finally(() => { this.busy = null; this.chat.onChange(); }); }
   async follow() {
     const p = await this.pending(); if (!p) return 'paid'; this.chat.onChange();
-    const drop = async why => { await this.chat.db.del(this.net.slot); await this.chat.db.put('paid-' + this.net.key, (await this.today()).filter(x => x.tx !== p.tx)); throw Object.assign(new Error(why), { over: true }); };
+    const drop = async why => { if (this.chat.stopped) return 'waiting'; await this.chat.db.del(this.net.slot); await this.chat.db.put('paid-' + this.net.key, (await this.today()).filter(x => x.tx !== p.tx)); throw Object.assign(new Error(why), { over: true }); };
     // Apart from that, nothing that goes wrong here says the payment didn't happen: a busy or broken network, or no space left
     try {
       await this.right(); let r = await this.call('eth_getTransactionReceipt', p.tx), refused;
@@ -167,6 +168,7 @@ export class Pay {
       }
       if (!r) return 'waiting';
       if (BigInt(r.status) !== 1n) return await drop('The payment failed, and only the network’s fee was charged. The other address may be blocked.');
+      if (this.chat.stopped) return 'waiting'; // another window has taken over, and finishes it
       if (!p.conv) { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
       else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
       await this.chat.db.del(this.net.slot); this.lookedAt = 0; if (p.debt) await this.onDebt?.(p.debt);

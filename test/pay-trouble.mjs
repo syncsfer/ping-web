@@ -26,6 +26,12 @@ const steps = {
     assert.equal(await d.pay(null, q), 'waiting'); assert.equal(await d.finish(), 'waiting'); d.chat.store.set('paying-real', { ...slot(d), at: Date.now() - 3600000 });
     await assert.rejects(d.finish(), /Nothing was sent/); assert.ok(!slot(d)); net.answer = null; const q2 = await d.quote(shop, 1e6); assert.equal(q2.nonce, q.nonce);
   },
+  async 'a window that was closed by another one leaves the payment to that one'() {
+    const d = device(), q = await d.quote(bob.pay.address, 1e6); net.answer = m => { if (m === 'eth_getTransactionReceipt' && net.sent.length) d.chat.stopped = true; };
+    assert.equal(await d.pay(bob.pub, q), 'waiting'); assert.equal(d.chat.said.length, 0); assert.ok(slot(d)); net.answer = null;
+    const e = device(me, d.chat.store); assert.equal(await e.finish(), 'paid'); assert.equal(e.chat.said.length, 1); assert.equal(net.sent.length, 1);
+    const q2 = await e.quote(bob.pay.address, 1e6); e.chat.stopped = true; await assert.rejects(e.pay(bob.pub, q2)); assert.equal(net.sent.length, 1); assert.ok(!slot(e));
+  },
 };
 let failed = 0, n = 0; for (const [name, run] of Object.entries(steps)) { if (++n !== only && only) continue; reset(); try { await run(); console.log('ok  ' + name); } catch (e) { failed++; console.log(`FAILED ${n} ${name}\n   `, e.stack.split('\n').slice(0, 4).join('\n    ')); } }
 console.log(failed ? 'PAY TROUBLE FAILED' : 'PAY TROUBLE PASSED'); process.exit(failed ? 1 : 0);

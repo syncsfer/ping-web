@@ -105,7 +105,6 @@ export class Boards {
     if (ready.length) {
       this.late = this.late.filter(l => !ready.includes(l));
       for (const l of ready) if (this.merge(l.conv, l.from, l.o)) convs.add(l.conv);
-      await this.keepLate();
     }
     // Everyone sends their own changes to new members, and again now and then for people's new devices. Nobody passes on
     // what someone else did, because the others couldn't check it.
@@ -120,6 +119,7 @@ export class Boards {
       convs.add(conv);
     }
     for (const c of convs) await this.keep(c);
+    if (ready.length) await this.keepLate(); // last, so that closing the app halfway loses nothing
     if (convs.size) chat.onChange();
   }
   async forget(from) { if (this.late.some(l => l.from === from)) { this.late = this.late.filter(l => l.from !== from); await this.keepLate(); } }

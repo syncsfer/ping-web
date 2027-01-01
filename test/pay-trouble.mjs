@@ -1,0 +1,26 @@
+// What happens to a payment when things go wrong at each step, with the real payment code against the stand-in network.
+// Run one step alone with its number: node test/pay-trouble.mjs 3
+import assert from 'node:assert'; import { createRequire } from 'node:module';
+const PORT = +process.env.PORT || 5598, only = +process.argv[2] || 0;
+Object.assign(globalThis, { window: globalThis, location: { protocol: 'https:', origin: 'https://www.sendbloc.com', search: '' }, matchMedia: () => ({ matches: false }), sessionStorage: { removeItem() {} }, localStorage: {}, document: {}, __REAL__: true, __ARC_REAL__: 'ws://localhost:' + PORT });
+const net = await createRequire(import.meta.url)('./arc.cjs')(PORT, 5042), P = await import('../src/app/pay.js'), C = await import('../src/app/crypto.js'), B = await import('../src/app/boards.js'), { makePlans } = await import('../src/app/plans.js');
+const E18 = 10n ** 18n, me = C.identity('test test test test test test test test test test test junk'), bob = C.identity('legal winner thank year wave sausage worth useful legal winner thank yellow'), shop = '0x' + '11'.repeat(20), copy = x => JSON.parse(JSON.stringify(x));
+// A device: what it stored stays when the app is reopened with the same store
+function device(who = me, store = new Map(), msgs = {}) {
+  const chat = { me: who, store, msgs, convs: { [bob.pub]: { state: 'ok' }, [me.pub]: { state: 'ok' } }, said: [], onChange() {}, audience: c => [c], post: async () => {},
+    db: { async get(k) { return store.has(k) ? copy(store.get(k)) : null; }, async put(k, v) { store.set(k, copy(v)); }, async del(k) { store.delete(k); } },
+    async send(conv, text, more) { const m = { id: C.newId(), conv, from: who.pub, text, ts: Date.now(), status: 'sent', ...more }; chat.said.push(m); (chat.msgs[conv] ||= []).push(m); return m; } };
+  chat.boards = new B.Boards(chat); return Object.assign(new P.Pay(chat, P.ARC), { chat });
+}
+const reset = () => { net.answer = null; net.mode = ''; net.hide = 0; net.money[me.pay.address] = 100n * E18; net.sent.length = 0; }, until = async f => { for (let i = 0; i < 100; i++) { if (await f()) return; await new Promise(r => setTimeout(r, 30)); } throw new Error('It never happened'); };
+const no = message => ({ error: { code: -32005, message } }), slot = d => d.chat.store.get('paying-real'), got = (pay, over) => ({ id: C.newId(), conv: me.pub, from: me.pub, ts: Date.now(), text: '', pay: { ...pay }, ...over });
+const steps = {
+  async 'a busy or broken network never turns a payment that was made into an error, or blocks the next one'() {
+    for (const answer of [no('rate limit exceeded'), { result: {} }, { result: 'x' }]) {
+      const d = device(), q = await d.quote(shop, 1e6); net.sent.length = 0; net.answer = m => net.sent.length && m === 'eth_getTransactionReceipt' ? answer : null;
+      assert.equal(await d.pay(null, q), 'waiting'); clearTimeout(d.timer); assert.ok(slot(d)); assert.equal(net.sent.length, 1); net.answer = null; assert.equal(await d.finish(), 'paid'); assert.equal(net.sent.length, 1); assert.ok(!slot(d));
+    }
+  },
+};
+let failed = 0, n = 0; for (const [name, run] of Object.entries(steps)) { if (++n !== only && only) continue; reset(); try { await run(); console.log('ok  ' + name); } catch (e) { failed++; console.log(`FAILED ${n} ${name}\n   `, e.stack.split('\n').slice(0, 4).join('\n    ')); } }
+console.log(failed ? 'PAY TROUBLE FAILED' : 'PAY TROUBLE PASSED'); process.exit(failed ? 1 : 0);

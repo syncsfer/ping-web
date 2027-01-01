@@ -124,7 +124,7 @@ export class Pay {
     if (to === this.me.address) throw new Error('That’s your own payment address.');
     if (!own && a > this.net.most) throw new Error(`You can send up to ${usd(this.net.most)} at a time.`);
     if (!own && this.net.real) { const left = await this.left(); if (a > left) throw new Error(`You can send up to ${usd(this.net.day)} in 24 hours. You have ${usd(Math.max(0, left))} left.`); }
-    if (await this.pending()) throw new Error('Your last payment is still on its way. Wait for it to finish.');
+    if (await this.pending()) { if (!this.busy) this.keepOn(); throw new Error('Your last payment is still on its way. Wait for it to finish.'); }
     await this.right();
     const [have, block, nonce] = await Promise.all([this.call('eth_getBalance', this.me.address, 'latest'), this.call('eth_getBlockByNumber', 'latest', false), this.call('eth_getTransactionCount', this.me.address, 'pending')]);
     const base = BigInt(block.baseFeePerGas), tip = GWEI, max = (base * 2n > 20n * GWEI ? base * 2n : 20n * GWEI) + tip, full = BigInt(have);
@@ -151,7 +151,8 @@ export class Pay {
   finish() { return this.busy ||= this.follow().finally(() => { this.busy = null; this.chat.onChange(); }); }
   async follow() {
     const p = await this.pending(); if (!p) return 'paid'; this.chat.onChange();
-    const drop = async why => { await this.chat.db.del(this.net.slot); await this.chat.db.put('paid-' + this.net.key, (await this.today()).filter(x => x.tx !== p.tx)); throw new Error(why); };
+    const drop = async why => { await this.chat.db.del(this.net.slot); await this.chat.db.put('paid-' + this.net.key, (await this.today()).filter(x => x.tx !== p.tx)); throw Object.assign(new Error(why), { over: true }); };
+    // Apart from that, nothing that goes wrong here says the payment didn't happen: a busy or broken network, or no space left
     try {
       await this.right(); let r = await this.call('eth_getTransactionReceipt', p.tx), refused;
       if (!r) try { await this.call('eth_sendRawTransaction', p.raw); } catch (e) { if (!e.refused) throw e; if (!/already|known/i.test(e.message)) refused = e; }
@@ -166,11 +167,11 @@ export class Pay {
       }
       if (!r) return 'waiting';
       if (BigInt(r.status) !== 1n) return await drop('The payment failed, and only the network’s fee was charged. The other address may be blocked.');
-    } catch (e) { if (e.lost) return 'waiting'; throw e; }
-    if (!p.conv) { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
-    else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
-    await this.chat.db.del(this.net.slot); this.lookedAt = 0; if (p.debt) await this.onDebt?.(p.debt);
-    return 'paid';
+      if (!p.conv) { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
+      else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
+      await this.chat.db.del(this.net.slot); this.lookedAt = 0; if (p.debt) await this.onDebt?.(p.debt);
+      return 'paid';
+    } catch (e) { if (e.over) throw e; return 'waiting'; }
   }
   // Looks a payment up on the network instead of believing the message: it must have worked, be to us, be for that amount,
   // come from the sender, and not have been counted already.

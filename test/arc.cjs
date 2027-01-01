@@ -1,5 +1,5 @@
 // A stand-in for Arc's network that checks signatures, keeps balances and can misbehave. hide: how many times it denies
-// knowing a payment it has already made.
+// knowing a payment it has already made. answer(method, params): gives { result } or { error } to say something else instead.
 const assert = require('node:assert'), { WebSocketServer } = require('ws');
 const USDC = '0x3600000000000000000000000000000000000000', T = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 module.exports = async (port, chain) => {
@@ -12,7 +12,7 @@ module.exports = async (port, chain) => {
     if (num(f[1]) !== BigInt(net.nonce[from] || 0)) throw 'nonce too low'; if (num(f[3]) < 20n * 10n ** 9n) throw 'transaction underpriced'; if ((net.money[from] || 0n) < a * 10n ** 12n + num(f[4]) * num(f[3])) throw 'insufficient funds';
     if (net.mode === 'refuse') throw 'insufficient funds'; net.nonce[from] = (net.nonce[from] || 0) + 1; net.sent.push({ from, to, a }); const ok = net.mode !== 'revert'; net.money[from] -= GAS * 21n * 10n ** 9n + (ok ? a * 10n ** 12n : 0n); if (ok) net.money[to] = (net.money[to] || 0n) + a * 10n ** 12n;
     net.done[tx] = { status: ok ? '0x1' : '0x0', logs: ok ? [{ address: '0xfffffffffffffffffffffffffffffffffffffffe', topics: [T, word(from), word(to)], data: '0x' + (a * 10n ** 12n).toString(16) }, { address: USDC, topics: [T, word(from), word(to)], data: '0x' + a.toString(16).padStart(64, '0') }] : [] }; return tx; };
-  const wss = new WebSocketServer({ port, host: '127.0.0.1' }); wss.on('connection', ws => ws.on('message', d => { const { id, method: m, params: p } = JSON.parse(d); net.calls++; let result = null, error; if (net.mode === 'silent') return; net.seen.push(m);
+  const wss = new WebSocketServer({ port, host: '127.0.0.1' }); wss.on('connection', ws => ws.on('message', d => { const { id, method: m, params: p } = JSON.parse(d); net.calls++; let result = null, error; if (net.mode === 'silent') return; net.seen.push(m); const other = net.answer?.(m, p); if (other) return ws.send(JSON.stringify({ jsonrpc: '2.0', id, ...other }));
     try { if (m === 'eth_chainId') result = net.chain; else if (m === 'eth_getBalance') result = '0x' + (net.money[p[0]] || 0n).toString(16); else if (m === 'eth_getBlockByNumber') result = { baseFeePerGas: '0x4a817c800' }; else if (m === 'eth_getTransactionCount') result = '0x' + (net.nonce[p[0]] || 0).toString(16); else if (m === 'eth_estimateGas') result = '0x' + GAS.toString(16);
       else if (m === 'eth_getTransactionReceipt') result = net.hide > 0 && net.done[p[0]] ? (net.hide--, null) : net.done[p[0]] || null; else if (m === 'eth_getTransactionByHash') result = net.hide > 0 || !net.done[p[0]] ? null : { hash: p[0] }; else if (m === 'eth_sendRawTransaction') { result = mine(p[0]); if (net.mode === 'cut') return ws.terminate(); } else throw 'unknown method'; } catch (e) { if (typeof e !== 'string') console.log(e); error = { code: -32000, message: String(e) }; } ws.send(JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) })); }));
   return net;

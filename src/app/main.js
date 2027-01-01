@@ -359,7 +359,11 @@ function claimWindow() {
   }));
 }
 // Unsent text is kept with the chats, encrypted the same way, except for secret chats.
-const keepDrafts = s => { clearTimeout(s.keeping); s.keeping = setTimeout(() => { if (!s.chat.stopped) s.chat.db.put('drafts', Object.fromEntries(Object.entries(s.drafts).filter(([id, t]) => t && !isSecret(id) && s.chat.convs[id]))).catch(() => {}); }, 400); };
+// The box is also where a message is edited. What was in it before comes back afterwards.
+const editing = () => focusOn?.kind === 'edit';
+const startEdit = m => { endEdit(); focusOn = { kind: 'edit', m, was: drafts[m.conv] || '' }; drafts[m.conv] = m.text; };
+const endEdit = () => { if (editing()) { drafts[focusOn.m.conv] = focusOn.was; keepDrafts(me); } focusOn = null; };
+const keepDrafts = s => { clearTimeout(s.keeping); s.keeping = setTimeout(() => { if (!s.chat.stopped) s.chat.db.put('drafts', Object.fromEntries(Object.entries({ ...s.drafts, ...(me === s && editing() && { [focusOn.m.conv]: focusOn.was }) }).filter(([id, t]) => t && !isSecret(id) && s.chat.convs[id]))).catch(() => {}); }, 400); };
 async function begin(phrase) {
   await claimWindow();
   if (vaultMode() !== 'device') await unlocked.set(phrase);
@@ -394,7 +398,7 @@ async function endSide(item) {
   await s.chat.drops.endAll().catch(() => {}); sessions.delete(item.id); if (item.kind === 'temporary') toast(`“${item.name}” has ended and was erased from this device`);
 }
 function show1(s) {
-  dropVoice(); closeMedia(); closeSheet(); if (focusOn?.kind === 'edit') drafts[focusOn.m.conv] = '';
+  dropVoice(); closeMedia(); closeSheet(); endEdit();
   me.chat.openConv(null); me.chat.covered = true;
   me = s; chat = s.chat; calls = s.calls; drafts = s.drafts; chat.covered = false; view = null; finding = ''; focusOn = null; tab = 'chats'; render();
 }
@@ -515,7 +519,7 @@ function tabs() {
 }
 // Show the new chat before saving, so nothing typed can go to the previous one.
 async function go(id) {
-  if (id !== view) { dropVoice(); closeMedia(); if (focusOn?.kind === 'edit') drafts[focusOn.m.conv] = ''; focusOn = null; }
+  if (id !== view) { dropVoice(); closeMedia(); endEdit(); }
   view = id; const saved = chat.openConv(id); render();
   if (chat.receipts && !localStorage.told && chat.convs[id]?.state === 'ok' && chat.msgs[id]?.some(m => C.isPub(m.from) && m.from !== chat.me.pub)) { localStorage.told = 1; toast('People can see when you’ve read their messages. You can turn this off in Settings.'); }
   if (id && matchMedia('(hover:hover)').matches) document.getElementById('text')?.focus(); await saved; }
@@ -542,7 +546,7 @@ function messageMenu(m) {
   const act = (f, done) => async () => { closeSheet(); await f.call(chat, m); toast(done); };
   const can = chat.canChange(m), box = () => document.getElementById('text')?.focus();
   return { title: 'Message options', body: [can && reactRow(m),
-    h('p', { class: 'quote' }, m.file ? textOf(m) : m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), cells(can && cell(ICONS.reply, 'blue', 'Reply', () => { focusOn = { kind: 'reply', m }; closeSheet(); render(); box(); }, '', 'plain'), chat.canEdit(m) && cell(ICONS.pen, 'gray', 'Edit', () => { focusOn = { kind: 'edit', m }; drafts[m.conv] = m.text; closeSheet(); render(); box(); }, '', 'plain'),
+    h('p', { class: 'quote' }, m.file ? textOf(m) : m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text), cells(can && cell(ICONS.reply, 'blue', 'Reply', () => { endEdit(); focusOn = { kind: 'reply', m }; closeSheet(); render(); box(); }, '', 'plain'), chat.canEdit(m) && cell(ICONS.pen, 'gray', 'Edit', () => { startEdit(m); closeSheet(); render(); box(); }, '', 'plain'),
     m.file ? chat.convs[m.conv].state !== 'request' && cell(ICONS.save, 'green', 'Save to this device', () => { closeSheet(); saveFile(m); }, '', 'plain') : cell(ICONS.file, 'gray', 'Copy text', () => copy(m.text, 'Message'), '', 'plain')),
     cells(all && cell(null, '', group ? 'Delete for everyone' : 'Delete for both of you', act(chat.deleteForAll, 'Deleted for ' + (group ? 'everyone' : 'both of you')), '', 'danger'), cell(null, '', 'Delete for me', act(chat.deleteForMe, 'Deleted for you'), '', 'danger')),
     h('p', { class: 'muted' }, all ? `It disappears from ${group ? 'the others’ apps' : 'their app'} the next time SendBloc connects there. They may already have read or copied it.` : m.from === chat.me.pub ? 'You can no longer delete this for others.' : 'Only the person who sent a message can delete it for others.')] };
@@ -789,11 +793,12 @@ function recordingBar() {
 const linked = text => findLinks(text).map(x => typeof x === 'string' ? x : h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', onclick: e => { const u = new URL(x.url); if (u.origin === new URL(SITE).origin && /^\/app\/?$/.test(u.pathname) && (parseDrop(u.hash) || C.parseJoin(u.hash) || wantsPay(u.hash) || /^#add=/.test(u.hash)) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); followLink(u.hash); } } }, x.text));
 function conversation() {
   const id = view, c = chat.convs[id], group = id.startsWith('g:');
+  if (focusOn?.m.deleted) endEdit();
   const send = async () => {
     const box = document.getElementById('text'), text = box.value.trim();
     if (!text) return;
-    const on = focusOn, own = drafts, who = me; focusOn = null;
-    try { const p = on?.kind === 'edit' ? chat.edit(on.m, text) : chat.send(id, text, on && { re: { id: on.m.id, of: on.m.from } }); own[id] = ''; keepDrafts(who); box.value = ''; render(); await p; } catch (e) { own[id] = text; render(); toast(e.message); }
+    const on = focusOn, own = drafts, who = me, left = editing() ? on.was : ''; focusOn = null;
+    try { const p = on?.kind === 'edit' ? chat.edit(on.m, text) : chat.send(id, text, on && { re: { id: on.m.id, of: on.m.from } }); own[id] = left; keepDrafts(who); box.value = left; render(); await p; } catch (e) { if (me === who && view === id && !focusOn) { focusOn = on; own[id] = text; } else if (!left) own[id] ||= text; render(); toast(e.message); }
   };
   const secret = isSecret(id), pick = h('input', { type: 'file', hidden: true, 'aria-label': 'Choose a photo or file', onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) offerFile(id, f); } });
   const bubble = (m, i, all) => {
@@ -823,8 +828,7 @@ function conversation() {
         onkeydown: e => { if (e.key === 'Escape' && focusOn) return document.querySelector('.replying button')?.click(); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit', 'aria-label': 'Send', title: 'Send' }, drawn(ICONS.send)),
       canRecord && !isExtension && h('button', { class: 'btn primary send talk', type: 'button', 'aria-label': 'Record a voice message', title: 'Record a voice message', onclick: () => startVoice(id) }, drawn(ICONS.mic)));
-  if (focusOn?.m.deleted) focusOn = null;
-  const about1 = focusOn && c.state === 'ok' && h('div', { class: 'replying' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { if (focusOn.kind === 'edit') drafts[id] = ''; focusOn = null; render(); document.getElementById('text')?.focus(); }));
+  const about1 = focusOn && c.state === 'ok' && h('div', { class: 'replying' }, drawn(focusOn.kind === 'edit' ? ICONS.pen : ICONS.reply, 20), h('span', { class: 'grow' }, h('b', {}, focusOn.kind === 'edit' ? 'Editing your message' : 'Replying to ' + writer(focusOn.m)), h('small', {}, textOf(focusOn.m).slice(0, 120))), icon('Cancel', drawn(ICONS.close, 18), () => { endEdit(); render(); document.getElementById('text')?.focus(); }));
   const canSend = compose.classList.contains('compose');
   return h('main', { class: 'chat' + (secret ? ' secret' : ''), 'data-key': me.key + id, ondragover: e => { if (canSend && e.dataTransfer.types.includes('Files')) e.preventDefault(); }, ondrop: e => { const f = e.dataTransfer.files[0]; if (canSend && f) { e.preventDefault(); offerFile(id, f); } } },
     h('header', {}, icon('Back', drawn(ICONS.back), () => go(null), 'back'), avatar(id), h('div', { class: 'grow' }, h('strong', { role: 'heading', 'aria-level': 2 }, convName(id)), h('small', {}, secret ? 'Secret chat · ' + (c.x ? 'your messages disappear after ' + TIMERS.find(t => t[0] === c.x)[1] : 'only on this device') : group ? (c.state === 'joining' ? 'Waiting to join' : people(c) + (people(c) === 1 ? ' member' : ' members') + (chat.roomEnd(id) ? ' · ends ' + ends(chat.roomEnd(id)) : '')) : about(id))), !secret && c.state === 'ok' && canCallHere && callsOn() && (!group || people(c) > 1) && !endedFor(id) && !c.closed && [icon('Video call', drawn(CAMERA), () => callPerson(id, true)), icon('Call', drawn(PHONE), () => callPerson(id))], icon('Details', drawn(ICONS.dots), () => openSheet(() => details(id)))),

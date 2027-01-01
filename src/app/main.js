@@ -15,6 +15,7 @@ import { makeDrops } from './dropviews.js';
 import { parseDrop } from './drops.js';
 import { findLinks } from './weblinks.js';
 import { isExtension, isApple, isInstalled, unlocked, shareWithBackground, SITE } from './platform.js';
+import { check as checkUpdate, keepUpdated, newer, version } from './update.js';
 import { hasVault, vaultMode, canPasskey, saveVault, openVault, clearVault, forgetQuick, quickLogin, quickOn, turnOffQuick, turnOnQuick } from './vault.js';
 import { allRelays, customRelays, Pool, SPREAD } from './relays.js';
 import { blocAvatar, COLORS, photoAvatar, photoToSend, presetAvatar, PRESETS, qrFromFile, safePhoto, scanCamera } from './images.js';
@@ -499,6 +500,7 @@ function sidebar(side) {
         let on = false, closed = canPush; try { on = await turnOnAlerts(); if (on && canPush) await alertsWhenClosed(true); } catch { closed = false; }
         render(); toast(!on ? 'Alerts are off. You can change this in Settings.' : closed || !canPush ? 'Alerts are on' : 'Alerts are on while SendBloc is open. This browser couldn’t turn them on for when it’s closed.');
       }), btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
+    newer && h('div', { class: 'guest', role: 'status' }, h('span', { class: 'grow' }, 'A new version of SendBloc is ready.'), btn('Update', () => restart())),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     wrongBy !== 0 && h('p', { class: 'offline', role: 'status' }, `This device’s clock is ${Math.abs(wrongBy) < 5400000 ? Math.round(Math.abs(wrongBy) / 60000) + ' minutes' : Math.round(Math.abs(wrongBy) / 3600000) + ' hours'} ${wrongBy > 0 ? 'fast' : 'slow'}, so messages and plans can appear in the wrong order. Set it to automatic in your device’s settings.`),
     ids.length > 0 && h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { id: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations', autocomplete: 'off', value: finding, oninput: e => { finding = e.target.value; render(); } })),
@@ -1082,6 +1084,7 @@ function settingsTab() {
     cells(main && cell(ICONS.key, 'orange', 'Sign-in and 12 words', () => openSheet(signIn)), me.item?.kind !== 'temporary' && cell(ICONS.save, 'green', 'Backup', () => openSheet(backupSheet), !main ? '' : localStorage.backupAt ? new Date(+localStorage.backupAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'None yet'), main && cell(ICONS.phone2, 'gray', 'Use another device', () => openSheet(otherDevice)), !main && blocked > 0 && cell(ICONS.hand, 'green', 'Calls and privacy', () => openSheet(privacySettings), blocked + ' blocked')),
     cells(cell(ICONS.lock, 'blue', 'How SendBloc protects you', () => openSheet(protects)), main && cell(ICONS.globe, 'gray', 'Relays', () => openSheet(relaySettings), `${up} connected`)),
     main && cells(vaultMode() !== 'device' && cell(null, '', 'Lock SendBloc', lock, '', 'plain'), cell(null, '', isGuest() ? 'End guest session and erase chats' : 'Remove account from this device', removeAccount, '', 'danger')),
+    version && cells(newer ? cell(ICONS.save, 'green', 'Update SendBloc', () => restart(), 'New version ready') : cell(ICONS.save, 'gray', 'Check for updates', async () => { toast('Checking…'); const ok = await checkUpdate(); render(); toast(ok ? 'You have the newest version' : ok === null ? 'Couldn’t check. Are you online?' : 'A new version is ready'); }, 'Version ' + version)),
     !main && h('p', { class: 'muted' }, 'For notifications, sign-in and other settings of this device, switch to your main account.'));
 }
 const thisIdentity = () => ({ title: `Settings for “${labelOf(me)}”`, body: me === home ? [] : [me.item.until && h('p', {}, `Ends ${ends(me.item.until)}.`), form([field('Name', { name: 'n', required: true, maxlength: 30, value: me.item.name, autocomplete: 'off' }, 'Only you see this.')], 'Save name', async f => { await ids.rename(me.item, f.get('n')); openSheet(thisIdentity); toast('Saved'); }), btn(me.item.kind === 'alias' ? 'Delete this alias' : 'End it now', () => deleteIdentity(me), 'danger')] });
@@ -1167,6 +1170,11 @@ navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'in-u
 onAlertClick(to => { const [key, conv] = (to || '').split('|'), s = sessions.get(key); if (chat && s && conv === s.chat.me.pub && (s === me || !calls.cur)) { if (s !== me) show1(s); closeSheet(); go(null); tab = 'calendar'; return render(); } if (!chat || !s?.chat.convs[conv] || s !== me && calls.cur) return; if (s !== me) show1(s); closeSheet(); go(conv); });
 addEventListener('focus', clearAlerts);
 if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
+// Whether the app could start again right now without anyone noticing more than a blink. Never on the screens before the
+// chats, where someone may be writing down their 12 words.
+const idle = () => !sheet && !view && !rec && !starting && !document.querySelector('dialog[open]') && ![...document.querySelectorAll('input, textarea')].some(i => !/^(checkbox|radio|hidden)$/.test(i.type) && i.value)
+  && [...sessions.values()].every(s => !s.calls?.cur && !Object.values(s.drafts).some(t => t?.trim()) && !Object.values(s.chat.msgs).some(l => l.slice(-20).some(m => m.status === 'sending')));
+if (!isExtension) keepUpdated({ safe: () => !!chat && !document.querySelector('.gate') && idle(), reload: () => restart(), ready: () => { if (chat) render(); } });
 
 let showPay = false; // opened with the link to test payments, before signing in
 const invitedBy = hash => hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];

@@ -467,6 +467,7 @@ function render() {
   if (holdFirst === 'scrolled') holdFirst = false;
   const now = root.firstElementChild; if (now?._on && now.classList.contains('shell')) update(now, next); else show(next);
   const list1 = document.querySelector('.convs'), here = list1.clientHeight > 0 && side; if (here && here !== shownSide) list1.scrollTop = sideAt[side] || 0; shownSide = here;
+  if (rec && !document.querySelector('.recording')) dropVoice(); // the chat has ended, or can't be written in any more
   const msgs = document.querySelector('.messages');
   if (msgs && top === null) msgs.scrollTop = msgs.scrollHeight;
   const box = document.getElementById('text');

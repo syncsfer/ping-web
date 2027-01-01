@@ -1,4 +1,4 @@
-const CACHE = 'sendbloc-6fc99787e5';
+const CACHE = 'sendbloc-e00b8c19ca';
 const REMINDED = 'sendbloc-reminded'; // which reminders this device has shown
 const SHELL = ['/app/', '/app/app.js', '/app/media.js', '/app/style.css', '/app/outfit.woff2', '/app/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -50,7 +50,7 @@ self.addEventListener('notificationclick', e => {
   e.waitUntil((async () => {
     const page = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).find(c => new URL(c.url).pathname.startsWith('/app'));
     if (!page) return self.clients.openWindow('/app/');
-    page.postMessage('alert-clicked');
+    if (e.notification.tag === 'open') page.postMessage('alert-clicked'); // the page made this alert, so it knows which chat it was about. It can't know that for one from a push
     return page.focus();
   })());
 });

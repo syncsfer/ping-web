@@ -1136,8 +1136,9 @@ function backups() {
     localStorage.guest ? h('p', {}, 'Save your account first. A backup needs its 12 words.') : [h('label', { class: 'opt' }, files, h('span', {}, 'Include photos and files', h('small', {}, 'Makes the backup larger.'))), btn('Save a backup', save), btn('Restore from a backup', () => pick.click()), pick, state]];
 }
 async function removeAccount() {
+  const paying = (await Promise.all(Object.values(chat.payers || {}).map(p => p.pending()))).some(Boolean);
   if (!await (isGuest() ? ask('End this guest session?', 'This erases your guest identity, any others you made here, and all their chats. They can’t be recovered.', 'Erase', 'danger')
-    : ask('Remove your account?', `This erases your account and messages from this device${ids.live.length ? ', with your aliases and temporary identities' : ''}. You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.`, 'Remove', 'danger'))) return;
+    : ask('Remove your account?', `This erases your account and messages from this device${ids.live.length ? ', with your aliases and temporary identities' : ''}. You need ${quickOn() ? 'quick login or ' : ''}your 12 words to get back in.${paying ? ' A payment is still on its way. It can still arrive, but the other person won’t get a message about it.' : ''}`, 'Remove', 'danger'))) return;
   // Signing out comes first, so that nothing can leave the account behind on a shared computer.
   for (const s of sessions.values()) await s.calls.leave(); if (chat.waker) await unsubscribe(); await Promise.all([...sessions.values()].map(s => s.chat.drops.endAll().catch(() => {}))); ids.stop(); chat.stop(); await unlocked.clear(); await clearVault(); await shareWithBackground(null);
   await ids.eraseAll(); await chat.erase(); await clearVault(); await shareWithBackground(null); location.hash = ''; restart();

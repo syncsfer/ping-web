@@ -3248,7 +3248,7 @@ this.watchPeople(),await this.save()}async addGroup(name,others,ends){let g=newG
 members,g,gone:[],unread:0,state:"ok",accepted:1},this.watchPeople(),await this.save(),this.send(conv,`${ends?"Started the room":"Created the group"} "${name}"`),
 conv}roomEnd(conv){let c=this.convs[conv];return conv?.startsWith("g:")&&c&&(roomEnd(c.g)||c.state==="joining"&&c.x)||0}async endRooms(){for(let conv of Object.
 keys(this.convs)){let t=this.roomEnd(conv);t&&t<=Date.now()&&await this.eraseRoom(conv)}}async endRoom(conv){let c=this.convs[conv];!this.isAdmin(conv)||!this.roomEnd(
-conv)||(this.post([...this.audience(conv),this.me.pub],{g:packGroup(c.g),end:1}),await this.eraseRoom(conv))}async takeEnd(g,m){let conv="g:"+g.id,c=this.convs[conv];
+conv)||(this.post([this.me.pub,...this.audience(conv)],{g:packGroup(c.g),end:1}),await this.eraseRoom(conv))}async takeEnd(g,m){let conv="g:"+g.id,c=this.convs[conv];
 !roomEnd(g)||adminOf(c?.g&&newerGroup(g,c.g)?c.g:g)!==m.from||(c?await this.eraseRoom(conv):(this.wiped["room"+g.id]=now(),this.saveSoon()))}async eraseRoom(conv){
 let c=this.convs[conv];if(c){this.wiped["room"+conv.slice(2)]=now();for(let m of this.msgs[conv]||[])m.sent&&this.eraseFile({id:m.id,sent:m.sent}).catch(()=>{}),
 m.dropped=m.deleted=!0;delete this.convs[conv],this.active===conv&&(this.active=null),await this.clear(conv),await this.boards.drop(conv),delete this.reads[conv],
@@ -3260,9 +3260,9 @@ await this.crowded(m.from))return!1;c=this.convs[conv]={name:cleanName(g.name)||
 from]?.state==="ok"?"ok":"request"},this.watchPeople(),!m.body.text&&!mine&&!m.body.leave&&(await this.notice(conv,"add",[this.me.pub]),this.active!==conv&&c.unread++)}
 this.onChange();let waiting=this.early.filter(e=>e.body.join.id===g.id);if(waiting.length){this.early=this.early.filter(e=>!waiting.includes(e));for(let e of waiting)
 await this.takeJoin(e,!1)}let joined=c.g.w[c.members.indexOf(m.from)];return m.body.leave&&(mine?!(joined>g.v):g.v>=joined)?(await this.someoneLeft(conv,m,mine),
-!1):c.gone.includes(m.from)&&m.ts>(c.goneAt?.[m.from]||1/0)?!1:!!joined&&c.state!=="left"&&c.state!=="joining"}async applyGroup(conv,g){let c=this.convs[conv],old=c.
-g,before=c.members,went=c.gone||[],me=this.me.pub,was=c.state,out0=was==="left"||was==="joining",since=(x,p)=>x?.w[x.members.indexOf(p)]||0;if(Object.assign(c,{
-g,name:cleanName(g.name)||"Group",members:g.members,gone:went.filter(p=>since(g,p)&&since(g,p)===since(old,p))}),!since(g,me)){out0||(c.state="left",await this.
+this.onChange(),!1):c.gone.includes(m.from)&&m.ts>(c.goneAt?.[m.from]||1/0)?!1:!!joined&&c.state!=="left"&&c.state!=="joining"}async applyGroup(conv,g){let c=this.
+convs[conv],old=c.g,before=c.members,went=c.gone||[],me=this.me.pub,was=c.state,out0=was==="left"||was==="joining",since=(x,p)=>x?.w[x.members.indexOf(p)]||0;if(Object.
+assign(c,{g,name:cleanName(g.name)||"Group",members:g.members,gone:went.filter(p=>since(g,p)&&since(g,p)===since(old,p))}),!since(g,me)){out0||(c.state="left",await this.
 notice(conv,"remove",[me]));return}if(out0){if(since(g,me)<=(c.leftAt||0))return;c.state=was==="left"?"request":"ok",await this.notice(conv,"add",[me]),was==="l\
 eft"&&c.unread++}else if(old){let out=before.filter(p=>!g.members.includes(p)&&!went.includes(p)),added=g.members.filter(p=>!before.includes(p));added.length&&await this.
 notice(conv,"add",added),out.length&&await this.notice(conv,"remove",out),old.name!==g.name&&await this.notice(conv,"name",[],cleanName(g.name)),adminOf(old)!==
@@ -3277,14 +3277,14 @@ who:[],r,sec,v:!!video},ts:Math.min(ts,Date.now()),status:"sent"};return this.in
 h,reset,renew}){let c=this.convs[conv],old=c.g,list=members||old.members,v=old.v+1,everyone=new Set([...old.members,...list]),fewer=old.members.some(p=>!list.includes(
 p)),g=signGroup(this.me,{...old,h:h||old.h,name:name||old.name,members:list,w:list.map(p=>p!==renew&&old.members.includes(p)?old.w[old.members.indexOf(p)]:v),v,
 j:old.j+(fewer||reset?1:0)});readGroup(packGroup(g))&&(await this.applyGroup(conv,g),this.post([...everyone],{g:packGroup(g)}),await this.save(),this.onChange())}async someoneLeft(conv,m,mine){
-let c=this.convs[conv],who=m.from;if(mine&&c.state==="joining"&&c.asked>=m.body.g.v){c.leftAt=Math.max(c.leftAt||0,m.body.g.v);return}if(mine){await this.clear(
-conv),await this.boards.drop(conv),c.leftAt=Math.max(c.leftAt||0,m.body.g.v),c.state="left",c.unread=0;return}if(c.state==="left"||c.state==="joining")return;c.
-gone.includes(who)||(c.gone.push(who),(c.goneAt||={})[who]=m.ts,await this.notice(conv,"leave",[who]));let pass2=m.body.hand,was=adminOf(c.g),stay=c.members.filter(
-p=>!c.gone.includes(p));if(c.state!=="ok"){who===was&&pass2?.to===this.me.pub&&(c.pass={to:pass2.to,z:String(pass2.z)});return}this.isAdmin(conv)?await this.changeGroup(
+let c=this.convs[conv],who=m.from;if(mine&&c.state==="joining"&&c.asked>=m.body.g.v){c.leftAt=Math.max(c.leftAt||0,m.body.g.v);return}if(mine){c.leftAt=Math.max(
+c.leftAt||0,m.body.g.v),c.state="left",c.unread=0,await this.clear(conv),await this.boards.drop(conv);return}if(c.state==="left"||c.state==="joining")return;c.gone.
+includes(who)||(c.gone.push(who),(c.goneAt||={})[who]=m.ts,await this.notice(conv,"leave",[who]));let pass2=m.body.hand,was=adminOf(c.g),stay=c.members.filter(p=>!c.
+gone.includes(p));if(c.state!=="ok"){who===was&&pass2?.to===this.me.pub&&(c.pass={to:pass2.to,z:String(pass2.z)});return}this.isAdmin(conv)?await this.changeGroup(
 conv,{members:stay}):who===was&&pass2?.to===this.me.pub&&await this.changeGroup(conv,{members:stay,h:[...c.g.h,{to:pass2.to,z:String(pass2.z)}]})}async leaveGroup(conv){
 let c=this.convs[conv],me=this.me.pub,others=c.members.filter(p=>p!==me&&!c.gone?.includes(p));if(c.g&&c.state!=="left"&&c.state!=="joining"){let body={g:packGroup(
-c.g),leave:1};this.isAdmin(conv)&&others.length&&(body.hand=handOver(this.me,c.g,others[0])),this.post([...others,me],body),c.leftAt=c.g.v}await this.clear(conv),
-await this.boards.drop(conv),c.state="left",c.unread=0,await this.save(),this.onChange()}async joinGroup({admin,id,k,name,x}){let conv="g:"+id,c=this.convs[conv];
+c.g),leave:1};this.isAdmin(conv)&&others.length&&(body.hand=handOver(this.me,c.g,others[0])),this.post([me,...others],body),c.leftAt=c.g.v}c.state="left",c.unread=
+0,await this.clear(conv),await this.boards.drop(conv),await this.save(),this.onChange()}async joinGroup({admin,id,k,name,x}){let conv="g:"+id,c=this.convs[conv];
 if(x<=Date.now()||this.wiped["room"+id])throw new Error("This room has ended.");return c&&!c.g&&!["left","joining","blocked"].includes(c.state)&&(await this.clear(
 conv),await this.boards.drop(conv),c=void 0),c&&!["left","joining","blocked"].includes(c.state)||(this.convs[conv]={gone:[],unread:0,...c,name:c?.name||name||"G\
 roup",members:c?.members||[this.me.pub,admin],state:"joining",accepted:1,refused:"",asked:c?.leftAt||0,...x&&{x}},this.convs[conv].members.includes(admin)||(this.

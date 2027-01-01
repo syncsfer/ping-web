@@ -560,7 +560,7 @@ export class Chat {
   async endRooms() { for (const conv of Object.keys(this.convs)) { const t = this.roomEnd(conv); if (t && t <= Date.now()) await this.eraseRoom(conv); } }
   async endRoom(conv) { // for everyone, before its time
     const c = this.convs[conv]; if (!this.isAdmin(conv) || !this.roomEnd(conv)) return;
-    this.post([...this.audience(conv), this.me.pub], { g: C.packGroup(c.g), end: 1 }); await this.eraseRoom(conv);
+    this.post([this.me.pub, ...this.audience(conv)], { g: C.packGroup(c.g), end: 1 }); await this.eraseRoom(conv);
   }
   async takeEnd(g, m) {
     const conv = 'g:' + g.id, c = this.convs[conv]; if (!C.roomEnd(g) || C.adminOf(c?.g && C.newerGroup(g, c.g) ? c.g : g) !== m.from) return;
@@ -591,7 +591,7 @@ export class Chat {
     const waiting = this.early.filter(e => e.body.join.id === g.id);
     if (waiting.length) { this.early = this.early.filter(e => !waiting.includes(e)); for (const e of waiting) await this.takeJoin(e, false); }
     const joined = c.g.w[c.members.indexOf(m.from)];
-    if (m.body.leave && (mine ? !(joined > g.v) : g.v >= joined)) { await this.someoneLeft(conv, m, mine); return false; }
+    if (m.body.leave && (mine ? !(joined > g.v) : g.v >= joined)) { await this.someoneLeft(conv, m, mine); this.onChange(); return false; }
     if (c.gone.includes(m.from) && m.ts > (c.goneAt?.[m.from] || Infinity)) return false; // written after leaving
     return !!joined && c.state !== 'left' && c.state !== 'joining'; // removed people can't write any more
   }
@@ -649,7 +649,7 @@ export class Chat {
     const c = this.convs[conv], who = m.from;
     // A new device can get our own requests and departures in any order.
     if (mine && c.state === 'joining' && c.asked >= m.body.g.v) { c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); return; }
-    if (mine) { await this.clear(conv); await this.boards.drop(conv); c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); c.state = 'left'; c.unread = 0; return; }
+    if (mine) { c.leftAt = Math.max(c.leftAt || 0, m.body.g.v); c.state = 'left'; c.unread = 0; await this.clear(conv); await this.boards.drop(conv); return; }
     if (c.state === 'left' || c.state === 'joining') return;
     if (!c.gone.includes(who)) { c.gone.push(who); (c.goneAt ||= {})[who] = m.ts; await this.notice(conv, 'leave', [who]); }
     const pass = m.body.hand, was = C.adminOf(c.g);
@@ -664,11 +664,11 @@ export class Chat {
     if (c.g && c.state !== 'left' && c.state !== 'joining') {
       const body = { g: C.packGroup(c.g), leave: 1 };
       if (this.isAdmin(conv) && others.length) body.hand = C.handOver(this.me, c.g, others[0]);
-      this.post([...others, me], body);
+      this.post([me, ...others], body); // our own devices first: if the app closes now, they'd go on showing it
       c.leftAt = c.g.v;
     }
+    c.state = 'left'; c.unread = 0; // before clearing, so that nothing arriving meanwhile puts a line back
     await this.clear(conv); await this.boards.drop(conv);
-    c.state = 'left'; c.unread = 0;
     await this.save(); this.onChange();
   }
 

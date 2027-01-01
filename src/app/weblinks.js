@@ -3,7 +3,8 @@
 const ENDS = 'com|org|net|edu|gov|mil|int|info|biz|app|dev|io|ai|co|tv|gg|xyz|eth\\.limo|tech|blog|cloud|pro|wtf|fm|ly|uk|ca|au|nz|de|fr|es|pt|nl|ch|se|dk|fi|pl|cz|gr|ro|hu|ua|tr|il|ae|sa|pk|sg|hk|jp|kr|cn|tw|ph|vn|th|br|mx|ar|cl|pe|za|ng|ke|gh|eg|eu|asia|africa';
 // Also ordinary words, as in “I said yes.no reply”. Without https:// or www. they count only if a / follows, as in youtu.be/x.
 const WORDS = 'link|live|news|art|design|studio|agency|media|world|life|club|space|website|email|finance|exchange|money|fun|games|music|video|chat|social|network|travel|events|health|law|build|tools|online|shop|store|site|page|to|so|me|us|it|be|at|no|in|my|id|ie';
-const FIND = new RegExp(`https?://[^\\s<>"“”]+|(?<![\\p{L}\\p{N}@._/:-])(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${ENDS})|www\\.(?:[a-z0-9-]{1,63}\\.)+(?:${WORDS})|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${WORDS})(?=/[^\\s]))(?![\\p{L}\\p{N}@_-]|\\.[\\p{L}\\p{N}])(?::\\d{2,5})?(?:[/?#][^\\s<>"“”]*)?`, 'giu');
+const TURN = '\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069'; // invisible characters that change the direction of text, so they're never part of an address
+const FIND = new RegExp(`https?://[^\\s<>"“”${TURN}]+|(?<![\\p{L}\\p{N}@._/:-])(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${ENDS})|www\\.(?:[a-z0-9-]{1,63}\\.)+(?:${WORDS})|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${WORDS})(?=/[^\\s]))(?![\\p{L}\\p{N}@_-]|\\.[\\p{L}\\p{N}])(?::\\d{2,5})?(?:[/?#][^\\s<>"“”${TURN}]*)?`, 'giu');
 // A full stop after an address, or the bracket around it, isn't part of it.
 function trim(s) {
   const n = {}; for (const c of s) if ('()[]{}'.includes(c)) n[c] = (n[c] || 0) + 1;

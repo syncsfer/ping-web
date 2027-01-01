@@ -1026,7 +1026,7 @@ function groupLink(id) {
   QR.toCanvas(cv, link, { width: 260, margin: 2 });
   const give = async () => { try { await navigator.share({ title: 'SendBloc', text: `Join “${convName(id)}” on SendBloc`, url: link }); } catch (e) { if (e.name !== 'AbortError') copy(link, 'Link'); } };
   const room = chat.roomEnd(id);
-  return { title: room ? `Invite people to “${convName(id)}”` : 'Group invite link', body: [cv, room && h('p', {}, `Ends ${ends(room)}.`), navigator.share && btn('Share link', give, 'primary'), btn('Copy link', () => copy(link, 'Link'), navigator.share ? '' : 'primary'),
+  return { title: room ? `Invite people to “${convName(id)}”` : 'Group invite link', body: [cv, room > 0 && h('p', {}, `Ends ${ends(room)}.`), navigator.share && btn('Share link', give, 'primary'), btn('Copy link', () => copy(link, 'Link'), navigator.share ? '' : 'primary'),
     h('p', { class: 'muted' }, `Anyone with this link can join until the ${kindName(id)} is full. People are let in while you have SendBloc open. The link changes when someone leaves or is removed.`),
     btn('Reset link', async () => { if (!await ask('Make a new link?', 'The current link will stop working.', 'Make a new link')) return; await chat.changeGroup(id, { reset: true }); openSheet(() => groupLink(id)); toast('New link made'); }),
     room ? btn('Open the room', closeSheet) : btn('Back', () => openSheet(() => details(id)))] };

@@ -43,5 +43,6 @@ let bad = 0; const step = async (name, f) => { try { await f(); console.log('ok 
     await c.evaluate(p => __sb.chat.send(p, '\u202ehttps://evil.com/moc.elgoog//:sptth'), a.pub); const l = a.locator('.msg a').last(); await l.waitFor();
     const order = await l.evaluate(el => { const r = document.createRange(), t = el.firstChild, x = i => { r.setStart(t, i); r.setEnd(t, i + 1); return r.getBoundingClientRect().left; }; return [x(0), x(9)]; }); assert(order[0] < order[1], 'it reads backwards: ' + order);
     await c.evaluate(p => __sb.chat.send(p, 'see https://evil.com/\u202emoc.elgoog'), a.pub); await a.waitForFunction(() => document.querySelectorAll('.msg a').length > 1); assert.equal(await a.locator('.msg a').last().textContent(), 'https://evil.com/'); });
+  await step('a group’s invite window shows no stray numbers', async () => { await a.evaluate(async () => __sb.go(await __sb.chat.addGroup('Walkers', []))); await btn(a, 'Details').click(); await btn(a, 'Invite with a link').click(); assert(!/^0$/m.test(await a.locator('dialog[open]').innerText())); });
   if (L.errors.length) { bad++; console.log(L.errors); } console.log(bad ? 'KEEPS FAILED' : 'KEEPS PASSED'); process.exitCode = bad ? 1 : 0; await L.end();
 })().catch(e => { console.log('KEEPS FAILED', e); process.exit(1); });

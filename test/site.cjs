@@ -1,6 +1,9 @@
 // The homepage: links, demo card, menu, narrow screens, and the app's saved copy when the site has a fault.
 const { chromium, devices } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert'); const PORT = 4500, rules = JSON.parse(fs.readFileSync('vercel.json')).headers, T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 let fault = ''; const WEB = `dist/test-web${PORT}`; const step = s => console.log('ok ', s);
+// What the host would serve. The way into the private payments trial belongs only in the app itself.
+const hidden = fs.readFileSync('.vercelignore', 'utf8').split('\n').filter(Boolean).map(x => x.slice(1)), served = require('child_process').execFileSync('git', ['ls-files'], { encoding: 'utf8' }).split('\n').filter(f => f && !f.startsWith('app/') && !hidden.some(x => f === x || f.startsWith(x + '/')));
+assert(served.includes('index.html')); assert.deepEqual(served.filter(f => /\.(html|js|mjs|md|json|xml|svg)$/.test(f) && /#(test-)?payments/.test(fs.readFileSync(f, 'utf8'))), []); step('the private payments trial isn’t linked anywhere');
 (async () => {
   require('child_process').execFileSync('node', ['scripts/build.mjs'], { env: { ...process.env, PORT, SITE: 'http://localhost:' + PORT, RELAYS: 'ws://localhost:1' } });
   const s = http.createServer((q, r) => { const u = q.url.split('?')[0].replace(/\/$/, '/index.html'), f = (u.startsWith('/app/') ? WEB : '.') + u; if (u.startsWith('/app/') && fault === 'hang') return; if (u.startsWith('/app/') && (fault === 'all' || fault && u.endsWith(fault))) { r.writeHead(503); return r.end('broken'); }

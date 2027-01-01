@@ -825,7 +825,8 @@ function conversation() {
       secret ? icon('Attach a photo or file', drawn(ICONS.clip), () => document.querySelector('.compose input[type=file]')?.click(), 'clip') : icon('Add to this chat', drawn(ICONS.plus), () => plans.add(id, () => document.querySelector('.compose input[type=file]')?.click()), 'clip'), pick,
       h('textarea', { id: 'text', dir: 'auto', rows: 1, maxlength: 8000, placeholder: (secret ? 'Secret message' : 'Encrypted message') + (me === home ? '' : ` as ${labelOf(me)}`), 'aria-label': 'Message', value: drafts[id] || '',
         oninput: e => { drafts[id] = e.target.value; keepDrafts(me); e.target.form.classList.toggle('typed', !!e.target.value.trim()); grow(e.target); },
-        onpaste: e => { const f = e.clipboardData?.files[0]; if (f) { e.preventDefault(); offerFile(id, f); } },
+        onpaste: e => { const f = e.clipboardData?.files[0]; if (f && !e.clipboardData.getData('text/plain')) { // spreadsheets add a picture of the text
+          e.preventDefault(); offerFile(id, f); } },
         onkeydown: e => { if (e.key === 'Escape' && focusOn) return document.querySelector('.replying button')?.click(); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); send(); } } }),
       h('button', { class: 'btn primary send', type: 'submit', 'aria-label': 'Send', title: 'Send' }, drawn(ICONS.send)),
       canRecord && !isExtension && h('button', { class: 'btn primary send talk', type: 'button', 'aria-label': 'Record a voice message', title: 'Record a voice message', onclick: () => startVoice(id) }, drawn(ICONS.mic)));

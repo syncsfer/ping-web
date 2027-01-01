@@ -53,6 +53,7 @@ export class Chat {
     this.invite = {};   // our short code, and when relays were last given it
     this.avSent = {};   // person -> which of our pictures they were last sent, and when
     this.synced = {};   // relay -> last complete sync
+    this.parted = {};   // person -> when we stopped sharing a chat with them
     this.secrets = new Secrets(this);
     this.links = new Links(this); this.linkList = []; // named invite links and printed codes
     this.drops = new Drops(this); // files sent with a link
@@ -76,6 +77,7 @@ export class Chat {
     for (const who of Object.values(this.told)) for (const p in who) who[p] = Math.min(who[p], Date.now() + AHEAD);
     this.outbox = this.outbox.filter(o => C.isPub(o.to)); this.early = this.early.filter(e => e.at > now() - 7 * DAY);
     for (const id in this.events) if (this.events[id] < now() - KEEP - 3 * DAY) delete this.events[id];
+    for (const p in this.parted) if (this.parted[p] < now() - 15 * DAY) delete this.parted[p];
     for (const k in this.rooms) if (!Object.values(this.rooms[k].who).some(p => p.t > Date.now() - DAY * 1000)) delete this.rooms[k];
     for (const k in this.wiped) if (this.wiped[k] < now() - KEEP - 3 * DAY) delete this.wiped[k];
     for (const [k, v] of all) if (k.startsWith('board:')) this.boards.load(k.slice(6), v);
@@ -125,11 +127,11 @@ export class Chat {
     try { await this.store(); this.full = false; } catch (e) { this.isFull(e); throw e; }
   }
   async store() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, bare: this.bare, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent, linkList: this.linkList, linksAt: this.linksAt });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, parted: this.parted, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, bare: this.bare, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent, linkList: this.linkList, linksAt: this.linksAt });
     if (this.side) return;
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
-    for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.people()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
+    for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.watched()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
     await shareWithBackground({ relays: hears(this.me.pub), boxes, seen: Object.keys(this.events).filter(e => this.events[e] > now() - 3 * DAY).map(e => e.replace('q', '')), since: now() - DAY, silent: localStorage.alerts === 'off' });
   }
   index(m) { this.seen.add(m.from + m.id); (this.msgs[m.conv] ||= []).push(m); }
@@ -137,13 +139,25 @@ export class Chat {
   // Whose private mailboxes we watch. Requests count too, as we may have accepted them on another device, but only from the
   // 30 most recent senders, so that strangers can't make this grow.
   people() {
-    const s = new Set();
-    for (const [id, c] of Object.entries(this.convs)) if (!isSecret(id) && c.state !== 'blocked' && c.state !== 'request') for (const p of c.members || [id]) if (p !== this.me.pub && this.convs[p]?.state !== 'blocked') s.add(p);
+    const s = new Set(this.mates());
     const last = id => this.msgs[id]?.at(-1)?.ts || 0;
     for (const [id, c] of Object.entries(this.convs).filter(([id, c]) => c.state === 'request' && !isSecret(id)).sort((a, b) => last(b[0]) - last(a[0])).slice(0, 30)) if (C.isPub(c.by || id)) s.add(c.by || id);
     return [...s];
   }
+  // Everyone we share an accepted chat with.
+  mates() {
+    const s = new Set();
+    for (const [id, c] of Object.entries(this.convs)) if (!isSecret(id) && c.state !== 'blocked' && c.state !== 'request') for (const p of c.members || [id]) if (p !== this.me.pub && this.convs[p]?.state !== 'blocked') s.add(p);
+    return [...s];
+  }
+  // Someone who heard from us writes to our private mailbox for 14 days after that (see boxFor), also when the group or room we
+  // shared is over by then. So we go on looking there for a little longer.
+  watched() {
+    const late = Object.keys(this.parted).filter(p => this.parted[p] > now() - 15 * DAY && this.convs[p]?.state !== 'blocked').sort((a, b) => this.parted[b] - this.parted[a]).slice(0, 100);
+    return [...new Set([...this.people(), ...late])];
+  }
   watchPeople() { queueMicrotask(() => { this.keepWake(); this.checkBoards(); });
+    const near = this.mates(); for (const p of this.near || []) if (!near.includes(p)) this.parted[p] = now(); this.near = near;
     let added = false;
     for (const p of [this.me.pub, ...this.people()]) if (!this.listening[p]) { this.listening[p] = now(); added = true; }
     if (added && this.pool) this.pool.resubscribe();
@@ -154,7 +168,7 @@ export class Chat {
     const old = [], fresh = [];
     const add = (list, since, box) => { for (let w = C.weekOf(since); w <= C.weekOf(t) + 1; w++) { const b = box(w); list.push(b); this.watching.add(b); } };
     add(old, resume, w => C.introBox(this.me.pub, w));
-    for (const p of [this.me.pub, ...this.people()]) {
+    for (const p of [this.me.pub, ...this.watched()]) {
       const isNew = (this.listening[p] || t) >= last;
       add(isNew ? fresh : old, isNew ? oldest : resume, w => C.pairBox(this.me, p, this.me.pub, w));
       add(isNew ? fresh : old, isNew ? oldest : resume, w => C.quietBox(this.me, p, this.me.pub, w));
@@ -589,7 +603,7 @@ export class Chat {
     const c = this.convs[conv]; if (!c) return;
     this.wiped['room' + conv.slice(2)] = now(); // its messages may still arrive again
     for (const m of this.msgs[conv] || []) { if (m.sent) this.eraseFile({ id: m.id, sent: m.sent }).catch(() => {}); m.dropped = m.deleted = true; }
-    delete this.convs[conv]; if (this.active === conv) this.active = null;
+    delete this.convs[conv]; if (this.active === conv) this.active = null; this.watchPeople();
     await this.clear(conv); await this.boards.drop(conv); delete this.reads[conv]; delete this.told[conv]; this.early = this.early.filter(e => e.body.join.id !== conv.slice(2));
     await this.save(); if (c.state !== 'left' && c.state !== 'blocked') this.onRoomEnd?.(c.name, conv); this.onChange();
   }

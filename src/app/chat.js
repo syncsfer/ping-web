@@ -185,7 +185,7 @@ export class Chat {
     if (!mine && this.convs[m.from]?.via) delete this.convs[m.from].via; // they've let us in
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
     if (!mine) await this.takeKem(m, C.isHybrid(ev));
-    if (!mine && this.listening[m.from] && this.people().includes(m.from)) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
+    if (!mine && this.listening[m.from] && this.people().includes(m.from)) { const first = !this.heard[m.from]; this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now())); if (first) this.onChange(); } // they can be called now
     if (b.sec) return this.secrets.take(m, mine);
     if (b.read) return this.takeRead(m, mine);
     if (b.del) return this.takeDelete(m, mine);

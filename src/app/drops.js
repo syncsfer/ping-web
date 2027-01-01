@@ -65,7 +65,7 @@ export class Opening {
   async download(moved) {
     const { f, x, one } = this.card; if (x <= Date.now()) throw new Error('This link has ended.');
     if (one && (await notes(this.pool, this.link.s)).some(n => n.kind === 'got')) throw new Error('This link was for one download, and the file has already been downloaded.');
-    const ids = [this.ev.id], bytes = await F.download(this.pool, f, moved, ids);
+    const ids = one && C.signerPub(one) === this.ev.pubkey ? [this.ev.id] : [], bytes = await F.download(this.pool, f, moved, ids);
     await this.pool.publish(await sealNote(this.link.s, C.newSigner(), 'got', x), homeOf(this.link.s)).catch(() => {});
     if (one) for (let i = 0; i < ids.length; i += 100) await this.pool.publish(C.eraseEvent(one, ids.slice(i, i + 100)), [...new Set([...where(homeOf(this.link.s)), ...F.pieceRelays(f)])]).catch(() => {});
     return bytes;
@@ -74,7 +74,8 @@ export class Opening {
 
 // The sender's side. Kept only on the device that made them.
 // s: what's in the link, n and size: the file, x: when it ends, one: for one download, p: has a password, k: signs its events,
-// ids: those events, on: the relays that hold the pieces, state: sending, ready, failed or over, why: what ended it, got: when it was downloaded.
+// kp: signs the pieces of one for a single download. It's in the card, so that whoever downloads it can have them deleted, and
+// k isn't, or they could put another file in its place. ids: those events, card: the card's, on: the relays that hold the pieces, state: sending, ready, failed or over, why: what ended it, got: when it was downloaded.
 export class Drops {
   constructor(chat) { this.chat = chat; this.list = []; this.waiting = {}; this.moving = {}; }
   load(v) { if (v.state === 'sending') { v.state = 'failed'; v.error = 'SendBloc was closed before it was ready.'; v.erase = 1; } this.list.push(v); }
@@ -88,8 +89,8 @@ export class Drops {
     if (note.length > MAX_NOTE) throw new Error(`Messages can be up to ${MAX_NOTE} characters.`);
     if (this.list.filter(d => ['sending', 'ready'].includes(d.state)).length >= MOST_DROPS) throw new Error(`You can have up to ${MOST_DROPS} at a time. Delete one first.`);
     if (!(x > Date.now())) throw new Error('Choose when it ends.');
-    const k = C.newSigner(), s = randomBytes(32), d = { id: C.newId(), s: url64(concatBytes(s, markOf(C.signerPub(k)))), n: F.fileName(name), size: bytes.length, at: Date.now(), x: Math.floor(x), one: one ? 1 : 0, p: password ? 1 : 0, k, ids: [], on: [], got: [], state: 'sending' };
-    this.list.push(d); this.waiting[d.id] = { bytes, sent: { k, ids: d.ids, at: d.on, until: d.x }, f: F.describe('file', bytes, { n: d.n }), note: note.trim(), password };
+    const k = C.newSigner(), s = randomBytes(32), d = { id: C.newId(), s: url64(concatBytes(s, markOf(C.signerPub(k)))), n: F.fileName(name), size: bytes.length, at: Date.now(), x: Math.floor(x), one: one ? 1 : 0, p: password ? 1 : 0, k, ...(one && { kp: C.newSigner() }), ids: [], on: [], got: [], state: 'sending' };
+    this.list.push(d); this.waiting[d.id] = { bytes, sent: { k: d.kp || k, ids: d.ids, at: d.on, until: d.x }, f: F.describe('file', bytes, { n: d.n }), note: note.trim(), password };
     await this.changed(d); this.send(d); return d;
   }
   async send(d) {
@@ -99,8 +100,8 @@ export class Drops {
       await F.upload(this.chat.pool, w.f, w.bytes, w.sent, n => { this.moving[d.id] = n; this.onMoved?.(d, n); if (Date.now() - kept > 3000) { kept = Date.now(); this.keep(d); } }, () => d.state !== 'sending' || this.chat.stopped);
       if (this.chat.stopped) return;
       if (d.state !== 'sending') { await this.erase(d); return; } // cancelled while pieces were still going out
-      const card = await sealCard(parseDrop(linkOf(d)).s, d.k, { f: F.wire(w.f), x: d.x, w: w.note, ...(d.one && { one: d.k }) }, w.password);
-      d.ids.push(card.id); await this.chat.pool.publish(card, homeOf(parseDrop(linkOf(d)).s));
+      const card = await sealCard(parseDrop(linkOf(d)).s, d.k, { f: F.wire(w.f), x: d.x, w: w.note, ...(d.one && { one: d.kp }) }, w.password);
+      if (d.kp) d.card = card.id; else d.ids.push(card.id); await this.chat.pool.publish(card, homeOf(parseDrop(linkOf(d)).s));
       if (d.state !== 'sending') { await this.erase(d); return; } // deleted at the last moment
       d.state = 'ready'; delete this.waiting[d.id];
     } catch (e) { if (d.state === 'sending') { d.state = 'failed'; d.error = e.message; } }
@@ -114,8 +115,9 @@ export class Drops {
   async erase(d) {
     try {
       if (d.x > Date.now()) await this.chat.pool.publish(await sealNote(parseDrop(linkOf(d)).s, d.k, 'over', d.x), homeOf(parseDrop(linkOf(d)).s));
-      for (const ids = [...d.ids]; ids.length;) { await this.chat.pool.publish(C.eraseEvent(d.k, ids.splice(-100)), [...new Set([...where(homeOf(parseDrop(linkOf(d)).s)), ...erasedAt(d.on)])]); await new Promise(r => setTimeout(r, 200)); }
-      delete d.erase; d.ids.length = 0; await this.keep(d);
+      const jobs = d.card ? [[d.k, [d.card]]] : []; for (let i = 0; i < d.ids.length; i += 100) jobs.push([d.kp || d.k, d.ids.slice(i, i + 100)]);
+      for (const [k, ids] of jobs) { await this.chat.pool.publish(C.eraseEvent(k, ids), [...new Set([...where(homeOf(parseDrop(linkOf(d)).s)), ...erasedAt(d.on)])]); await new Promise(r => setTimeout(r, 200)); }
+      delete d.erase; delete d.card; d.ids.length = 0; await this.keep(d);
     } catch {} // tried again later
   }
   async remove(d) { if (d.state === 'ready' || d.state === 'sending') return; if (d.erase || d.ids.length) await this.erase(d); if (d.ids.length && d.x > Date.now()) throw new Error('The relays haven’t been asked to delete it yet. Try again when you’re connected.'); this.list.splice(this.list.indexOf(d), 1); await this.chat.db.del('drop:' + d.id); this.onChange?.(d); }

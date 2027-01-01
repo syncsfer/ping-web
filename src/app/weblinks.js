@@ -19,6 +19,7 @@ export function findLinks(text) {
   let out = known.get(text); if (!out) { if (known.size > 2000) known.clear(); known.set(text, out = look(text)); } return out;
 }
 function look(text) {
+  text = text.replace(/[\u202a-\u202e\u2066-\u2069]/g, ''); // these turn text around, and could make one address look like another
   const out = []; let at = 0;
   for (const m of text.matchAll(FIND)) {
     const shown = trim(m[0]); let u; try { u = new URL(/^https?:/i.test(shown) ? shown : 'https://' + shown); } catch { continue; }

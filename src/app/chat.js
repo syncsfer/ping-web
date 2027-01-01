@@ -47,7 +47,6 @@ export class Chat {
     this.card = 0;      // when relays were last given ours
     this.rooms = {};    // group call id -> who we've heard is in it
     this.watching = new Set(); // mailboxes we've asked for; a relay can't send anything else
-    this.stuck = 0;     // failed tries for the first thing in the outbox
     this.outbox = [];   // group changes still to be delivered
     this.early = [];    // requests to join a group this device hasn't heard about yet
     this.invite = {};   // our short code, and when relays were last given it
@@ -754,14 +753,18 @@ export class Chat {
   async flush() {
     if (this.flushing || !this.online) return;
     this.flushing = true;
-    try {
-      while (this.outbox.length) {
-        const { to, id, ts, body } = this.outbox[0], av = body.join && to !== this.me.pub ? this.avatarFor(to) : null;
+    const failed = new Set(); // people whose relays can't be reached now. What's for them stays in order, and doesn't hold up the rest.
+    for (let o; (o = this.outbox.find(o => !failed.has(o.to)));) {
+      const { to, id, ts, body } = o, av = body.join && to !== this.me.pub ? this.avatarFor(to) : null, done = () => { const i = this.outbox.indexOf(o); if (i >= 0) this.outbox.splice(i, 1); };
+      try {
         await this.pool.publish(await this.seal(to, this.boxFor(to, !body.join, !!body.read), { id, ts, body: av ? { ...body, av } : body }), to);
         if (av) this.avSent[to] = { t: av.t, at: now() };
-        this.outbox.shift(); this.stuck = 0; this.saveSoon();
+        done(); this.saveSoon();
+      } catch (e) { // continues when a relay next connects
+        if (e.message !== 'No connection.' && (o.tries = (o.tries || 0) + 1) > 20) done();
+        if (!this.online) break; failed.add(to);
       }
-    } catch (e) { if (this.outbox[0] && e.message !== 'No connection.' && ++this.stuck > 20) { this.outbox.shift(); this.stuck = 0; } } // continues when a relay next connects
+    }
     this.flushing = false;
   }
 

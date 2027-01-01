@@ -18,12 +18,12 @@ export function readToken(w) {
   if (![w.id, w.p, w.a, w.v, w.k].every(s => ok(s, 100)) || un64(w.p).length !== 65 || un64(w.a).length !== 16 || un64(w.v).length !== 32 || un64(w.k).length !== 65) return null;
   return { id: w.id, e: w.e, p: w.p, a: w.a, v: w.v, k: w.k };
 }
+const soon = work => Promise.race([work, new Promise((_, no) => setTimeout(no, 15000, new Error('no answer')))]); // some browsers never answer
 // Each device has its own signing key, which goes in the token, so no key has to be kept on a server.
 export async function subscribe(id) {
   if (await Notification.requestPermission() !== 'granted') return null;
-  const reg = await navigator.serviceWorker.ready; await (await reg.pushManager.getSubscription())?.unsubscribe();
   const pair = await crypto.subtle.generateKey(EC, true, ['sign', 'verify']), raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)), { d } = await crypto.subtle.exportKey('jwk', pair.privateKey);
-  let s; try { s = (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw })).toJSON(); } catch { throw new Error('This browser couldn’t turn on alerts for when SendBloc is closed.'); }
+  let s; try { s = (await soon((async () => { const { pushManager } = await navigator.serviceWorker.ready; await (await pushManager.getSubscription())?.unsubscribe(); return pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw }); })())).toJSON(); } catch { throw new Error('This browser couldn’t turn on alerts for when SendBloc is closed.'); }
   const token = readToken({ id, e: s.endpoint, p: s.keys.p256dh.replace(/=+$/, ''), a: s.keys.auth.replace(/=+$/, ''), v: d, k: url64(raw) });
   if (!token) throw new Error('This browser’s alert service isn’t supported.');
   return token;

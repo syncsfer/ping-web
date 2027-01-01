@@ -447,7 +447,6 @@ async function checkClock() {
   try { const r = await fetch('sw.js', { method: 'HEAD', cache: 'no-store' }), d = Date.parse(r.headers.get('date')); // the time now, even for a file the host has had saved for a while, so its Age isn't added
     if (!d) return; const off = Date.now() - d; wrongBy = Math.abs(off) > 600000 ? off : 0; renderSoon(); } catch {}
 }
-let turning = false; // alerts are being turned on
 let drafts = {}, finding = '', focusOn = null; // the message being replied to or edited
 function render() {
   due = false; if (!chat) return; settle();
@@ -492,7 +491,11 @@ function sidebar(side) {
     ...(tab !== 'chats' ? [] : [newYear() > 0 && h('div', { class: 'guest cheer', role: 'note', 'aria-label': 'New Year greeting' }, h('span', { class: 'grow' }, h('b', {}, '🎉 Happy New Year from SendBloc!'), `Thank you for being here. Wishing you a safe, happy and private ${newYear()}.`), icon('Hide greeting', drawn(ICONS.close, 18), () => { localStorage.greeted = newYear(); render(); })),
     isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, h('b', {}, 'You’re a guest'), 'Your chats are only in this browser. Save your account so you don’t lose them.'), btn('Save account', saveAccount)),
     me === home && canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
-      turning ? h('span', { role: 'status' }, 'Turning on…') : btn('Turn on', async () => { turning = true; render(); let on; try { on = await turnOnAlerts(); localStorage.alertsAsked = 1; if (on && canPush) await alertsWhenClosed(true); } catch (e) { return toast(e.message); } finally { turning = false; render(); } localStorage.closedAsked = 1; render(); toast(on ? 'Alerts are on' : 'Alerts are off. You can change this in Settings.'); }), !turning && btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
+      btn('Turn on', async () => {
+        localStorage.alertsAsked = localStorage.closedAsked = 1; render(); // answered, so it goes away now: some browsers take long, or can't do it
+        let on = false, closed = canPush; try { on = await turnOnAlerts(); if (on && canPush) await alertsWhenClosed(true); } catch { closed = false; }
+        render(); toast(!on ? 'Alerts are off. You can change this in Settings.' : closed || !canPush ? 'Alerts are on' : 'Alerts are on while SendBloc is open. This browser couldn’t turn them on for when it’s closed.');
+      }), btn('Not now', () => { localStorage.alertsAsked = localStorage.closedAsked = 1; render(); })),
     !chat.online && h('p', { class: 'offline', role: 'status' }, 'Connecting to the relay network…'),
     wrongBy !== 0 && h('p', { class: 'offline', role: 'status' }, `This device’s clock is ${Math.abs(wrongBy) < 5400000 ? Math.round(Math.abs(wrongBy) / 60000) + ' minutes' : Math.round(Math.abs(wrongBy) / 3600000) + ' hours'} ${wrongBy > 0 ? 'fast' : 'slow'}, so messages and plans can appear in the wrong order. Set it to automatic in your device’s settings.`),
     ids.length > 0 && h('label', { class: 'find' }, drawn(ICONS.search, 18), h('input', { id: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search conversations', autocomplete: 'off', value: finding, oninput: e => { finding = e.target.value; render(); } })),

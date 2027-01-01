@@ -219,8 +219,9 @@ export const money = (a, c) => { const n = a / 10 ** decimals(c); try { return n
 // "12", "12.5", "12,50" or "1,234.50" as a whole number of the smallest unit, or null
 export function readMoney(s, c) {
   const d = decimals(c); s = String(s).replace(/[\s'’]/g, '');
-  const m = /^(\d{1,3}(?:([.,])\d{3})*|\d+)(?:([.,])(\d+))?$/.exec(s); if (!m || m[2] && (m[2] === m[3] || m[1][0] === '0')) return null;
+  const m = /^(\d{1,3}(?:([.,])\d{3}(?:\2\d{3})*)?|\d+)(?:([.,])(\d*))?$/.exec(s); if (!m || m[2] && (m[2] === m[3] || m[1][0] === '0' && d !== 3)) return null;
   let whole = m[1].replace(/[.,]/g, ''), part = m[4] || '';
+  if (d === 3 && m[3] === undefined && /^\d+[.,]\d{3}$/.test(m[1])) [whole, part] = m[1].split(/[.,]/); // 1.234 dinars
   // A single separator before exactly three digits, as in "1,234", means thousands.
   if (part.length > d) { if (part.length === 3 && !m[2] && d < 3 && m[1].length <= 3 && m[1] !== '0') { whole += part; part = ''; } else return null; }
   const a = +(whole + part.padEnd(d, '0')); return isMoney(a) ? a : null;

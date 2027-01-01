@@ -1,5 +1,6 @@
 // The screens for shared plans: cards in the chat, the pinned strip above it, their sheets, and the Calendar and Plans tabs.
 // Names people gave their contacts are private, so the text that goes out with a card never contains any.
+import { amountBox, example } from './amount.js';
 import { balances, byDay, debts, decimals, money, newKey, newOption, readKey, readMoney, REMIND, shares, startOf, googleUrl, toIcs } from './boards.js';
 
 const KINDS = { l: 'Checklist', p: 'Poll', e: 'Event', b: 'Expense', s: 'Payment' };
@@ -129,15 +130,18 @@ export function makePlans(ui) {
     const b = board(conv), list = members(conv), last = b.bills.at(-1)?.c || localStorage.money || REGION[(navigator.language.split('-')[1] || '').toUpperCase()] || 'USD';
     let codes = ['USD', 'EUR', 'GBP']; try { codes = Intl.supportedValuesOf('currency').filter(c => !/^X/.test(c)); } catch {} if (!codes.includes(last)) codes.unshift(last);
     let exact = false; const left = h('p', { class: 'muted', role: 'status' }), equal = list.map(p => h('label', { class: 'opt' }, h('input', { type: 'checkbox', name: 's', value: p, checked: true }), h('span', {}, personName(p))));
-    const own = list.map(p => h('label', { class: 'line part' }, avatar(p), h('span', { class: 'grow' }, personName(p)), h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0', maxlength: 16, 'data-p': p, 'aria-label': `Amount for ${personName(p)}` })));
+    const own = list.map(p => h('label', { class: 'line part' }, avatar(p), h('span', { class: 'grow' }, personName(p)), h('input', { inputmode: 'decimal', autocomplete: 'off', maxlength: 16, 'data-p': p, 'aria-label': `Amount for ${personName(p)}` })));
+    const full = h('input', { name: 'a', required: true, inputmode: 'decimal', autocomplete: 'off', maxlength: 16 }), tip = h('p', { class: 'muted' });
+    const pick = h('select', { name: 'c', onchange: () => { for (const f of again) f(); explain(); } }, codes.map(c => h('option', { value: c, selected: c === last }, c))), cur = () => pick.value || last;
+    const again = [full, ...own.map(l => l.lastChild)].map(box => amountBox(box, cur)), explain = () => { const d = decimals(cur()); tip.hidden = !d; tip.textContent = `Just type the digits: 50${'0'.repeat(d)} is 50${example(cur()).slice(1)}`; }; explain();
     const sum = e => { e.currentTarget.querySelector('.error').textContent = ''; const f = e.currentTarget, c = f.elements.c.value, a = readMoney(f.elements.a.value, c), n = own.reduce((t, l) => t + (readMoney(l.lastChild.value, c) || 0), 0); left.textContent = !a ? 'Enter the full amount above.' : a === n ? 'That adds up.' : a > n ? `${money(a - n, c)} left to split.` : `${money(n - a, c)} too much.`; };
     const parts = h('div', { class: 'choices' }, equal), way = (k, label) => h('label', {}, h('input', { type: 'radio', name: 'way', checked: !k, onchange: () => { exact = k; parts.replaceChildren(...(k ? [...own, left] : equal)); } }), h('span', {}, label));
     openSheet(() => ({ title: 'New expense', body: [h('div', { oninput: e => sum({ currentTarget: e.currentTarget.querySelector('form') }), onchange: e => sum({ currentTarget: e.currentTarget.querySelector('form') }) }, form([field('What was it for?', { name: 't', maxlength: 100, required: true, autocomplete: 'off', placeholder: 'Dinner' }),
-      h('div', { class: 'when' }, field('Amount', { name: 'a', required: true, inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00', maxlength: 16 }), h('label', { class: 'field' }, h('span', {}, 'Currency'), h('select', { name: 'c' }, codes.map(c => h('option', { value: c, selected: c === last }, c))))),
+      h('div', { class: 'when' }, h('label', { class: 'field' }, h('span', {}, 'Amount'), full), h('label', { class: 'field' }, h('span', {}, 'Currency'), pick)), tip,
       h('label', { class: 'field' }, h('span', {}, 'Paid by'), h('select', { name: 'p' }, list.map(p => h('option', { value: p }, personName(p))))),
       h('fieldset', { class: 'plain' }, h('legend', {}, 'Split between'), h('div', { class: 'pair chips' }, way(false, 'Equally'), way(true, 'Custom amounts')), parts)], 'Add expense', async f => {
       const t = f.get('t').trim(), c = f.get('c'), a = readMoney(f.get('a'), c), s = exact ? {} : f.getAll('s'); if (!t) throw new Error('Say what it was for.'); if (!a) throw new Error(`Enter an amount, like ${decimals(c) ? '12.50' : '1200'}.`); if (exact) {
-        for (const l of own) { const box = l.lastChild, n = readMoney(box.value, c); if (n) s[box.dataset.p] = n; else if (box.value.trim() && +box.value.replace(',', '.') !== 0) throw new Error(`Check the amount for ${personName(box.dataset.p)}.`); }
+        for (const l of own) { const box = l.lastChild, n = readMoney(box.value, c); if (n) s[box.dataset.p] = n; else if (/[^0.,]/.test(box.value.trim())) throw new Error(`Check the amount for ${personName(box.dataset.p)}.`); }
         const n = Object.values(s).reduce((x, y) => x + y, 0); if (n !== a) throw new Error(`The amounts add up to ${money(n, c)}, not ${money(a, c)}.`);
       } else if (!s.length) throw new Error('Choose who to split it between.');
       localStorage.money = c; await create(conv, 'b', key => [[key, 'i', { t, a, c, p: f.get('p'), s }]], `Expense: ${t}, ${money(a, c)}`);

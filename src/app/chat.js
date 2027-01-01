@@ -180,7 +180,7 @@ export class Chat {
   async receive(ev) {
     const m = await C.open(this.me, ev); // throws on junk or forged events
     const b = m.body, mine = m.from === this.me.pub;
-    if (typeof m.id !== 'string' || !Number.isFinite(m.ts) || !b) return;
+    if (typeof m.id !== 'string' || m.id.length > 64 || !Number.isFinite(m.ts) || !b) return;
     if (b.shut) { const c = this.convs[m.from]; if (!mine && c?.via && c.via === b.shut) { c.closed = 1; delete c.via; this.onChange(); } return; } // the link we came through is over
     if (!mine && this.convs[m.from]?.via) delete this.convs[m.from].via; // they've let us in
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
@@ -324,7 +324,8 @@ export class Chat {
       if (!Number.isFinite(r.t) || !this.people().includes(m.from) || conv.length > 70) return;
       const known = this.convs[conv];
       if (group && known && !known.members.includes(m.from)) return;
-      if (!this.reads[conv] && Object.keys(this.reads).length > 2000) return;
+      // When it's full, one for a chat we don't have makes way, so that nobody can use up the room.
+      if (!this.reads[conv]) { const all = Object.keys(this.reads); if (all.length > 2000) { const old = all.find(k => !this.convs[k]); if (!old) return; delete this.reads[old]; } }
       const reads = this.reads[conv] ||= {};
       reads[m.from] = Math.max(reads[m.from] || 0, r.t);
     }
@@ -366,8 +367,11 @@ export class Chat {
     const m = this.find(of, r.id);
     if (!m) {
       if (secret || !mine && !this.people().includes(from)) return;
-      const list = this.later[of + r.id] ||= [];
-      if (list.length < 40) list.push({ from, ts, b: b.react ? { react: r } : { edit: r } });
+      // Only what we'd use is kept, and of each person's only the newest. Strangers can have a few waiting.
+      const e = b.react ? { react: { id: r.id, of, e: r.e } } : { edit: { id: r.id, text: r.text } }; if (b.react ? r.e !== '' && !isEmoji(r.e) : typeof r.text !== 'string' || r.text.length > MAX_TEXT) return;
+      if (!mine && !this.mates().includes(from) && Object.values(this.later).flat().filter(w => w.from === from).length >= 20) return;
+      const list = this.later[of + r.id] ||= [], i = list.findIndex(w => w.from === from && !w.b.react === !b.react);
+      if (i < 0 ? list.length < 40 : list[i].ts < ts) list.splice(i < 0 ? list.length : i, 1, { from, ts, b: e });
       const all = Object.keys(this.later); if (all.length > 500) delete this.later[all[0]];
       return this.saveSoon();
     }
@@ -395,7 +399,7 @@ export class Chat {
     const known = this.people(), others = Object.keys(this.wakes).filter(p => !known.includes(p) && p !== this.me.pub);
     if (!mine && !known.includes(m.from) && !this.wakes[m.from] && others.length >= 50) delete this.wakes[others[0]];
     const w = m.body.wake, all = this.wakes[m.from] ||= {}, id = String(w.id);
-    if (all[id]?.t >= m.ts) return;
+    if (id.length > 100 || all[id]?.t >= m.ts) return;
     if (w.off) all[id] = { t: m.ts }; else { const token = readToken(w); if (token) all[id] = { ...token, t: m.ts }; }
     const ids = Object.keys(all).sort((a, b) => all[b].t - all[a].t); for (const x of ids.slice(8)) delete all[x];
     this.saveSoon();

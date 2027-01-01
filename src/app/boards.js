@@ -92,9 +92,10 @@ export class Boards {
     if (this.fits(conv, m.from)) { if (this.merge(conv, m.from, b.o)) { await this.keep(conv); this.chat.onChange(); } return; }
     if (['blocked', 'left'].includes(this.chat.convs[conv]?.state)) return;
     // It can come before we know the group, know they're in it, or have accepted the conversation. It waits, within limits.
-    if (this.late.filter(l => l.from === m.from).length >= 150) return;
+    const known = new Set([...this.chat.mates(), this.chat.me.pub]), ours = known.has(m.from), strange = l => !known.has(l.from);
+    if (this.late.filter(l => l.from === m.from).length >= (ours ? 150 : 40) || JSON.stringify(b.o).length > 20000) return; // our app sends about 8000 at a time (see share)
     // When there are too many, those of strangers go first.
-    this.late.push({ conv, from: m.from, o: b.o, at: Date.now() }); if (this.late.length > 600) { const known = new Set(this.chat.people()), i = this.late.findIndex(l => !known.has(l.from)); this.late.splice(Math.max(i, 0), 1); }
+    this.late.push({ conv, from: m.from, o: b.o, at: Date.now() }); if (this.late.length > 600 || !ours && this.late.filter(strange).length > 200) this.late.splice(Math.max(this.late.findIndex(strange), 0), 1);
     await this.keepLate();
   }
   fits(conv, from) { return this.usable(conv) && this.chat.convs[from]?.state !== 'blocked' && (from === this.chat.me.pub || this.chat.audience(conv).includes(from)); }

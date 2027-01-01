@@ -50,7 +50,7 @@ self.addEventListener('notificationclick', e => {
   e.waitUntil((async () => {
     const page = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).find(c => new URL(c.url).pathname.startsWith('/app'));
     if (!page) return self.clients.openWindow('/app/');
-    page.postMessage('alert-clicked');
+    if (e.notification.tag === 'open') page.postMessage('alert-clicked'); // the page made this alert, so it knows which chat it was about. It can't know that for one from a push
     return page.focus();
   })());
 });

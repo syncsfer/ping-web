@@ -13,5 +13,10 @@ const call = async (body, method = 'POST') => { let out; const res = { setHeader
 const ask = { e: good.e, auth: 'vapid t=a.b-c.d_e, k=xyz', body: 'AAAA', call: false }; assert.deepEqual(await call(ask), { c: 200, j: { ok: false, gone: true } }); assert.equal(sent[0][1].redirect, 'manual');
 for (const e of [...bad, 'https://u:p@fcm.googleapis.com/x']) assert.equal((await call({ ...ask, e })).c, 400, e); for (const x of [{ auth: 'Bearer x' }, { auth: 'vapid t=a, k=b\r\nX: y' }, { body: '!' }, { body: 'A'.repeat(1001) }, { call: 1 }]) assert.equal((await call({ ...ask, ...x })).c, 400); assert.equal((await call(null)).c, 400); assert.equal((await call('{', 'GET')).c, 405);
 { let c; const res = { setHeader() {}, status(x) { c = x; return res; }, json() {}, end() {} }; await wake({ method: 'POST', get body() { throw new Error('Invalid JSON'); } }, res); assert.equal(c, 400); } // how the host reports a broken body
- assert.equal(sent.length, 1);
+assert.equal(sent.length, 1);
+// Pressing an alert that came while the page was paused only brings the page back. It used to open the chat of an earlier alert.
+{ const on = {}, said = [], page = { url: 'https://x/app/', postMessage: m => said.push(m), focus: async () => said.push('focus') }, { readFileSync } = await import('node:fs'), vm = await import('node:vm');
+  vm.runInNewContext(readFileSync(new URL('../src/app/sw.js', import.meta.url), 'utf8'), { URL, self: { addEventListener: (t, f) => { on[t] = f; }, clients: { matchAll: async () => [page] } } });
+  const press = async tag => { said.length = 0; let p; on.notificationclick({ notification: { tag, close() {} }, waitUntil: x => { p = x; } }); await p; return said.join(); };
+  assert.equal(await press('open'), 'alert-clicked,focus'); assert.equal(await press('push'), 'focus'); }
 console.log('PUSH PASSED');

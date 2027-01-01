@@ -74,7 +74,7 @@ function makeKind(ui, net) {
   };
   const halves = a => h('p', { class: 'addr' }, a);
   async function review(conv, what) {
-    const own = pay(), q = await own.quote(what.to, what.a); if (pay() !== own) return;
+    const own = pay(); await own.unpaid(conv, what.id); const q = await own.quote(what.to, what.a); if (pay() !== own) return;
     const before = net.real && ui.chat.msgs[conv]?.filter(m => m.from === conv && m.pay?.real && m.pay.to).some(m => m.pay.to !== q.to);
     confirm(q, `Send ${usd(q.a)}?`, [row('To', personName(conv)), net.real ? halves(C.spelled(q.to.slice(2))) : row('Address', `${q.to.slice(0, 8)}…${q.to.slice(-6)}`), before && h('p', { class: 'error' }, `${personName(conv)} has used a different payment address before. If that surprises you, call them and ask.`)],
       'The amount and both addresses are public. Payments can’t be undone.' + (what.debt ? ' This also marks the expense as paid.' : ''), 'It’s on its way. SendBloc will tell them when it arrives.', what, conv);

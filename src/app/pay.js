@@ -110,6 +110,8 @@ export class Pay {
   addressOf(conv) { return this.chat.msgs[conv]?.findLast(m => m.from === conv && !m.deleted && this.is(m.pay) && m.pay.to)?.pay.to || null; }
   // Whether a request has been paid: by us, or by them once it's been checked
   paid(m) { return (this.chat.msgs[m.conv] || []).some(x => x.pay?.k === 'sent' && this.is(x.pay) && x.pay.id === m.pay.id && x.pay.a >= m.pay.a && x.from !== m.from && (x.from === this.chat.me.pub || x.pay.ok === 1)); }
+  // The same, before paying one. Kept apart too, because the message about it can be removed.
+  async unpaid(conv, id) { if (id && (await this.chat.db.get(`gave-${this.net.key}${conv}${id}`) || this.chat.msgs[conv]?.some(x => x.from === this.chat.me.pub && x.pay?.k === 'sent' && this.is(x.pay) && x.pay.id === id))) throw new Error('You’ve already paid this request.'); }
   say(conv, text, pay) { return this.chat.send(conv, text, { pay: { ...pay, ...(this.net.real && { real: 1 }) } }); }
   get name() { return this.net.real ? 'USDC on Arc' : 'test money'; }
   // What was sent to people in the last 24 hours, for the daily limit
@@ -139,6 +141,7 @@ export class Pay {
   async pay(conv, q, { id, debt } = {}) {
     if (this.busy || await this.pending()) throw new Error('Your last payment is still on its way. Wait for it to finish.');
     if (this.chat.stopped) throw new Error('SendBloc is open in another window.');
+    await this.unpaid(conv, id);
     if (q.chain !== this.net.chain) throw new Error('That payment was for another network.');
     const { raw, tx } = signTransfer(this.me.priv, q); await this.chat.db.put(this.net.slot, { raw, tx, conv, to: q.to, a: q.a, nonce: Number(q.nonce), at: Date.now(), ...(q.own && { own: 1 }), ...(id && { id }), ...(debt && { debt }) });
     if (!q.own) await this.chat.db.put('paid-' + this.net.key, [...await this.today(), { at: Date.now(), a: q.a, tx }]);
@@ -171,6 +174,7 @@ export class Pay {
       if (this.chat.stopped) return 'waiting'; // another window has taken over, and finishes it
       if (!p.conv) { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
       else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
+      if (p.id) await this.chat.db.put(`gave-${this.net.key}${p.conv}${p.id}`, p.tx);
       await this.chat.db.del(this.net.slot); this.lookedAt = 0; if (p.debt) await this.onDebt?.(p.debt);
       return 'paid';
     } catch (e) { if (e.over) throw e; return 'waiting'; }

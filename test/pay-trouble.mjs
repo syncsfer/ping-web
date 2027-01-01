@@ -40,6 +40,10 @@ const steps = {
   async 'messages cleared while a payment is being checked don’t come back'() {
     const d = device(); await d.pay(bob.pub, await d.quote(bob.pay.address, 1e6)); const b = device(bob), m = got(d.chat.said[0].pay); b.chat.msgs[me.pub] = [m]; b.check(m); delete b.chat.msgs[me.pub]; await until(() => m.pay.ok); await new Promise(r => setTimeout(r, 50)); assert.ok(!b.chat.store.has('m:' + me.pub + m.id));
   },
+  async 'a request is paid once: not again after our message about it is removed, or after another device of ours paid it'() {
+    const d = device(), id = 'cd'.repeat(8), q = await d.quote(bob.pay.address, 1e6); await d.pay(bob.pub, q, { id }); d.chat.msgs = {}; const q2 = await d.quote(bob.pay.address, 1e6); await assert.rejects(d.pay(bob.pub, q2, { id }), /already paid/);
+    const e = device(), q3 = await e.quote(bob.pay.address, 1e6); await e.chat.send(bob.pub, '', { pay: { k: 'sent', a: 1e6, tx: '0x' + 'ab'.repeat(32), sig: '', id, real: 1 } }); await assert.rejects(e.pay(bob.pub, q3, { id }), /already paid/); assert.equal(net.sent.length, 1); assert.ok(!slot(e));
+  },
 };
 let failed = 0, n = 0; for (const [name, run] of Object.entries(steps)) { if (++n !== only && only) continue; reset(); try { await run(); console.log('ok  ' + name); } catch (e) { failed++; console.log(`FAILED ${n} ${name}\n   `, e.stack.split('\n').slice(0, 4).join('\n    ')); } }
 console.log(failed ? 'PAY TROUBLE FAILED' : 'PAY TROUBLE PASSED'); process.exit(failed ? 1 : 0);

@@ -103,7 +103,8 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>A <strong>room</strong> is a group with an end time. The time is part of the value that the group's identifier is a fingerprint of, so nobody can move it, including the person who started the room. Each member's app erases the room at that time, or when it is next opened. The admin can end it earlier. This relies on members' apps: a changed app could keep a copy, and versions from before rooms treat it as an ordinary group.</p>
 
     <h2>2. Key cards</h2>
-    <p>Each person publishes their ML-KEM public key on the relays, signed by their wallet. The card is encrypted, and both its label and its key come from the contact code, so only people who have the code can find and read it. Once an app has seen a card it keeps it, so nobody can later make it go back to the older lock alone.</p>
+    <p>Each person publishes their ML-KEM public key on the relays, signed by their wallet. The card is encrypted, and both its label and its key come from the contact code, so only people who have the code can find and read it. Once an app has a key it keeps it, so nobody can later make it go back to the older lock alone.</p>
+    <p>If an app cannot find someone's card, for example because relays hide it, its first messages to them have the older lock alone. When an up-to-date app receives such a message, it puts its own key inside its next encrypted message to that person, where relays cannot see or remove it. From then on both locks are used. A contact's details show whether your messages to them have both.</p>
 
     <h2>3. Messages</h2>
     <ul>
@@ -113,7 +114,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
       <li>Content is padded to at least 2,048 bytes. The envelope's date is moved back by a random amount, up to a day.</li>
       <li>Relays are asked to delete messages after 30 days.</li>
     </ul>
-    <p>Envelope content, before Base64: <code>version (1 byte, 3) | ML-KEM ciphertext (1088) | nonce (12) | AES-256-GCM output</code>. Version 2, without ML-KEM, is still accepted and is used only for people who have not published a key card.</p>
+    <p>Envelope content, before Base64: <code>version (1 byte, 3) | ML-KEM ciphertext (1088) | nonce (12) | AES-256-GCM output</code>. Version 2, without ML-KEM, is still accepted and is used only until the sender's app has the other person's key.</p>
 
     <h2>4. Mailboxes</h2>
     <p>Messages are addressed to labels that look random and change every week. A first message goes to a label anyone with the contact code can work out. After a reply, the two people use labels only they can work out.</p>
@@ -161,10 +162,10 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
 
     <h2>10. Alerts for a closed app</h2>
     <p>These are optional. A device that turns them on gives its push address and a signing key made for that purpose to the person's accepted contacts and group members, inside encrypted messages. The sender's app encrypts and signs each alert itself, following the Web Push standards. An alert says only "message", "call", or "event", with a random-looking label so that the same reminder is shown once.</p>
-    <p>A small forwarder on our website passes alerts to the push service, because browsers cannot do that directly. It has no database and holds no keys. It can see the sender's IP address and the push address being alerted, and the push service can see that a device was alerted and when. People who do not want this can leave alerts off, and can stop their own app from alerting others.</p>
+    <p>A small forwarder on our website passes alerts to the push service, because browsers cannot do that directly. It has no database and holds no keys. It can see the sender's IP address and the push address being alerted, and both it and the push service can see that a device was alerted, when, and whether it was for a message, a call, or an event. People who do not want this can leave alerts off, and can stop their own app from alerting others.</p>
 
     <h2>11. Backups</h2>
-    <p>A backup is a file encrypted with AES-256-GCM under a key made from the 12 words. Each part is tied to its place, so a file that was changed or cut short is refused. Secret chats and rooms are never included.</p>
+    <p>A backup is a file encrypted with AES-256-GCM under a key made from the 12 words. Each part is tied to its place, so a file that was changed or cut short is refused. Secret chats and rooms are never included. That key depends on the wallet key, so a backup does not have post-quantum protection yet: keep the file private.</p>
 
     <h2>12. Shared plans</h2>
     <p>Checklists, polls, events, and expenses have no shared document and no server. Each member's app keeps its own copy and sends small changes to the others inside encrypted messages. When two changes collide, the newer one wins, so every copy ends up the same.</p>
@@ -179,6 +180,7 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
       <li><strong>Hide your IP address.</strong> Relays see it, along with connection times and which mailboxes a connection uses. They could use that to work out which connections are talking. People in a call see each other's IP address.</li>
       <li><strong>Protect past messages if your 12 words are stolen.</strong> The words can open messages that relays still hold, or that someone recorded. Secret chats and quantum-safe calls are the exceptions.</li>
       <li><strong>Make signatures or mailbox labels quantum-safe.</strong> These use secp256k1. A quantum computer could one day forge a signature or, for someone who already has both contact codes, work out mailbox labels.</li>
+      <li><strong>Protect backup files and the history on your device from quantum computers.</strong> Their keys depend on the wallet key, which a quantum computer could one day work out from a contact code. It would also need the file or the device.</li>
       <li><strong>Hide a few details of a call.</strong> The first bytes of each frame, frame sizes, timing, and whether a camera is on have only the browser's own encryption.</li>
       <li><strong>Protect a device that is already compromised.</strong></li>
     </ul>

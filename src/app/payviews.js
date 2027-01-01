@@ -81,7 +81,8 @@ function makeKind(ui, net) {
       'The amount and both addresses are public. Payments can’t be undone.' + (what.debt ? ' This also marks the expense as paid.' : ''), 'It’s on its way. SendBloc will tell them when it arrives.', what, conv);
   }
   // Paying an address, typed or scanned. If it belongs to someone we know, they're told in their chat as usual.
-  const ownerOf = to => Object.keys(ui.chat.convs).find(c => can(c) && pay().addressOf(c) === to);
+  // Anyone can say that an address is theirs, so when two people do, neither is believed.
+  const ownersOf = to => Object.keys(ui.chat.convs).filter(c => can(c) && pay().addressOf(c) === to), ownerOf = to => { const l = ownersOf(to); return l.length === 1 ? l[0] : null; };
   const sendTo = (to = '', a = 0) => {
     const box = h('input', { name: 'a', required: true, inputmode: 'decimal', autocomplete: 'off', maxlength: 16 }), known = to && ownerOf(to); amountBox(box, () => 'USD'); if (a) { box.value = (a / 1e6).toFixed(2); box.dispatchEvent(new Event('input')); }
     return { title: known ? `Send to ${personName(known)}` : 'Send to an address', body: [!to && btn('Scan a QR code', ui.scan), form([h('label', { class: 'field' }, h('span', {}, 'Their address'), h('input', { name: 'to', required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, maxlength: 60, placeholder: '0x…', value: to ? C.spelled(to.slice(2)) : '' })), h('label', { class: 'field' }, h('span', {}, 'Amount in dollars'), box),
@@ -89,7 +90,7 @@ function makeKind(ui, net) {
       const to = readAddress(f.get('to')), a = (readMoney(f.get('a'), 'USD') || 0) * UNIT; if (!to) throw new Error('That address isn’t right. Copy it again.'); if (!a) throw new Error('Enter an amount.');
       const who = ownerOf(to); if (who) return review(who, { to, a });
       const own = pay(), q = await own.quote(to, a); if (pay() !== own) return;
-      confirm(q, `Send ${usd(q.a)}?`, [row('To', 'Nobody in your chats'), halves(C.spelled(to.slice(2)))], 'Check the whole address. The amount and both addresses are public. Payments can’t be undone.', 'It’s on its way.', {}, null);
+      confirm(q, `Send ${usd(q.a)}?`, [row('To', ownersOf(to).length ? 'More than one of your contacts gave this address' : 'Nobody in your chats'), halves(C.spelled(to.slice(2)))], 'Check the whole address. The amount and both addresses are public. Payments can’t be undone.', 'It’s on its way.', {}, null);
     })] };
   };
   const people = (title, note, pick, more) => () => { const l = Object.keys(ui.chat.convs).filter(can).sort((x, y) => (ui.chat.msgs[y]?.at(-1)?.ts || 0) - (ui.chat.msgs[x]?.at(-1)?.ts || 0));

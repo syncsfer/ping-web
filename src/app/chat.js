@@ -1,3 +1,4 @@
+import { readPay } from './pay.js';
 import { isEmoji } from './emoji.js';
 import * as C from './crypto.js';
 import { openDb } from './db.js';
@@ -210,7 +211,7 @@ export class Chat {
     if (mine) c.state = 'ok';
     if (c.state === 'request' && this.msgs[conv]?.length >= 100) { c.more = (c.more || 0) + 1; return c.more > MORE ? undefined : 'later'; }
     const msg = { id: m.id, conv, from: m.from, text: b.text, ts: Math.min(m.ts, Date.now()), status: 'sent' };
-    const file = F.readFile(b.file), re = this.readReply(b.re); if (file) msg.file = file; else if (readKey(b.card)?.by === m.from) msg.card = b.card; if (re) msg.re = re;
+    const file = F.readFile(b.file), re = this.readReply(b.re); if (file) msg.file = file; else if (readKey(b.card)?.by === m.from) msg.card = b.card; else if (!b.g) { const pay = readPay(b.pay); if (pay) msg.pay = pay; } if (re) msg.re = re;
     if (m.ts > msg.ts) msg.at = m.ts; // their clock is ahead of ours; receipts use their time
     await this.keep(msg, m.ts);
     this.watchPeople();
@@ -321,7 +322,7 @@ export class Chat {
   audience(conv) { if (conv === this.me.pub) return []; const c = this.convs[conv]; return conv.startsWith('g:') ? c.members.filter(p => p !== this.me.pub && !c.gone?.includes(p)) : [c.peer || conv]; }
   // Reactions and edits. Each is a small message of its own that names the message it changes.
   canChange(m) { return !m.deleted && !m.notice && m.status === 'sent' && this.convs[m.conv]?.state === 'ok'; }
-  canEdit(m) { return this.canChange(m) && m.from === this.me.pub && !m.file && !m.card && m.ts > Date.now() - EDIT_FOR; }
+  canEdit(m) { return this.canChange(m) && m.from === this.me.pub && !m.file && !m.card && !m.pay && m.ts > Date.now() - EDIT_FOR; }
   async change(m, b) {
     this.applyChange(m, this.me.pub, Date.now(), b);
     await Promise.all([isSecret(m.conv) ? this.secrets.change(m.conv, b) : this.post([...this.audience(m.conv), this.me.pub], b), this.db.put('m:' + m.from + m.id, m)]); this.onChange();
@@ -339,7 +340,7 @@ export class Chat {
       if (b.react.e !== '' && !isEmoji(b.react.e) || m.rx?.[from]?.t >= ts) return false;
       (m.rx ||= {})[from] = { e: b.react.e, t: ts }; return true;
     }
-    if (from !== m.from || m.file || typeof b.edit.text !== 'string' || !b.edit.text || b.edit.text.length > MAX_TEXT || m.ed >= ts || ts - (m.at || m.ts) > EDIT_FOR + 3600000) return false;
+    if (from !== m.from || m.file || m.pay || typeof b.edit.text !== 'string' || !b.edit.text || b.edit.text.length > MAX_TEXT || m.ed >= ts || ts - (m.at || m.ts) > EDIT_FOR + 3600000) return false;
     m.text = b.edit.text; m.ed = ts; return true;
   }
   // secret: the secret chat it came through. It can only change messages of that chat, and others can't.
@@ -773,7 +774,7 @@ export class Chat {
       // Kept apart from the message, because a large file has hundreds of pieces.
       await this.db.putFile('ids:' + m.id, new TextEncoder().encode(JSON.stringify(sent.ids))); m.sent = { k: sent.k, ids: [], at: sent.at }; await this.db.put(key, m);
     }
-    const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }), ...(m.card && { card: m.card }) };
+    const extra = secret ? {} : { ...(m.file && { file: F.wire(m.file) }), ...(m.re && { re: m.re }), ...(m.card && { card: m.card }), ...(m.pay && { pay: readPay(m.pay) }) };
     let body; try { if (secret) body = { sec: { id: m.conv.slice(2), k: 'msg', ...await this.secrets.box(m) } }; } catch (e) { m.status = 'failed'; m.error = e.message; return this.onChange(); }
     body ||= c.g ? { text: m.text, ...extra, g: C.packGroup(c.g) } : group ? { text: m.text, ...extra, g: { id: m.conv.slice(2), name: c.name, members: c.members } } : { text: m.text, ...extra, peer: m.conv, ...(c.via && { via: c.via }) };
     const others = group ? c.members.filter(a => a !== this.me.pub && !c.gone?.includes(a)) : [c.peer || m.conv];

@@ -61,16 +61,23 @@ function signedBy(pub, message, sig) {
   } catch { return false; }
 }
 
+// The 0x address, in small letters, of whoever signed this, or null
+export function signerOf(message, sig) {
+  try { const b = hexToBytes(sig.slice(2)); return b.length === 65 ? address(secp256k1.Signature.fromCompact(b.slice(0, 64)).addRecoveryBit(b[64] - 27).recoverPublicKey(ethHash(message)).toHex(true)).toLowerCase() : null; } catch { return null; }
+}
+
 // Everything is derived from the 12 word phrase, so the same phrase gives the same identity on every device.
 export function identity(phrase) {
-  const seed = mnemonicToSeedSync(cleanPhrase(phrase)), priv = HDKey.fromMasterSeed(seed).derive("m/44'/60'/0'/0/0").privateKey;
-  const pairs = {};
+  const seed = mnemonicToSeedSync(cleanPhrase(phrase)), root = HDKey.fromMasterSeed(seed).derive("m/44'/60'/0'/0"), priv = root.deriveChild(0).privateKey;
+  const pairs = {}; let pay;
   return {
     pub: bytesToHex(secp256k1.getPublicKey(priv)), priv,
     // Made from the words, not from the wallet key: a quantum computer could work out that one from the public key.
     kem: ml_kem768.keygen(hkdf(sha256, seed, undefined, 'sendbloc/kem/v1', 64)),
     localKey: hkdf(sha256, priv, undefined, 'sendbloc/local/v1', 32),
     sign: m => sign(priv, m),
+    // For payments (see pay.js). Other wallet apps show it as the second account of the same 12 words.
+    get pay() { return pay ||= (k => { const shown = address(bytesToHex(secp256k1.getPublicKey(k))); return { priv: k, shown, address: shown.toLowerCase(), sign: m => sign(k, m) }; })(root.deriveChild(1).privateKey); },
     pairSecret: peer => pairs[peer] ||= hkdf(sha256, secp256k1.getSharedSecret(priv, peer).slice(1), undefined, 'sendbloc/pair/v2', 32),
   };
 }

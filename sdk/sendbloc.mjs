@@ -2699,10 +2699,11 @@ var toCode=pub=>bech32.encode("sb",bech32.toWords(hexToBytes(pub)),100);function
 function ethHash(message){let m=utf8ToBytes(message);return keccak_256(concatBytes(utf8ToBytes(`Ethereum Signed Message:
 `+m.length),m))}function sign(priv,message){let s=secp256k1.sign(ethHash(message),priv);return"0x"+bytesToHex(s.toCompactRawBytes())+(27+s.recovery).toString(16)}
 function signedBy(pub,message,sig){try{let b=hexToBytes(sig.slice(2));return b.length===65&&secp256k1.Signature.fromCompact(b.slice(0,64)).addRecoveryBit(b[64]-
-27).recoverPublicKey(ethHash(message)).toHex(!0)===pub}catch{return!1}}function identity(phrase){let seed=mnemonicToSeedSync(cleanPhrase(phrase)),priv=HDKey.fromMasterSeed(
-seed).derive("m/44'/60'/0'/0/0").privateKey,pairs={};return{pub:bytesToHex(secp256k1.getPublicKey(priv)),priv,kem:ml_kem768.keygen(hkdf(sha256,seed,void 0,"send\
-bloc/kem/v1",64)),localKey:hkdf(sha256,priv,void 0,"sendbloc/local/v1",32),sign:m=>sign(priv,m),pairSecret:peer=>pairs[peer]||=hkdf(sha256,secp256k1.getSharedSecret(
-priv,peer).slice(1),void 0,"sendbloc/pair/v2",32)}}var recordName=(me,key)=>bytesToHex(hmac(sha256,me.localKey,utf8ToBytes("sendbloc/record/v1/"+key))).slice(0,40),weekOf=seconds=>Math.floor(seconds/WEEK),labels=new Map;
+27).recoverPublicKey(ethHash(message)).toHex(!0)===pub}catch{return!1}}function identity(phrase){let seed=mnemonicToSeedSync(cleanPhrase(phrase)),root=HDKey.fromMasterSeed(seed).derive("m/44'/60'/0'/0"),priv=root.deriveChild(0).privateKey,
+pairs={},pay;return{pub:bytesToHex(secp256k1.getPublicKey(priv)),priv,kem:ml_kem768.keygen(hkdf(sha256,seed,void 0,"sendbloc/kem/v1",64)),localKey:hkdf(sha256,priv,
+void 0,"sendbloc/local/v1",32),sign:m=>sign(priv,m),get pay(){return pay||=(k=>{let shown=address(bytesToHex(secp256k1.getPublicKey(k)));return{priv:k,shown,address:shown.
+toLowerCase(),sign:m=>sign(k,m)}})(root.deriveChild(1).privateKey)},pairSecret:peer=>pairs[peer]||=hkdf(sha256,secp256k1.getSharedSecret(priv,peer).slice(1),void 0,
+"sendbloc/pair/v2",32)}}var recordName=(me,key)=>bytesToHex(hmac(sha256,me.localKey,utf8ToBytes("sendbloc/record/v1/"+key))).slice(0,40),weekOf=seconds=>Math.floor(seconds/WEEK),labels=new Map;
 function label(secret,info){let k=bytesToHex(secret)+info;return labels.has(k)||labels.set(k,bytesToHex(schnorr.getPublicKey(hkdf(sha256,secret,void 0,info,32)))),
 labels.get(k)}var introBox=(pub,week)=>label(hexToBytes(pub),`sendbloc/intro/v2/${week}`),quietBox=(me,from,to,week)=>label(me.pairSecret(from===me.pub?to:from),
 `sendbloc/quiet/v1/${from}/${to}/${week}`),pairBox=(me,from,to,week)=>label(me.pairSecret(from===me.pub?to:from),`sendbloc/box/v2/${from}/${to}/${week}`);async function aes(key,usage){
@@ -2845,7 +2846,10 @@ label2(i,of)),sent.until);sent.ids.push(ev.id);for(let tries=0;;tries++)try{awai
 await each(of,of>LARGE?8:4,async i=>{let got=await pool.collect({kinds:[1059],"#p":[boxOf(key,i)]},piecesFrom(home,of>LARGE,i,seen),async(ev,url)=>{let b=await decrypt(
 lock2,pieceOf(ev),label2(i,of));if(b.length!==PIECE)throw new Error("Bad piece");return ids?.push(ev.id),foundAt(home,url,seen),b});if(!got)throw new Error(pool.
 up?"It\u2019s no longer available.":"No connection.");out.set(got,i*PIECE),moved(++n/of)});let bytes=out.slice(0,f.s);if(bytesToHex(sha256(bytes))!==f.h)throw new Error(
-"It arrived damaged.");return bytes}var EMOJI=Object.entries({Smileys:"\u{1F600} grin happy smile|\u{1F603} happy smile|\u{1F604} happy laugh smile|\u{1F601} beaming grin|\u{1F606} laugh|\u{1F605} sweat relief laugh|\u{1F602} tears joy laugh lol\
+"It arrived damaged.");return bytes}var SITE="https://www.sendbloc.com";var MOST=1e8;var GWEI=10n**9n,TINY=10n**12n;var isAddress=a=>typeof a=="string"&&/^0x[0-9a-f]{40}$/.test(a)&&!/^0x0{40}$/.test(a),isTx=t=>typeof t=="string"&&/^0x[0-9a-f]{64}$/.test(t),isSum=a=>Number.isSafeInteger(
+a)&&a>0&&a<=MOST,isId=s=>typeof s=="string"&&/^[0-9a-f]{16,64}$/.test(s);function readPay(p){return!p||typeof p!="object"?null:p.k==="want"?{k:"want"}:p.k==="ad\
+dr"&&isAddress(p.to)?{k:"addr",to:p.to}:p.k==="ask"&&isAddress(p.to)&&isSum(p.a)&&isId(p.id)?{k:"ask",to:p.to,a:p.a,id:p.id}:p.k==="sent"&&isSum(p.a)&&isTx(p.tx)&&
+typeof p.sig=="string"&&/^0x[0-9a-f]{130}$/.test(p.sig)&&(p.id===void 0||isId(p.id))?{k:"sent",a:p.a,tx:p.tx,sig:p.sig,...p.id&&{id:p.id}}:null}var EMOJI=Object.entries({Smileys:"\u{1F600} grin happy smile|\u{1F603} happy smile|\u{1F604} happy laugh smile|\u{1F601} beaming grin|\u{1F606} laugh|\u{1F605} sweat relief laugh|\u{1F602} tears joy laugh lol\
 |\u{1F923} rolling laugh lol|\u{1F60A} blush smile|\u{1F642} slight smile|\u{1F643} upside down silly|\u{1F609} wink|\u{1F607} angel innocent|\u{1F970} love hearts adore|\u{1F60D} love heart eyes|\u{1F929} star eyes wow exc\
 ited|\u{1F618} kiss|\u{1F60B} yum tasty|\u{1F61C} wink tongue silly|\u{1F92A} crazy silly|\u{1F917} hug|\u{1F92D} giggle oops|\u{1F92B} quiet secret shh|\u{1F914} think hmm|\u{1F928} doubt really|\u{1F610} neutral|\u{1F611} blank|\u{1F60F} smir\
 k|\u{1F644} eye roll|\u{1F62C} awkward grimace|\u{1F60C} relieved calm|\u{1F634} sleep tired|\u{1F971} yawn bored|\u{1F60E} cool sunglasses|\u{1F913} nerd smart|\u{1F9D0} inspect monocle|\u{1F973} party celebrate birthday|\u{1F62E}\
@@ -2886,7 +2890,7 @@ files,fileId(key)),async put(key,value){let id=recordName(me,key),plain2=text([k
 let id=recordName(me,key),box=await read2(rec,id);return box?parse(await decrypt(me.localKey,box,text(id)))[1]:null},del:key=>gone(rec,recordName(me,key)),async all(){
 let out=new Map;for(let id of await fs.readdir(rec)){if(id.endsWith(".tmp")){await fs.rm(path.join(rec,id),{force:!0});continue}try{let[k,v]=parse(await decrypt(
 me.localKey,await read2(rec,id),text(id)));out.set(k,v)}catch{}}return out},async close(){await Promise.allSettled([...turn.values()]),await fs.rm(lock2,{force:!0})},
-async destroy(){await Promise.allSettled([...turn.values()]),await fs.rm(dir,{recursive:!0,force:!0})}}}var SITE="https://www.sendbloc.com";var DAY=864e5,MOST=50,LINK_ENDS=[["Never",0],["1 day",DAY],["1 week",7*DAY],["1 month",30*DAY]],isKey=k=>typeof k=="string"&&/^[0-9a-f]{16}$/.test(k),linkKey=text4=>String(
+async destroy(){await Promise.allSettled([...turn.values()]),await fs.rm(dir,{recursive:!0,force:!0})}}}var DAY=864e5,MOST2=50,LINK_ENDS=[["Never",0],["1 day",DAY],["1 week",7*DAY],["1 month",30*DAY]],isKey=k=>typeof k=="string"&&/^[0-9a-f]{16}$/.test(k),linkKey=text4=>String(
 text4).match(/&k=([0-9a-f]{16})(?![\w])/)?.[1],validName2=n=>typeof n=="string"&&!!n.trim()&&n.length<=40,when=t=>Number.isSafeInteger(t)&&t>=0,read=l=>l&&typeof l==
 "object"&&isKey(l.k)&&when(l.at)&&l.at<Date.now()+DAY&&(l.gone?{k:l.k,at:l.at,name:validName2(l.name)?l.name:"Old link",gone:1}:validName2(l.name)&&when(l.x||0)?
 {k:l.k,at:l.at,name:l.name,one:l.one?1:0,in:l.in?1:0,x:l.x||0,...l.one&&{who:(Array.isArray(l.who)?l.who:[]).filter(isPub).slice(0,5)}}:null),Links=class{constructor(chat){
@@ -2894,7 +2898,7 @@ this.chat=chat}get list(){return this.chat.linkList}get live(){return this.list.
 k)}people(k){return Object.values(this.chat.convs).filter(c=>c.came===k).length}ended(l){return!!(l.gone||l.x&&l.x<=Date.now()||l.one&&l.who.length)}arrive(from,k,ts){
 let l=this.find(k);return l?l.gone||l.x&&ts>l.x||l.one&&l.who.length&&!l.who.includes(from)?"shut":l.x&&Date.now()>l.x?"ask":(l.one&&!l.who.length&&(l.who.push(
 from),this.tell([l])),l.in?"in":"ask"):"ask"}async add({name,one,in:open2,x}){if(!validName2(name))throw new Error("Give it a name of up to 40 characters.");if(this.
-live.length>=MOST)throw new Error(`You can have up to ${MOST} at a time. Turn one off first.`);let l=read({k:newId().slice(0,16),at:Date.now(),name:name.trim(),
+live.length>=MOST2)throw new Error(`You can have up to ${MOST2} at a time. Turn one off first.`);let l=read({k:newId().slice(0,16),at:Date.now(),name:name.trim(),
 one,in:open2,x,who:[]});return this.list.push(l),await this.changed(l),l}async change(k,patch){let l=this.find(k);if(patch.name!==void 0&&!validName2(patch.name))
 throw new Error("Give it a name of up to 40 characters.");Object.assign(l,patch,{at:Math.max(Date.now(),l.at+1)}),await this.changed(l)}async end(k){let i=this.
 list.findIndex(l=>l.k===k),{name,at}=this.list[i];await this.changed(this.list[i]={k,name,at:Math.max(Date.now(),at+1),gone:1})}async changed(l){this.tell([l]),
@@ -2987,7 +2991,7 @@ now()/1e3)+43200,sub:"https://www.sendbloc.com"});return`vapid t=${head}.${url64
 head))))}, k=${token.k}`}async function wake(token,kind,id){let body=url642(await sealPush(token,utf8ToBytes(JSON.stringify({k:kind,...id&&{i:id}})))),r=await fetch(
 SITE+"/api/wake",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json"},body:JSON.stringify({e:token.e,auth:await pass(token),body,call:kind===
 "c",...kind==="r"&&{remind:!0}})}),got=r.ok?await r.json():{};return got.gone?"gone":got.ok?"ok":"failed"}var ASK=1217,YES=1121,PART=1300,MAX_SKIP=2e3,KEEP=33*864e5,MAX_TEXT=8e3,TIMERS=[[0,"Off"],[3600,"1 hour"],[86400,"1 day"],[604800,"1 week"]],derive3=(key,info,n=32,salt)=>hkdf(
-sha256,key,salt,"sendbloc/secret/v1/"+info,n),isId=id=>typeof id=="string"&&/^[0-9a-f]{32}$/.test(id);function makeAsk(){let dh=secp256k1.utils.randomPrivateKey(),
+sha256,key,salt,"sendbloc/secret/v1/"+info,n),isId2=id=>typeof id=="string"&&/^[0-9a-f]{32}$/.test(id);function makeAsk(){let dh=secp256k1.utils.randomPrivateKey(),
 kem=callOffer(),pay=concatBytes(secp256k1.getPublicKey(dh,!0),kem.publicKey);return{keep:{dh:bytesToHex(dh),kem:b64(kem.secretKey),ask:b64(pay)},pay:b64(pay)}}function session(dh,shared,{
 id,asker,answerer,ask,yes},first){let root=derive3(concatBytes(dh,shared),"root",32,sha256(concatBytes(hexToBytes(id+asker+answerer),ask,yes))),a={k:b64(derive3(
 root,"from-asker")),n:0},b={k:b64(derive3(root,"from-answerer")),n:0};return{out:first?a:b,into:first?b:a,skipped:{},code:digits(derive3(root,"code",64)),tag:tagOf(
@@ -3023,7 +3027,7 @@ chat.save(),this.chat.onChange()}async box(m){if(m.box)return m.box;let id=m.con
 let id=conv.slice(2),keys=this.all[id];if(!keys?.out)return;let box=await lock(keys,id,body);await this.save(id),await this.tell(this.chat.convs[conv].peer,id,"\
 msg",box)}join(s,k,{i,of,d}){if(!(Number.isInteger(i)&&Number.isInteger(of)&&i>=0&&i<of&&of<=3)||typeof d!="string"||d.length>PART)return null;let p=(s.parts||=
 {})[k]||={};return p[i]=d,Object.keys(p).length===of?Array.from({length:of},(_,n)=>p[n]).join(""):null}async take(m,mine){let chat=this.chat,b=m.body.sec,{id,k}=b,
-conv="s:"+id;if(!isId(id))return;if(mine){if(k!=="taken")return;chat.convs[conv]?chat.convs[conv].state==="request"&&await this.drop(conv):chat.wiped["sec"+id]=
+conv="s:"+id;if(!isId2(id))return;if(mine){if(k!=="taken")return;chat.convs[conv]?chat.convs[conv].state==="request"&&await this.drop(conv):chat.wiped["sec"+id]=
 Math.floor(Date.now()/1e3);return}if(chat.convs[m.from]?.state!=="ok")return;let c=chat.convs[conv],s=this.all[id];if(k==="ask"){if(chat.wiped["sec"+id]||c&&!(c.
 state==="opening"&&c.peer===m.from))return;if(!c){if(this.with(m.from).filter(([,x])=>["request","opening"].includes(x.state)).length>=5)return;c=chat.convs[conv]=
 {name:"",peer:m.from,unread:0,state:"opening",at:Math.min(m.ts,Date.now())},s=this.all[id]={}}let ask=this.join(s,"ask",b);return ask&&(this.all[id]={ask},c.state=
@@ -3149,48 +3153,49 @@ includes(m.from):!mine)return;known||(this.convs[conv]={name:cleanName(b.g.name)
 b.peer:m.from,!isPub(conv)||!this.convs[conv]&&!mine&&how!=="in"&&await this.crowded(m.from))return;let c2=this.convs[conv]||={name:"",unread:0,state:"request"};
 via&&!c2.came&&(c2.came=via,c2.cameAt=m.ts),how==="in"&&(c2.state="ok",c2.accepted=1)}let c=this.convs[conv];if(c.state==="blocked"||!mine&&this.convs[m.from]?.
 state==="blocked")return;if(mine&&(c.state="ok"),c.state==="request"&&this.msgs[conv]?.length>=100)return c.more=(c.more||0)+1,c.more>MORE?void 0:"later";let msg={
-id:m.id,conv,from:m.from,text:b.text,ts:Math.min(m.ts,Date.now()),status:"sent"},file=readFile(b.file),re=this.readReply(b.re);file?msg.file=file:readKey(b.card)?.
-by===m.from&&(msg.card=b.card),re&&(msg.re=re),m.ts>msg.ts&&(msg.at=m.ts),await this.keep(msg,m.ts),this.watchPeople()}async keep(msg,sent){let{conv,from}=msg,c=this.
-convs[conv];if(msg.at)for(let m of this.msgs[conv]||[])m.from===from&&m.at>msg.at&&m.ts<msg.ts&&(msg.ts=m.ts);this.index(msg),this.msgs[conv].sort(inOrder);let looking=this.
-active===conv&&this.visible;from!==this.me.pub&&!looking&&!(this.told[conv]?.[from]>=sent)&&(c.unread++,sent>this.opened-5*6e4&&this.onNew?.(conv)),looking&&this.
-readSoon();let waiting=this.later[from+msg.id];if(waiting){delete this.later[from+msg.id];for(let w of waiting)this.applyChange(msg,w.from,w.ts,w.b);this.saveSoon()}
-await this.db.put("m:"+from+msg.id,msg),this.onChange(),msg.file&&this.collectFiles()}collectFiles(){return this.collecting||=(async()=>{let next=()=>Object.entries(
-this.msgs).filter(([id])=>this.convs[id]?.state==="ok").flatMap(x=>x[1]).filter(m=>m.file&&!m.file.have&&m.file.kind!=="file"&&m.file.s<=SMALL&&!this.missed[m.from+
-m.id]&&m.ts>Date.now()-KEEP2*1e3).sort((a,b)=>b.ts-a.ts)[0];for(let m;!this.stopped&&(m=next());)await this.getFile(m).catch(()=>{})})().finally(()=>{this.collecting=
-null})}getFile(m){let key=m.from+m.id;return(this.getting||={})[key]||=(async()=>{let kept2=await this.db.getFile(key).catch(()=>null);if(kept2)return m.file.have=
-1,kept2;try{delete this.missed[key],this.moved(m,0);let bytes=await download(this.pool,m.file,n=>this.moved(m,n));if(m.deleted)throw new Error("It was deleted.");
-return await this.db.putFile(key,bytes),m.file.have=1,await this.db.put("m:"+key,m),bytes}catch(e){throw this.missed[key]=e.message,e}finally{delete this.moving[key],
-this.stopped||this.onChange()}})().finally(()=>{delete this.getting[key]})}moved(m,n){this.moving[m.from+m.id]=n,this.onMoved?.(m,n)}async eraseFile(m){let s=m.
-sent;if(s){if(delete m.sent,!s.ids.length&&m.id){let kept2=await this.db.getFile("ids:"+m.id).catch(()=>null);kept2&&(s.ids=JSON.parse(new TextDecoder().decode(
-kept2)),await this.db.delFile("ids:"+m.id))}for(let i=0;i<s.ids.length;i+=100)await this.pool?.publish(eraseEvent(s.k,s.ids.slice(i,i+100)),erasedAt(s.at)).catch(
-()=>{}),await new Promise(r=>setTimeout(r,200))}}async crowded(from){if(this.convs[from]?.state==="ok")return!1;let all=Object.entries(this.convs).filter(([,c])=>c.
-state==="request"),last=id=>this.msgs[id]?.at(-1)?.ts||0;if(all.filter(([id,c])=>(c.by||c.peer||id)===from).length>=EACH)return!0;if(all.length<MAX_REQUESTS)return!1;
-let old=all.map(([id])=>id).filter(id=>!isSecret(id)&&id!==this.active&&last(id)<Date.now()-DAY4*1e3).sort((a,b)=>last(a)-last(b))[0];return old?(await this.clear(
-old),delete this.convs[old],!1):!0}saveSoon(){this.saveTimer||=setTimeout(()=>{this.saveTimer=0,this.save().catch(()=>{})},300)}get receipts(){return __localStorage.
-receipts!=="off"}get visible(){return!__document.hidden&&!this.covered}readSoon(){clearTimeout(this.readTimer),this.readTimer=setTimeout(()=>this.markRead(this.
-active).catch(()=>{}),800)}async markRead(conv){let c=this.convs[conv];if(!c||c.state!=="ok"||!this.visible)return;let told=this.told[conv]||={},news={};for(let m of this.
-msgs[conv]||[])if(isPub(m.from)&&m.from!==this.me.pub){let t=m.at||m.ts,far=t>Date.now()+AHEAD;if(far?m.rd:!(t>(told[m.from]||0)))continue;news[m.from]=Math.max(
-news[m.from]||0,t),far?(m.rd=1,await this.db.put("m:"+m.from+m.id,m)):told[m.from]=t}if(!Object.keys(news).length)return;let group=conv.startsWith("g:");if(this.
-receipts)for(let[p,t]of Object.entries(news))this.convs[p]?.state!=="blocked"&&this.post([p],{read:{c:group||isSecret(conv)?conv:"",t}});isSecret(conv)||this.post(
-[this.me.pub],{read:{c:conv,all:news}}),await this.save()}async takeRead(m,mine){let r=m.body.read;if(typeof r.c!="string"||r.c&&!isPub(r.c)&&!/^[gs]:[0-9a-f]{32}$/.
-test(r.c))return;let group=r.c.startsWith("g:");if(mine){if(typeof r.c!="string"||r.c.length>70||!r.all)return;let told=this.told[r.c]||={};for(let[p,t]of Object.
-entries(r.all))if(isPub(p)&&Number.isFinite(t))if(t>Date.now()+AHEAD)for(let m2 of this.msgs[r.c]||[])m2.from===p&&m2.at<=t&&(m2.rd=1);else told[p]=Math.max(told[p]||
-0,t);this.recount(r.c)}else{let conv=group||isSecret(r.c)?r.c:m.from;if(isSecret(conv)&&this.convs[conv]?.peer!==m.from||!Number.isFinite(r.t)||!this.people().includes(
-m.from)||conv.length>70)return;let known=this.convs[conv];if(group&&known&&!known.members.includes(m.from)||!this.reads[conv]&&Object.keys(this.reads).length>2e3)
-return;let reads=this.reads[conv]||={};reads[m.from]=Math.max(reads[m.from]||0,r.t)}this.onChange()}readReply(re){return re&&typeof re.id=="string"&&re.id.length<=
-64&&isPub(re.of)?{id:re.id,of:re.of}:null}find(from,id){for(let l of Object.values(this.msgs)){let m=l.find(x=>x.id===id&&x.from===from);if(m)return m}return null}audience(conv){
-if(conv===this.me.pub)return[];let c=this.convs[conv];return conv.startsWith("g:")?c.members.filter(p=>p!==this.me.pub&&!c.gone?.includes(p)):[c.peer||conv]}canChange(m){
-return!m.deleted&&!m.notice&&m.status==="sent"&&this.convs[m.conv]?.state==="ok"}canEdit(m){return this.canChange(m)&&m.from===this.me.pub&&!m.file&&!m.card&&m.
-ts>Date.now()-EDIT_FOR}async change(m,b){this.applyChange(m,this.me.pub,Date.now(),b),await Promise.all([isSecret(m.conv)?this.secrets.change(m.conv,b):this.post(
-[...this.audience(m.conv),this.me.pub],b),this.db.put("m:"+m.from+m.id,m)]),this.onChange()}async react(m,e){this.canChange(m)&&await this.change(m,{react:{id:m.
-id,of:m.from,e:m.rx?.[this.me.pub]?.e===e?"":e}})}async edit(m,text4){if(!(!text4||text4===m.text)){if(!this.canEdit(m))throw new Error("This message can no lon\
-ger be edited.");if(text4.length>MAX_TEXT2)throw new Error(`Messages can be up to ${MAX_TEXT2} characters.`);await this.change(m,{edit:{id:m.id,text:text4}})}}applyChange(m,from,ts,b){
-return m.deleted||m.notice?!1:b.react?b.react.e!==""&&!isEmoji(b.react.e)||m.rx?.[from]?.t>=ts?!1:((m.rx||={})[from]={e:b.react.e,t:ts},!0):from!==m.from||m.file||
-typeof b.edit.text!="string"||!b.edit.text||b.edit.text.length>MAX_TEXT2||m.ed>=ts||ts-(m.at||m.ts)>EDIT_FOR+36e5?!1:(m.text=b.edit.text,m.ed=ts,!0)}async takeChange(from,ts,b,secret){
-let r=b.react||b.edit,of=b.react?r.of:from,mine=from===this.me.pub,state=this.convs[from]?.state;if(typeof r.id!="string"||r.id.length>64||!isPub(of)||state==="\
-blocked"||this.wiped[of+r.id])return;let m=this.find(of,r.id);if(!m){if(secret||!mine&&!this.people().includes(from))return;let list=this.later[of+r.id]||=[];list.
-length<40&&list.push({from,ts,b:b.react?{react:r}:{edit:r}});let all=Object.keys(this.later);return all.length>500&&delete this.later[all[0]],this.saveSoon()}(secret?
-m.conv!==secret:isSecret(m.conv)||!mine&&!this.audience(m.conv).includes(from))||this.applyChange(m,from,ts,b)&&(await this.db.put("m:"+m.from+m.id,m),this.onChange())}wakers(){
+id:m.id,conv,from:m.from,text:b.text,ts:Math.min(m.ts,Date.now()),status:"sent"},file=readFile(b.file),re=this.readReply(b.re);if(file)msg.file=file;else if(readKey(
+b.card)?.by===m.from)msg.card=b.card;else if(!b.g){let pay=readPay(b.pay);pay&&(msg.pay=pay)}re&&(msg.re=re),m.ts>msg.ts&&(msg.at=m.ts),await this.keep(msg,m.ts),
+this.watchPeople()}async keep(msg,sent){let{conv,from}=msg,c=this.convs[conv];if(msg.at)for(let m of this.msgs[conv]||[])m.from===from&&m.at>msg.at&&m.ts<msg.ts&&
+(msg.ts=m.ts);this.index(msg),this.msgs[conv].sort(inOrder);let looking=this.active===conv&&this.visible;from!==this.me.pub&&!looking&&!(this.told[conv]?.[from]>=
+sent)&&(c.unread++,sent>this.opened-5*6e4&&this.onNew?.(conv)),looking&&this.readSoon();let waiting=this.later[from+msg.id];if(waiting){delete this.later[from+msg.
+id];for(let w of waiting)this.applyChange(msg,w.from,w.ts,w.b);this.saveSoon()}await this.db.put("m:"+from+msg.id,msg),this.onChange(),msg.file&&this.collectFiles()}collectFiles(){
+return this.collecting||=(async()=>{let next=()=>Object.entries(this.msgs).filter(([id])=>this.convs[id]?.state==="ok").flatMap(x=>x[1]).filter(m=>m.file&&!m.file.
+have&&m.file.kind!=="file"&&m.file.s<=SMALL&&!this.missed[m.from+m.id]&&m.ts>Date.now()-KEEP2*1e3).sort((a,b)=>b.ts-a.ts)[0];for(let m;!this.stopped&&(m=next());)
+await this.getFile(m).catch(()=>{})})().finally(()=>{this.collecting=null})}getFile(m){let key=m.from+m.id;return(this.getting||={})[key]||=(async()=>{let kept2=await this.
+db.getFile(key).catch(()=>null);if(kept2)return m.file.have=1,kept2;try{delete this.missed[key],this.moved(m,0);let bytes=await download(this.pool,m.file,n=>this.
+moved(m,n));if(m.deleted)throw new Error("It was deleted.");return await this.db.putFile(key,bytes),m.file.have=1,await this.db.put("m:"+key,m),bytes}catch(e){throw this.
+missed[key]=e.message,e}finally{delete this.moving[key],this.stopped||this.onChange()}})().finally(()=>{delete this.getting[key]})}moved(m,n){this.moving[m.from+
+m.id]=n,this.onMoved?.(m,n)}async eraseFile(m){let s=m.sent;if(s){if(delete m.sent,!s.ids.length&&m.id){let kept2=await this.db.getFile("ids:"+m.id).catch(()=>null);
+kept2&&(s.ids=JSON.parse(new TextDecoder().decode(kept2)),await this.db.delFile("ids:"+m.id))}for(let i=0;i<s.ids.length;i+=100)await this.pool?.publish(eraseEvent(
+s.k,s.ids.slice(i,i+100)),erasedAt(s.at)).catch(()=>{}),await new Promise(r=>setTimeout(r,200))}}async crowded(from){if(this.convs[from]?.state==="ok")return!1;
+let all=Object.entries(this.convs).filter(([,c])=>c.state==="request"),last=id=>this.msgs[id]?.at(-1)?.ts||0;if(all.filter(([id,c])=>(c.by||c.peer||id)===from).
+length>=EACH)return!0;if(all.length<MAX_REQUESTS)return!1;let old=all.map(([id])=>id).filter(id=>!isSecret(id)&&id!==this.active&&last(id)<Date.now()-DAY4*1e3).
+sort((a,b)=>last(a)-last(b))[0];return old?(await this.clear(old),delete this.convs[old],!1):!0}saveSoon(){this.saveTimer||=setTimeout(()=>{this.saveTimer=0,this.
+save().catch(()=>{})},300)}get receipts(){return __localStorage.receipts!=="off"}get visible(){return!__document.hidden&&!this.covered}readSoon(){clearTimeout(this.
+readTimer),this.readTimer=setTimeout(()=>this.markRead(this.active).catch(()=>{}),800)}async markRead(conv){let c=this.convs[conv];if(!c||c.state!=="ok"||!this.
+visible)return;let told=this.told[conv]||={},news={};for(let m of this.msgs[conv]||[])if(isPub(m.from)&&m.from!==this.me.pub){let t=m.at||m.ts,far=t>Date.now()+
+AHEAD;if(far?m.rd:!(t>(told[m.from]||0)))continue;news[m.from]=Math.max(news[m.from]||0,t),far?(m.rd=1,await this.db.put("m:"+m.from+m.id,m)):told[m.from]=t}if(!Object.
+keys(news).length)return;let group=conv.startsWith("g:");if(this.receipts)for(let[p,t]of Object.entries(news))this.convs[p]?.state!=="blocked"&&this.post([p],{read:{
+c:group||isSecret(conv)?conv:"",t}});isSecret(conv)||this.post([this.me.pub],{read:{c:conv,all:news}}),await this.save()}async takeRead(m,mine){let r=m.body.read;
+if(typeof r.c!="string"||r.c&&!isPub(r.c)&&!/^[gs]:[0-9a-f]{32}$/.test(r.c))return;let group=r.c.startsWith("g:");if(mine){if(typeof r.c!="string"||r.c.length>70||
+!r.all)return;let told=this.told[r.c]||={};for(let[p,t]of Object.entries(r.all))if(isPub(p)&&Number.isFinite(t))if(t>Date.now()+AHEAD)for(let m2 of this.msgs[r.
+c]||[])m2.from===p&&m2.at<=t&&(m2.rd=1);else told[p]=Math.max(told[p]||0,t);this.recount(r.c)}else{let conv=group||isSecret(r.c)?r.c:m.from;if(isSecret(conv)&&this.
+convs[conv]?.peer!==m.from||!Number.isFinite(r.t)||!this.people().includes(m.from)||conv.length>70)return;let known=this.convs[conv];if(group&&known&&!known.members.
+includes(m.from)||!this.reads[conv]&&Object.keys(this.reads).length>2e3)return;let reads=this.reads[conv]||={};reads[m.from]=Math.max(reads[m.from]||0,r.t)}this.
+onChange()}readReply(re){return re&&typeof re.id=="string"&&re.id.length<=64&&isPub(re.of)?{id:re.id,of:re.of}:null}find(from,id){for(let l of Object.values(this.
+msgs)){let m=l.find(x=>x.id===id&&x.from===from);if(m)return m}return null}audience(conv){if(conv===this.me.pub)return[];let c=this.convs[conv];return conv.startsWith(
+"g:")?c.members.filter(p=>p!==this.me.pub&&!c.gone?.includes(p)):[c.peer||conv]}canChange(m){return!m.deleted&&!m.notice&&m.status==="sent"&&this.convs[m.conv]?.
+state==="ok"}canEdit(m){return this.canChange(m)&&m.from===this.me.pub&&!m.file&&!m.card&&!m.pay&&m.ts>Date.now()-EDIT_FOR}async change(m,b){this.applyChange(m,
+this.me.pub,Date.now(),b),await Promise.all([isSecret(m.conv)?this.secrets.change(m.conv,b):this.post([...this.audience(m.conv),this.me.pub],b),this.db.put("m:"+
+m.from+m.id,m)]),this.onChange()}async react(m,e){this.canChange(m)&&await this.change(m,{react:{id:m.id,of:m.from,e:m.rx?.[this.me.pub]?.e===e?"":e}})}async edit(m,text4){
+if(!(!text4||text4===m.text)){if(!this.canEdit(m))throw new Error("This message can no longer be edited.");if(text4.length>MAX_TEXT2)throw new Error(`Messages c\
+an be up to ${MAX_TEXT2} characters.`);await this.change(m,{edit:{id:m.id,text:text4}})}}applyChange(m,from,ts,b){return m.deleted||m.notice?!1:b.react?b.react.
+e!==""&&!isEmoji(b.react.e)||m.rx?.[from]?.t>=ts?!1:((m.rx||={})[from]={e:b.react.e,t:ts},!0):from!==m.from||m.file||m.pay||typeof b.edit.text!="string"||!b.edit.
+text||b.edit.text.length>MAX_TEXT2||m.ed>=ts||ts-(m.at||m.ts)>EDIT_FOR+36e5?!1:(m.text=b.edit.text,m.ed=ts,!0)}async takeChange(from,ts,b,secret){let r=b.react||
+b.edit,of=b.react?r.of:from,mine=from===this.me.pub,state=this.convs[from]?.state;if(typeof r.id!="string"||r.id.length>64||!isPub(of)||state==="blocked"||this.
+wiped[of+r.id])return;let m=this.find(of,r.id);if(!m){if(secret||!mine&&!this.people().includes(from))return;let list=this.later[of+r.id]||=[];list.length<40&&list.
+push({from,ts,b:b.react?{react:r}:{edit:r}});let all=Object.keys(this.later);return all.length>500&&delete this.later[all[0]],this.saveSoon()}(secret?m.conv!==secret:
+isSecret(m.conv)||!mine&&!this.audience(m.conv).includes(from))||this.applyChange(m,from,ts,b)&&(await this.db.put("m:"+m.from+m.id,m),this.onChange())}wakers(){
 let s=new Set([this.me.pub]);for(let[id,c]of Object.entries(this.convs))if(!isSecret(id)&&c.state==="ok")for(let p of this.audience(id))this.convs[p]?.state!=="\
 blocked"&&s.add(p);return[...s]}async setWake(token){let old=this.waker,had=Object.keys(this.wakeSent);this.waker=token,this.wakeSent={},old&&this.post(had.filter(
 p=>this.convs[p]?.state!=="blocked"),{wake:{id:old.id,off:1}}),await this.save(),this.keepWake()}keepWake(){if(!this.waker||!this.online)return;let to=this.wakers().
@@ -3314,23 +3319,23 @@ key);return}if(m.file&&!m.file.up){let sent=m.sent,kept2=Date.now();try{let byte
 key,m).catch(()=>{}))},()=>m.deleted||this.stopped),!m.deleted&&!this.stopped&&(m.file.up=1)}catch(e){m.deleted||(m.status="failed",m.error=e.message)}if(delete this.
 moving[m.from+m.id],m.deleted)return this.eraseFile({sent});if(this.stopped)return;if(await this.db.put(key,m),!m.file.up)return this.onChange();await this.db.putFile(
 "ids:"+m.id,new TextEncoder().encode(JSON.stringify(sent.ids))),m.sent={k:sent.k,ids:[],at:sent.at},await this.db.put(key,m)}let extra=secret?{}:{...m.file&&{file:wire(
-m.file)},...m.re&&{re:m.re},...m.card&&{card:m.card}},body;try{secret&&(body={sec:{id:m.conv.slice(2),k:"msg",...await this.secrets.box(m)}})}catch(e){return m.
-status="failed",m.error=e.message,this.onChange()}body||=c.g?{text:m.text,...extra,g:packGroup(c.g)}:group?{text:m.text,...extra,g:{id:m.conv.slice(2),name:c.name,
-members:c.members}}:{text:m.text,...extra,peer:m.conv,...c.via&&{via:c.via}};let others=group?c.members.filter(a=>a!==this.me.pub&&!c.gone?.includes(a)):[c.peer||
-m.conv];try{this.pool.warm(others),await Promise.all(others.map(p=>this.kemFor(p)));for(let to of[...others.map(p=>[Math.random(),p]).sort((x,y)=>x[0]-y[0]).map(
-x=>x[1]),...secret?[]:[this.me.pub]]){if(m.deleted)break;if(m.done.includes(to))continue;let av=this.avatarFor(to);await this.pool.publish(await this.seal(to,this.
-boxFor(to),{id:m.id,ts:m.ts,body:av?{...body,av}:body}),to),av&&(this.avSent[to]={t:av.t,at:now()},this.saveSoon()),m.done.push(to),to!==this.me.pub&&this.wakeUp(
-[to])}m.status="sent",delete m.done,delete m.box}catch(e){m.status="failed",m.error=e.message}m.deleted&&(m.status="sent"),m.dropped||await this.db.put(key,m).catch(
-e=>this.isFull(e)),this.onChange()}async openConv(conv){this.active=conv,this.readSoon(),conv&&this.convs[conv].unread&&(this.convs[conv].unread=0,await this.save())}async update(conv,patch){
-let c=Object.assign(this.convs[conv],patch),pass2=c.pass;patch.state==="ok"&&c.more&&(delete c.more,this.doing.clear(),this.synced={},this.pool?.resubscribe()),
-patch.state==="ok"&&(c.accepted=1,delete c.pass,pass2&&c.g&&await this.changeGroup(conv,{members:c.members.filter(p=>!c.gone.includes(p)),h:[...c.g.h,pass2]})),
-conv===this.active&&this.readSoon(),this.watchPeople(),await this.save(),this.onChange(),patch.state==="ok"&&(this.collectFiles(),this.keepWake())}checkBoards(){
-return this.checking||=Promise.resolve().then(()=>this.boards.check()).catch(()=>{}).finally(()=>{this.checking=null})}async clear(conv){this.convs[conv]?.state===
-"left"&&await this.boards.drop(conv);for(let m of this.msgs[conv]||[])await this.db.del("m:"+m.from+m.id),m.file&&(m.deleted=!0,await this.db.delFile(m.from+m.id));
-delete this.msgs[conv]}async block(conv){for(let[id]of this.secrets.with(conv))await this.secrets.remove(id);conv.startsWith("g:")&&await this.leaveGroup(conv),
-await this.clear(conv),await this.boards.drop(conv),await this.boards.forget(conv),this.early=this.early.filter(e=>e.from!==conv),await this.update(conv,{state:"\
-blocked",unread:0}),this.wakeSent[conv]&&this.onWakeLeak?.()}async erase(){this.stop(),await this.queue,await this.db.destroy()}};function validGroup(g){return typeof g.
-id=="string"&&/^[0-9a-f]{32}$/.test(g.id)&&typeof g.name=="string"&&Array.isArray(g.members)&&g.members.length<=MAX_GROUP2&&g.members.every(isPub)}var wait2=ms=>new Promise(r=>setTimeout(r,ms)),isGroup=id=>id.startsWith("g:"),SendBloc=class _SendBloc{static newWallet(){return newPhrase()}static async open({
+m.file)},...m.re&&{re:m.re},...m.card&&{card:m.card},...m.pay&&{pay:readPay(m.pay)}},body;try{secret&&(body={sec:{id:m.conv.slice(2),k:"msg",...await this.secrets.
+box(m)}})}catch(e){return m.status="failed",m.error=e.message,this.onChange()}body||=c.g?{text:m.text,...extra,g:packGroup(c.g)}:group?{text:m.text,...extra,g:{
+id:m.conv.slice(2),name:c.name,members:c.members}}:{text:m.text,...extra,peer:m.conv,...c.via&&{via:c.via}};let others=group?c.members.filter(a=>a!==this.me.pub&&
+!c.gone?.includes(a)):[c.peer||m.conv];try{this.pool.warm(others),await Promise.all(others.map(p=>this.kemFor(p)));for(let to of[...others.map(p=>[Math.random(),
+p]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]),...secret?[]:[this.me.pub]]){if(m.deleted)break;if(m.done.includes(to))continue;let av=this.avatarFor(to);await this.pool.
+publish(await this.seal(to,this.boxFor(to),{id:m.id,ts:m.ts,body:av?{...body,av}:body}),to),av&&(this.avSent[to]={t:av.t,at:now()},this.saveSoon()),m.done.push(
+to),to!==this.me.pub&&this.wakeUp([to])}m.status="sent",delete m.done,delete m.box}catch(e){m.status="failed",m.error=e.message}m.deleted&&(m.status="sent"),m.dropped||
+await this.db.put(key,m).catch(e=>this.isFull(e)),this.onChange()}async openConv(conv){this.active=conv,this.readSoon(),conv&&this.convs[conv].unread&&(this.convs[conv].
+unread=0,await this.save())}async update(conv,patch){let c=Object.assign(this.convs[conv],patch),pass2=c.pass;patch.state==="ok"&&c.more&&(delete c.more,this.doing.
+clear(),this.synced={},this.pool?.resubscribe()),patch.state==="ok"&&(c.accepted=1,delete c.pass,pass2&&c.g&&await this.changeGroup(conv,{members:c.members.filter(
+p=>!c.gone.includes(p)),h:[...c.g.h,pass2]})),conv===this.active&&this.readSoon(),this.watchPeople(),await this.save(),this.onChange(),patch.state==="ok"&&(this.
+collectFiles(),this.keepWake())}checkBoards(){return this.checking||=Promise.resolve().then(()=>this.boards.check()).catch(()=>{}).finally(()=>{this.checking=null})}async clear(conv){
+this.convs[conv]?.state==="left"&&await this.boards.drop(conv);for(let m of this.msgs[conv]||[])await this.db.del("m:"+m.from+m.id),m.file&&(m.deleted=!0,await this.
+db.delFile(m.from+m.id));delete this.msgs[conv]}async block(conv){for(let[id]of this.secrets.with(conv))await this.secrets.remove(id);conv.startsWith("g:")&&await this.
+leaveGroup(conv),await this.clear(conv),await this.boards.drop(conv),await this.boards.forget(conv),this.early=this.early.filter(e=>e.from!==conv),await this.update(
+conv,{state:"blocked",unread:0}),this.wakeSent[conv]&&this.onWakeLeak?.()}async erase(){this.stop(),await this.queue,await this.db.destroy()}};function validGroup(g){
+return typeof g.id=="string"&&/^[0-9a-f]{32}$/.test(g.id)&&typeof g.name=="string"&&Array.isArray(g.members)&&g.members.length<=MAX_GROUP2&&g.members.every(isPub)}var wait2=ms=>new Promise(r=>setTimeout(r,ms)),isGroup=id=>id.startsWith("g:"),SendBloc=class _SendBloc{static newWallet(){return newPhrase()}static async open({
 words,folder="./sendbloc-data",username,accept=!1,history=!1}={}){if(typeof words!="string"||!validPhrase(words))throw new Error("Those aren\u2019t 12 valid words. M\
 ake some with SendBloc.newWallet().");let u=username?.trim().replace(/^@/,"").toLowerCase();if(u&&!validName(u))throw new Error("A username has 3 to 20 letters,\
  numbers or _, starting with a letter.");let me=new _SendBloc(words,path2.resolve(folder),accept,history);return await me.#start(u),me}#chat;#on={};#accept;#history;#first;#turns=new Map;#sending=Promise.

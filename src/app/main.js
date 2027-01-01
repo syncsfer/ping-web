@@ -7,6 +7,8 @@ import { canPush, once, stillOn, subscribe, unsubscribe, wake } from './push.js'
 import { makeBackup, restoreBackup } from './backup.js';
 import { Identities, LASTS, MOST } from './identities.js';
 import { LINK_ENDS } from './links.js';
+import { payOn } from './pay.js';
+import { makePay, wantsPay } from './payviews.js';
 import { design, drawingUrl, printMany, SIZES, TINTS, toPng } from './connect.js';
 import { makePlans } from './plans.js';
 import { makeDrops } from './dropviews.js';
@@ -366,7 +368,7 @@ async function begin(phrase) {
   ids = new Identities(chat, phrase, { run: startSide, ended: endSide, change: () => { if (sheet?.open && sheet.build === identities) openSheet(identities); render(); } });
   readySound();
   await chat.start(); Object.assign(drafts, chat.drafts);
-  render(); followLink(); checkClock(); checkWake().catch(() => {}); ids.start().catch(() => toast('Your other identities couldn’t be opened. Reopen SendBloc to try again.'));
+  render(); followLink(); if (showPay) { showPay = false; openSheet(pays.wallet); } pays.resume(chat); checkClock(); checkWake().catch(() => {}); ids.start().catch(() => toast('Your other identities couldn’t be opened. Reopen SendBloc to try again.'));
   if (localStorage.offered) offerQuick();
 }
 async function lock() { dropVoice(); closeMedia(); for (const s of sessions.values()) await s.calls.leave(); ids.stop(); home.chat.stop(); await unlocked.clear(); sessionStorage.locked = 1; restart(); }
@@ -385,7 +387,7 @@ function session(key, item, phrase) {
 }
 // A call for another identity brings that one to the screen, unless we're already in a call.
 function ringOn(s) { if (me === s || !s.calls.cur) return; if (calls.cur) s.calls.hangUp(); else { show1(s); renderCall(); } }
-async function startSide(item, phrase) { const s = session(item.id, item, phrase); await s.chat.start(); Object.assign(s.drafts, s.chat.drafts); return s.chat; }
+async function startSide(item, phrase) { const s = session(item.id, item, phrase); await s.chat.start(); Object.assign(s.drafts, s.chat.drafts); pays.resume(s.chat); return s.chat; }
 async function endSide(item) {
   const s = sessions.get(item.id); if (!s) return;
   if (me === s) { await s.calls.leave(); s.calls.clear(); show1(home); renderCall(); } else s.calls.clear();
@@ -427,7 +429,8 @@ async function deleteIdentity(s) {
 // Main screen
 const sideAt = {}; // how far down each tab has been scrolled
 let tab = 'chats', shownSide = ''; // what the side shows: chats, calendar or plans
-const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, convName, form, field, saveAs, go, render, avatar });
+const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, convName, form, field, saveAs, go, render, avatar, get pays() { return pays; } });
+const pays = makePay({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, form, copy, SITE, render: () => render(), settled: (c, d) => plans.settled(c, d) });
 const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), ask, toast, form, field, saveAs, copy, ends, SITE, until: () => me.item?.until });
 // Someone opened a link to a file. It has connections of its own, so nothing ties it to an account on this device.
 function openDrop(link, asSheet) {
@@ -780,7 +783,7 @@ function recordingBar() {
   return h('div', { class: 'compose recording' }, icon('Delete recording', drawn(ICONS.bin), () => { dropVoice(); render(); }), h('span', { class: 'grow', role: 'status' }, r.ended ? `Stopped at ${MAX_VOICE / 60} minutes` : 'Recording'), h('time', {}, clock(Math.floor(r.seconds()))), h('button', { class: 'btn primary send', type: 'button', 'aria-label': 'Send voice message', title: 'Send voice message', onclick: send }, drawn(ICONS.send)));
 }
 // Web addresses in a message can be tapped, once you've accepted the conversation. SendBloc's own links open right here.
-const linked = text => findLinks(text).map(x => typeof x === 'string' ? x : h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', onclick: e => { const u = new URL(x.url); if (u.origin === new URL(SITE).origin && /^\/app\/?$/.test(u.pathname) && (parseDrop(u.hash) || C.parseJoin(u.hash) || /^#add=/.test(u.hash)) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); followLink(u.hash); } } }, x.text));
+const linked = text => findLinks(text).map(x => typeof x === 'string' ? x : h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', onclick: e => { const u = new URL(x.url); if (u.origin === new URL(SITE).origin && /^\/app\/?$/.test(u.pathname) && (parseDrop(u.hash) || C.parseJoin(u.hash) || wantsPay(u.hash) || /^#add=/.test(u.hash)) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); followLink(u.hash); } } }, x.text));
 function conversation() {
   const id = view, c = chat.convs[id], group = id.startsWith('g:');
   const send = async () => {
@@ -795,7 +798,7 @@ function conversation() {
     if (m.notice || m.deleted) return [day, h('p', { class: 'notice' }, m.notice ? noticeText(m.notice) : deletedText(m))];
     const mine = m.from === chat.me.pub, next = !fresh && prev.from === m.from && !prev.notice && !prev.deleted && m.ts - prev.ts < 5 * 60000; // follows on from the one above
     return [day, h('div', { class: 'msg' + (mine ? ' mine' : '') + (next ? ' next' : ''), 'data-id': m.from + m.id },
-    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : m.file ? fileBubble(m) : h('p', { dir: 'auto' }, c.state === 'request' ? m.text : linked(m.text)), reactions(m),
+    group && !mine && !next && h('span', { class: 'who' }, personName(m.from)), m.re && quoted(m), m.card ? plans.card(m) : m.pay && pays.can(id) ? pays.card(m) : m.file ? fileBubble(m) : h('p', { dir: 'auto' }, c.state === 'request' ? m.text : linked(m.text)), reactions(m),
     h('span', { class: 'meta' }, m.status === 'failed' ? h('button', { type: 'button', class: 'retry', onclick: () => chat.deliver(m) }, `Not sent. ${m.error || ''} Tap to retry`) : m.status === 'sending' ? 'Sending…' : [m.x && drawn(ICONS.timer, 13), m.ed && 'Edited · ', hour(m.ts), mine && ticks(receipt(m))], h('button', { type: 'button', class: 'more', 'aria-label': 'Message options', title: 'Message options', onclick: () => openSheet(() => messageMenu(m)) }, drawn(ICONS.dots, 16))))]; };
   const forget = label => btn(label, async () => { await chat.secrets.remove(id); view = null; render(); }, c.state === 'request' ? 'danger' : '');
   const compose = secret && c.state === 'asking' ? h('div', { class: 'request' }, h('p', { role: 'status' }, `Waiting for ${convName(id)} to accept. They need the latest version of SendBloc. You can start writing once they do.`), forget('Cancel'))
@@ -1074,7 +1077,7 @@ function settingsTab() {
   return h('div', { class: 'tab-page' },
     h('button', { type: 'button', class: 'profile', 'aria-label': 'Edit profile', 'data-focus': 'profile', onclick: () => openSheet(picture) }, avatar(chat.me.pub), h('span', { class: 'grow' }, h('b', {}, handle(chat.me.pub) || 'Add your name'), h('small', {}, chat.username ? short(chat.me.pub) : 'Choose a username and picture')), drawn(ICONS.next, 16)),
     cells(cell(ICONS.qr, 'blue', 'Share my code', () => openSheet(share)), cell(ICONS.people, 'violet', 'Your identities', () => openSheet(identities), sessions.size > 1 ? String(sessions.size) : ''), !main && cell(ICONS.pen, 'orange', me.item.kind === 'alias' ? 'This alias' : 'This temporary identity', () => openSheet(thisIdentity), labelOf(me))),
-    cells(cell(ICONS.link, 'violet', 'Links and codes to print', () => openSheet(links)), cell(ICONS.file, 'blue', 'Files sent with a link', drops.list)),
+    cells(cell(ICONS.link, 'violet', 'Links and codes to print', () => openSheet(links)), cell(ICONS.file, 'blue', 'Files sent with a link', drops.list), payOn() && cell(ICONS.money, 'green', 'Test payments', () => openSheet(pays.wallet), 'Play money')),
     main && cells(cell(ICONS.bell, 'red', 'Notifications', () => openSheet(alertSettings), canAlert ? alertsOn() ? 'On' : 'Off' : ''), cell(ICONS.hand, 'green', 'Calls and privacy', () => openSheet(privacySettings), blocked ? blocked + ' blocked' : ''), cell(ICONS.half, 'gray', 'Appearance', () => openSheet(appearance), { light: 'Light', dark: 'Dark' }[localStorage.theme] || 'Automatic')),
     cells(main && cell(ICONS.key, 'orange', 'Sign-in and 12 words', () => openSheet(signIn)), me.item?.kind !== 'temporary' && cell(ICONS.save, 'green', 'Backup', () => openSheet(backupSheet), !main ? '' : localStorage.backupAt ? new Date(+localStorage.backupAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'None yet'), main && cell(ICONS.phone2, 'gray', 'Use another device', () => openSheet(otherDevice)), !main && blocked > 0 && cell(ICONS.hand, 'green', 'Calls and privacy', () => openSheet(privacySettings), blocked + ' blocked')),
     cells(cell(ICONS.lock, 'blue', 'How SendBloc protects you', () => openSheet(protects)), main && cell(ICONS.globe, 'gray', 'Relays', () => openSheet(relaySettings), `${up} connected`)),
@@ -1165,11 +1168,13 @@ onAlertClick(to => { const [key, conv] = (to || '').split('|'), s = sessions.get
 addEventListener('focus', clearAlerts);
 if (!isExtension && location.pathname.startsWith('/app')) navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
 
+let showPay = false; // opened with the link to test payments, before signing in
 const invitedBy = hash => hash.match(/^#add=([\w.@&=-]{5,160})$/)?.[1];
 function followLink(hash) {
   if (typeof hash !== 'string') hash = location.hash; // also called by the browser when the address changes
   if (chat && hash === '#scan') { history.replaceState(history.state, '', location.pathname); scan(); return; }
   const file = parseDrop(hash); if (file) { if (!chat) return openDrop(file); history.replaceState(history.state, '', location.pathname); return openDrop(file, true); }
+  if (wantsPay(hash) && !isExtension) { localStorage.testPay = '1'; history.replaceState(history.state, '', location.pathname); if (chat) { render(); openSheet(pays.wallet); } else showPay = true; return; }
   const join = C.parseJoin(hash), link = join || invitedBy(hash);
   if (!chat) { if (link && !hasVault() && document.querySelector('.gate')) welcome(); return; }
   if (!link && /^#(add|join|drop)=/.test(hash)) { history.replaceState(history.state, '', location.pathname); return toast('That link is damaged or incomplete. Ask for it again.'); }
@@ -1184,6 +1189,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) for 
 
 (async () => {
   const file = parseDrop(location.hash); if (file) return openDrop(file);
+  if (wantsPay(location.hash)) followLink();
   passkeys = await canPasskey();
   const wantsGuest = location.hash === '#guest'; // the homepage button
   if (wantsGuest) history.replaceState(history.state, '', location.pathname);

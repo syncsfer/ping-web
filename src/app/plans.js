@@ -1,6 +1,7 @@
 // The screens for shared plans: cards in the chat, the pinned strip above it, their sheets, and the Calendar and Plans tabs.
 // Names people gave their contacts are private, so the text that goes out with a card never contains any.
 import { amountBox, example } from './amount.js';
+import { UNIT } from './pay.js';
 import { balances, byDay, debts, decimals, money, newKey, newOption, readKey, readMoney, REMIND, shares, startOf, googleUrl, toIcs } from './boards.js';
 
 const KINDS = { l: 'Checklist', p: 'Poll', e: 'Event', b: 'Expense', s: 'Payment' };
@@ -116,8 +117,8 @@ export function makePlans(ui) {
   const showMoney = conv => live(() => {
     const b = board(conv), owed = debts(b).sort((x, y) => [y.f, y.o].includes(me()) - [x.f, x.o].includes(me())), all = [...b.bills, ...b.pays].sort((x, y) => y.at - x.at);
     return { title: 'Expenses', cards: 1, body: [h('p', { class: 'standing' }, standing(b) || 'No expenses yet.'),
-      owed.map(d => h('div', { class: 'line' }, h('span', { class: 'grow' }, debtText(d) + ' ', h('b', {}, money(d.a, d.c))), [d.f, d.o].includes(me()) && btn(d.f === me() ? 'I paid' : 'I got it', () => settle(conv, d), 'small'))),
-      btn('Add an expense', () => newBill(conv), 'primary'), h('p', { class: 'muted' }, 'SendBloc keeps count. It doesn’t move any money.'),
+      owed.map(d => h('div', { class: 'line' }, h('span', { class: 'grow' }, debtText(d) + ' ', h('b', {}, money(d.a, d.c))), d.f === me() && d.c === 'USD' && ui.pays.can(d.o) && btn('Pay (test)', () => ui.pays.send(d.o, { a: d.a * UNIT, debt: { conv, d } }), 'small'), [d.f, d.o].includes(me()) && btn(d.f === me() ? 'I paid' : 'I got it', () => settle(conv, d), 'small'))),
+      btn('Add an expense', () => newBill(conv), 'primary'), h('p', { class: 'muted' }, 'SendBloc keeps count. It doesn’t move any money.' + (ui.pays.on() ? ' Test payments use play money, but they do mark expenses as paid.' : '')),
       all.length > 0 && [h('h3', {}, 'History'), h('div', { class: 'plan-rows' }, all.map(x => line(ICONS.money, x.t || `${personName(x.f)} paid ${x.o === me() ? 'you' : personName(x.o)}`, x.t ? `${x.p === me() ? 'You' : personName(x.p)} paid · ${!Array.isArray(x.s) ? 'custom split' : x.s.length === 1 ? 'for 1 person' : `split ${x.s.length} ways`}` : 'Payment', () => show(conv, x.key), h('b', {}, money(x.a, x.c)))))]] };
   });
   const showBill = (conv, key) => live(() => {
@@ -174,7 +175,12 @@ export function makePlans(ui) {
         b.lists.filter(l => !l.items.length || l.done < l.items.length).map(l => chip(ICONS.list, `${l.title} ${l.done}/${l.items.length}`, () => show(conv, l.key))), owe && chip(ICONS.money, owe, () => showMoney(conv)), chip(ICONS.down, 'All plans', () => this.sheet(conv)));
     },
     sheet(conv) { live(() => { const all = rows(conv, true); return { title: 'Plans', cards: 1, body: [all.length ? h('div', { class: 'plan-rows' }, all) : h('p', { class: 'muted' }, 'Nothing planned here yet.'), btn('Calendar', () => showCalendar(conv)), h('h3', {}, 'Add'), tiles(tools(conv))] }; }); },
-    add(conv, file) { openSheet(() => ({ title: 'Add', body: [tiles([['Photo or file', ICONS.clip, () => { closeSheet(); file(); }], ...tools(conv)]), h('p', { class: 'muted' }, 'Everyone in this chat sees plans and can take part. They’re end-to-end encrypted, like your messages.')] })); },
+    add(conv, file) { openSheet(() => ({ title: 'Add', body: [tiles([['Photo or file', ICONS.clip, () => { closeSheet(); file(); }], ...tools(conv), ...ui.pays.tools(conv)]), h('p', { class: 'muted' }, 'Everyone in this chat sees plans and can take part. They’re end-to-end encrypted, like your messages.')] })); },
+    // After a debt was paid with a test payment, unless it has changed meanwhile
+    async settled(chat, { conv, d }) {
+      if (!chat.convs[conv] || !debts(chat.boards.view(conv)).some(x => ['f', 'o', 'a', 'c'].every(k => x[k] === d[k]))) return;
+      const key = newKey(chat.me.pub, 's'); await chat.boards.set(conv, [[key, 'i', { f: d.f, o: d.o, a: d.a, c: d.c }]]); await chat.send(conv, `Payment recorded: ${money(d.a, d.c)}`, { card: key });
+    },
     // In place of the message that announced it
     card(m) {
       const conv = m.conv, kind = readKey(m.card).kind, x = can(conv) && find(conv, m.card);

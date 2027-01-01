@@ -23,9 +23,9 @@ const steps = {
   },
   async 'a payment the network keeps refusing for a reason we don’t know doesn’t block others for good'() {
     for (const why of ['not today', 'unknown error', 'nonce already used']) {
-    const d = device(), q = await d.quote(shop, 1e6); net.answer = m => m === 'eth_sendRawTransaction' ? no(why) : null; d.later = () => {};
-    assert.equal(await d.pay(null, q), 'waiting'); assert.equal(await d.finish(), 'waiting'); d.chat.store.set('paying-real', { ...slot(d), at: Date.now() - 3600000 });
-    await assert.rejects(d.finish(), /Nothing was sent/); assert.ok(!slot(d)); net.answer = null; const q2 = await d.quote(shop, 1e6); assert.equal(q2.nonce, q.nonce);
+      const d = device(), q = await d.quote(shop, 1e6); let says = 'not today'; net.answer = m => m === 'eth_sendRawTransaction' ? no(says) : null; d.later = () => {};
+      assert.equal(await d.pay(null, q), 'waiting'); assert.equal(await d.finish(), 'waiting'); d.chat.store.set('paying-real', { ...slot(d), at: Date.now() - 3600000 }); says = why;
+      await assert.rejects(d.finish(), /Nothing was sent/); assert.ok(!slot(d)); net.answer = null; const q2 = await d.quote(shop, 1e6); assert.equal(q2.nonce, q.nonce);
     }
   },
   async 'a window that was closed by another one leaves the payment to that one'() {
@@ -38,6 +38,10 @@ const steps = {
     const d = device(); await d.pay(bob.pub, await d.quote(bob.pay.address, 1e6)); const pay = d.chat.said[0].pay, b = device(bob), first = got(pay), list = b.chat.msgs[me.pub] = [first];
     b.check(first); await until(() => first.pay.ok); assert.equal(first.pay.ok, 1); list.length = 0; const again = got({ ...pay, id: 'ab'.repeat(8) }); list.push(again); b.check(again); await until(() => again.pay.ok); assert.equal(again.pay.ok, -1);
     const c = device(bob, b.chat.store), third = got(pay, { id: first.id }); c.chat.msgs[me.pub] = [third]; c.check(third); await until(() => third.pay.ok); assert.equal(third.pay.ok, 1); // the same message is still fine
+  },
+  async 'a payment the network couldn’t find at first is looked up again'() {
+    const d = device(); await d.pay(bob.pub, await d.quote(bob.pay.address, 1e6)); const b = device(bob), m = got(d.chat.said[0].pay, { ts: Date.now() - 3600000 }); b.chat.msgs[me.pub] = [m];
+    net.hide = 1; b.check(m); await until(() => m.pay.ok); assert.notEqual(m.pay.ok, 1); await until(() => b.looked[m.from + m.id] !== 'now'); b.looked = {}; b.check(m); await until(() => m.pay.ok === 1);
   },
   async 'messages cleared while a payment is being checked don’t come back'() {
     const d = device(); await d.pay(bob.pub, await d.quote(bob.pay.address, 1e6)); const b = device(bob), m = got(d.chat.said[0].pay); b.chat.msgs[me.pub] = [m]; b.check(m); delete b.chat.msgs[me.pub]; await until(() => m.pay.ok); await new Promise(r => setTimeout(r, 50)); assert.ok(!b.chat.store.has('m:' + me.pub + m.id));

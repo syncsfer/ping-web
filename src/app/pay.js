@@ -103,7 +103,7 @@ export class Pay {
   // Everything paid and received that this device knows of, newest first
   history() {
     const me = this.chat.me.pub, l = Object.values(this.chat.msgs).flat().filter(m => m.pay?.k === 'sent' && this.is(m.pay) && !m.deleted);
-    for (const m of l) if (m.from !== me && !m.pay.ok) this.check(m);
+    for (const m of l) if (m.from !== me) this.check(m);
     return [...l.filter(m => m.from === me || m.pay.ok === 1).map(m => ({ at: m.ts, a: m.pay.a, tx: m.pay.tx, who: m.conv, in: m.from !== me })), ...this.moves || []].sort((x, y) => y.at - x.at);
   } // rounded down
   // What the last message from this person gave as their address
@@ -149,7 +149,7 @@ export class Pay {
   }
   // Keeps trying in the background, and says how it ended
   later() { clearTimeout(this.timer); this.timer = setTimeout(() => this.chat.stopped || this.keepOn(), 20000); }
-  keepOn() { return this.finish().then(r => { if (r === 'waiting') this.later(); else this.onEnd?.(null); }, e => this.onEnd?.(e)); }
+  keepOn() { clearTimeout(this.timer); return this.finish().then(r => { if (r === 'waiting') this.later(); else this.onEnd?.(null); }, e => this.onEnd?.(e)); }
   pending() { return this.chat.db.get(this.net.slot); }
   // Resolves to 'paid', or 'waiting' if the network hasn't answered yet. Throws if the payment won't happen.
   finish() { return this.busy ||= this.follow().finally(() => { this.busy = null; this.chat.onChange(); }); }
@@ -184,10 +184,10 @@ export class Pay {
   // Looks a payment up on the network instead of believing the message: it must have worked, be to us, be for that amount,
   // come from the sender, and not have been counted already.
   check(m) {
-    const key = m.from + m.id, last = this.looked[key]; if (m.pay.ok || last === 'now' || Date.now() - last < 15000) return; this.looked[key] = 'now';
+    const key = m.from + m.id, last = this.looked[key]; if (m.pay.ok === 1 || m.pay.ok === -1 || last === 'now' || Date.now() - last < 15000) return; this.looked[key] = 'now';
     (async () => {
       const { tx, a, sig } = m.pay; await this.right(); const r = await this.call('eth_getTransactionReceipt', tx);
-      if (!r) { if (Date.now() - m.ts > 600000) m.pay.ok = -1; return; }
+      if (!r) { if (Date.now() - m.ts > 600000) m.pay.ok = -2; return; } // not final, as the network may be behind or no longer list old ones
       const from = C.signerOf(claim(this.net, tx, m.from), sig), log = BigInt(r.status) === 1n && from && r.logs.find(l => l.address.toLowerCase() === USDC && l.topics[0] === MOVED && l.topics[1] === '0x' + word(from) && l.topics[2] === '0x' + word(this.me.address) && BigInt(l.data) === BigInt(a));
       const known = 'got-' + this.net.key + tx, was = await this.chat.db.get(known); // kept apart from the messages, which can be removed
       const again = was && was !== key || Object.values(this.chat.msgs).flat().some(x => x !== m && x.pay?.tx === tx && x.pay.ok === 1);

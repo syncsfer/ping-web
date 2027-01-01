@@ -138,7 +138,7 @@ function makeKind(ui, net) {
       if (p.k === 'addr') return box(mine ? 'You shared your payment address' : `${name} shared a payment address`, `${p.to.slice(0, 8)}…${p.to.slice(-6)} · ${net.real ? T.tag : T.money}`, !mine && on && btn(T.send, () => send(conv), 'small'));
       if (p.k === 'ask') { const done = own.paid(m); return box(mine ? `You asked for ${usd(p.a)}` : `${name} asks for ${usd(p.a)}`, net.real ? (done ? 'Paid · ' : '') + T.tag : done ? 'Paid · test money' : 'Test money, not real', !mine && !done && on && (own.busy ? h('p', { class: 'muted', role: 'status' }, 'A payment is on its way…') : btn(`Send ${usd(p.a)}`, () => send(conv, { a: p.a, id: p.id, to: p.to }), 'small'))); }
       if (!mine) own.check(m);
-      return box(mine ? `You sent ${usd(p.a)}` : p.ok === 1 ? `You received ${usd(p.a)}` : p.ok ? 'This payment isn’t real' : `Checking a payment of ${usd(p.a)}…`, mine || p.ok === 1 ? T.tag + ' · final' : p.ok ? 'The network has no such payment from them to you.' : 'Looking it up on the network', out('See it on the network', net.site + p.tx, 'small'));
+      return box(mine ? `You sent ${usd(p.a)}` : p.ok === 1 ? `You received ${usd(p.a)}` : p.ok === -2 ? 'This payment wasn’t found' : p.ok ? 'This payment isn’t real' : `Checking a payment of ${usd(p.a)}…`, mine || p.ok === 1 ? T.tag + ' · final' : p.ok ? 'The network has no such payment from them to you.' : 'Looking it up on the network', out('See it on the network', net.site + p.tx, 'small'));
     },
   };
 }

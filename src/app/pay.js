@@ -185,7 +185,7 @@ export class Pay {
       const from = C.signerOf(claim(this.net, tx, m.from), sig), log = BigInt(r.status) === 1n && from && r.logs.find(l => l.address.toLowerCase() === USDC && l.topics[0] === MOVED && l.topics[1] === '0x' + word(from) && l.topics[2] === '0x' + word(this.me.address) && BigInt(l.data) === BigInt(a));
       const known = 'got-' + this.net.key + tx, was = await this.chat.db.get(known); // kept apart from the messages, which can be removed
       const again = was && was !== key || Object.values(this.chat.msgs).flat().some(x => x !== m && x.pay?.tx === tx && x.pay.ok === 1);
-      m.pay.ok = log && !again ? 1 : -1; if (m.pay.ok === 1) await this.chat.db.put(known, key); this.lookedAt = 0; if (!m.deleted) await this.chat.db.put('m:' + key, m);
+      m.pay.ok = log && !again ? 1 : -1; if (m.pay.ok === 1) await this.chat.db.put(known, key); this.lookedAt = 0; if (!m.deleted && this.chat.msgs[m.conv]?.includes(m)) await this.chat.db.put('m:' + key, m);
     })().catch(() => {}).finally(() => { this.looked[key] = Date.now(); this.chat.onChange(); if (!m.pay.ok && !this.chat.stopped) setTimeout(() => this.chat.onChange(), 15500); });
   }
 }

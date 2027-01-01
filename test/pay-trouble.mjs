@@ -37,6 +37,9 @@ const steps = {
     b.check(first); await until(() => first.pay.ok); assert.equal(first.pay.ok, 1); list.length = 0; const again = got({ ...pay, id: 'ab'.repeat(8) }); list.push(again); b.check(again); await until(() => again.pay.ok); assert.equal(again.pay.ok, -1);
     const c = device(bob, b.chat.store), third = got(pay, { id: first.id }); c.chat.msgs[me.pub] = [third]; c.check(third); await until(() => third.pay.ok); assert.equal(third.pay.ok, 1); // the same message is still fine
   },
+  async 'messages cleared while a payment is being checked don’t come back'() {
+    const d = device(); await d.pay(bob.pub, await d.quote(bob.pay.address, 1e6)); const b = device(bob), m = got(d.chat.said[0].pay); b.chat.msgs[me.pub] = [m]; b.check(m); delete b.chat.msgs[me.pub]; await until(() => m.pay.ok); await new Promise(r => setTimeout(r, 50)); assert.ok(!b.chat.store.has('m:' + me.pub + m.id));
+  },
 };
 let failed = 0, n = 0; for (const [name, run] of Object.entries(steps)) { if (++n !== only && only) continue; reset(); try { await run(); console.log('ok  ' + name); } catch (e) { failed++; console.log(`FAILED ${n} ${name}\n   `, e.stack.split('\n').slice(0, 4).join('\n    ')); } }
 console.log(failed ? 'PAY TROUBLE FAILED' : 'PAY TROUBLE PASSED'); process.exit(failed ? 1 : 0);

@@ -695,8 +695,8 @@ export class Chat {
     if (this.isAdmin(conv)) await this.changeGroup(conv, { members: stay });
     else if (who === was && pass?.to === this.me.pub) await this.changeGroup(conv, { members: stay, h: [...c.g.h, { to: pass.to, z: String(pass.z) }] });
   }
-  async leaveGroup(conv) {
-    const c = this.convs[conv], me = this.me.pub, others = c.members.filter(p => p !== me && !c.gone?.includes(p));
+  async leaveGroup(conv, quiet) { // quiet: only our own devices hear about it
+    const c = this.convs[conv], me = this.me.pub, others = quiet ? [] : c.members.filter(p => p !== me && !c.gone?.includes(p));
     if (c.g && c.state !== 'left' && c.state !== 'joining') {
       const body = { g: C.packGroup(c.g), leave: 1 };
       if (this.isAdmin(conv) && others.length) body.hand = C.handOver(this.me, c.g, others[0]);
@@ -852,7 +852,12 @@ export class Chat {
     for (const m of this.msgs[conv] || []) { await this.db.del('m:' + m.from + m.id); if (m.file) { m.deleted = true; await this.db.delFile(m.from + m.id); } }
     delete this.msgs[conv];
   }
-  async block(conv) { for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id); if (conv.startsWith('g:')) await this.leaveGroup(conv); await this.clear(conv); await this.boards.drop(conv); await this.boards.forget(conv); this.early = this.early.filter(e => e.from !== conv); await this.update(conv, { state: 'blocked', unread: 0 }); if (this.wakeSent[conv]) this.onWakeLeak?.(); }
+  async block(conv) {
+    // Strangers who added us to a group aren't told anything. For a person it's set first, so nothing they send meanwhile gets through.
+    if (conv.startsWith('g:')) await this.leaveGroup(conv, this.convs[conv].state === 'request'); else this.convs[conv].state = 'blocked';
+    for (const [id] of this.secrets.with(conv)) await this.secrets.remove(id);
+    await this.clear(conv); await this.boards.drop(conv); await this.boards.forget(conv); this.early = this.early.filter(e => e.from !== conv); await this.update(conv, { state: 'blocked', unread: 0 }); if (this.wakeSent[conv]) this.onWakeLeak?.();
+  }
   async erase() { this.stop(); await this.queue; await this.db.destroy(); }
 }
 function validGroup(g) {

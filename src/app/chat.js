@@ -42,6 +42,8 @@ export class Chat {
     this.wiped = {};    // sender + message id -> when it was deleted, in case the message itself turns up later
     this.kems = {};     // person -> their quantum-safe key, which never changes
     this.kemAsked = {}; // person -> when we last looked for it, and that search
+    this.bare = {};     // person -> when they last wrote with the older lock alone, so they haven't found our key
+    this.bareSent = {}; // person -> when we last sent it to them inside a message
     this.card = 0;      // when relays were last given ours
     this.rooms = {};    // group call id -> who we've heard is in it
     this.watching = new Set(); // mailboxes we've asked for; a relay can't send anything else
@@ -123,7 +125,7 @@ export class Chat {
     try { await this.store(); this.full = false; } catch (e) { this.isFull(e); throw e; }
   }
   async store() {
-    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent, linkList: this.linkList, linksAt: this.linksAt });
+    await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, bare: this.bare, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent, linkList: this.linkList, linksAt: this.linksAt });
     if (this.side) return;
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
@@ -169,6 +171,7 @@ export class Chat {
     if (b.shut) { const c = this.convs[m.from]; if (!mine && c?.via && c.via === b.shut) { c.closed = 1; delete c.via; this.onChange(); } return; } // the link we came through is over
     if (!mine && this.convs[m.from]?.via) delete this.convs[m.from].via; // they've let us in
     if (mine || this.convs[m.from]?.state !== 'blocked') await this.takeAvatar(m.from, b.av);
+    if (!mine) await this.takeKem(m, C.isHybrid(ev));
     if (!mine && this.listening[m.from] && this.people().includes(m.from)) this.heard[m.from] = Math.max(this.heard[m.from] || 0, Math.min(m.ts, Date.now()));
     if (b.sec) return this.secrets.take(m, mine);
     if (b.read) return this.takeRead(m, mine);
@@ -498,14 +501,30 @@ export class Chat {
     if (p === this.me.pub) return this.me.kem.publicKey;
     if (this.kems[p]) return this.kems[p];
     let ask = this.kemAsked[p];
-    if (!ask || ask.at < now() - 300) {
+    if (!ask || ask.at < now() - 60) {
       ask = this.kemAsked[p] = { at: now() };
       ask.search = this.pool.find({ kinds: [1059], '#p': [C.cardBox(p)] }, ev => C.openCard(p, ev), everywhere(p)).then(async k => { if (k) { this.kems[p] = k; await this.db.put('kem:' + p, C.b64(k)); this.onChange(); } else if (!this.online) delete this.kemAsked[p]; }).catch(() => {});
     }
     await Promise.race([ask.search, new Promise(r => setTimeout(r, 5000))]);
     return this.kems[p];
   }
-  async seal(to, box, m) { return C.seal(this.me, to, box, m, await this.kemFor(to)); }
+  // Relays could hide key cards, or someone could bury one under junk, and messages would quietly stay on the older lock. So
+  // whoever writes to us with that lock alone gets our key inside our next message to them, where relays can't see it.
+  // Versions that don't know about this ignore it.
+  async takeKem({ from, ts, body }, hybrid) {
+    const known = this.people().includes(from);
+    if (known && !this.kems[from]) {
+      let k; try { k = C.unb64(body.kem); } catch {}
+      if (k && C.isKem(k)) { this.kems[from] = k; await this.db.put('kem:' + from, body.kem).catch(() => {}); this.onChange(); }
+      else if (hybrid && this.kemAsked[from]?.at < now() - 20) delete this.kemAsked[from]; // they do have a card, so look again
+    }
+    if (hybrid) delete this.bare[from]; else if (known || Object.keys(this.bare).length < 500) this.bare[from] = ts;
+  }
+  async seal(to, box, m) {
+    const kem = await this.kemFor(to), due = this.bare[to] && !(this.bareSent[to] > now() - 600) && JSON.stringify(m.body).length < 6000; // a longer one could get too big for some relays
+    if (due) { this.bareSent[to] = now(); m = { ...m, body: { ...m.body, kem: C.b64(this.me.kem.publicKey) } }; }
+    return C.seal(this.me, to, box, m, kem);
+  }
   // Stores the quick login copy again every 5 days, since relays may drop it. True once a relay has it.
   async keepQuick() {
     const q = this.side ? null : JSON.parse(localStorage.quick || 'null');

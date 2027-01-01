@@ -430,7 +430,7 @@ async function deleteIdentity(s) {
 const sideAt = {}; // how far down each tab has been scrolled
 let tab = 'chats', shownSide = ''; // what the side shows: chats, calendar or plans
 const plans = makePlans({ h, btn, icon, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, convName, form, field, saveAs, go, render, avatar, get pays() { return pays; } });
-const pays = makePay({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, form, copy, SITE, render: () => render(), settled: (c, d) => plans.settled(c, d), signIn: () => signIn(),
+const pays = makePay({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), closeSheet: () => closeSheet(), ask, toast, personName, form, copy, SITE, avatar, scan: () => scan(), qr: (cv, t) => QR.toCanvas(cv, t, { width: 240, margin: 2 }), cell: (...x) => cell(...x), goPay: () => { closeSheet(); go(null); tab = 'pay'; render(); }, render: () => render(), settled: (c, d) => plans.settled(c, d), signIn: () => signIn(),
   account: () => me !== home ? 'Real payments work only in your main account. Switch to it first.' : isGuest() ? 'Save your account first. A guest’s money would be lost with the browser’s data.' : '' });
 const drops = makeDrops({ h, btn, drawn, get ICONS() { return ICONS; }, get chat() { return chat; }, openSheet: b => openSheet(b), ask, toast, form, field, saveAs, copy, ends, SITE, until: () => me.item?.until });
 // Someone opened a link to a file. It has connections of its own, so nothing ties it to an account on this device.
@@ -456,6 +456,7 @@ function render() {
   due = false; if (!chat) return; settle();
   calls?.check();
   if (view && !chat.convs[view]) view = null;
+  if (tab === 'pay' && !pays.real()) tab = 'chats';
   const at = document.activeElement, held = !sheet?.open && at?.dataset?.focus, focused = ['text', 'find'].includes(at?.id) && at.id, sel = focused && [at.selectionStart, at.selectionEnd], side = me.key + tab;
   const list = document.querySelector('.messages'), top = list && list.dataset.conv === view && list.scrollHeight - list.scrollTop - list.clientHeight > 80 ? list.scrollTop : null; if (top !== null) holdFirst ||= 'scrolled';
   const next = h('div', { class: 'shell' + (view ? ' in-chat' : '') }, sidebar(side), view ? conversation() : h('main', { class: 'empty' }, h('div', {}, h('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }), h('h2', {}, 'Your messages'), h('p', {}, 'Choose a conversation or start a new one.'))));
@@ -476,7 +477,7 @@ function render() {
 }
 // A New Year greeting from December 31 to January 4, by this device's calendar, until it's closed. Nothing is sent to anyone.
 const newYear = () => { const d = new Date(), y = d.getMonth() === 11 && d.getDate() === 31 ? d.getFullYear() + 1 : d.getMonth() === 0 && d.getDate() < 5 ? d.getFullYear() : 0; return y && localStorage.greeted !== String(y) ? y : 0; };
-const TITLES = { chats: 'Chats', calendar: 'Calendar', plans: 'Plans', settings: 'Settings' };
+const TITLES = { pay: 'SendBloc Pay', chats: 'Chats', calendar: 'Calendar', plans: 'Plans', settings: 'Settings' };
 function sidebar(side) {
   const last = id => chat.msgs[id]?.at(-1), when = id => last(id)?.ts || chat.convs[id].at || 0;
   const ids = Object.keys(chat.convs).filter(i => !['blocked', 'opening'].includes(chat.convs[i].state) && !(chat.convs[i].state === 'left' && !chat.msgs[i]?.length)).sort((a, b) => when(b) - when(a));
@@ -491,7 +492,7 @@ function sidebar(side) {
       tab === 'chats' && icon('My QR code', drawn(ICONS.qr), () => openSheet(share)),
       tab === 'chats' ? icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat())) : tab === 'calendar' ? icon('New event', drawn(ICONS.plus), () => plans.newEvent()) : tab === 'plans' && icon('New plan', drawn(ICONS.plus), () => plans.newPlan()),
       h('span', { class: 'swap' }, h('button', { type: 'button', class: 'face', 'aria-label': 'Switch identity', title: 'Switch identity', onclick: () => openSheet(identities) }, avatar(chat.me.pub)), [...sessions.values()].some(s => s !== me && unreadOf(s.chat)) && h('i', { role: 'img', 'aria-label': 'New messages for another identity' }))),
-    tab !== 'chats' && h('div', { class: 'convs', 'data-key': side, onscroll }, tab === 'calendar' ? plans.calendarTab() : tab === 'plans' ? plans.plansTab() : settingsTab()),
+    tab !== 'chats' && h('div', { class: 'convs', 'data-key': side, onscroll }, tab === 'calendar' ? plans.calendarTab() : tab === 'plans' ? plans.plansTab() : tab === 'pay' ? pays.tab() : settingsTab()),
     ...(tab !== 'chats' ? [] : [newYear() > 0 && h('div', { class: 'guest cheer', role: 'note', 'aria-label': 'New Year greeting' }, h('span', { class: 'grow' }, h('b', {}, '🎉 Happy New Year from SendBloc!'), `Thank you for being here. Wishing you a safe, happy and private ${newYear()}.`), icon('Hide greeting', drawn(ICONS.close, 18), () => { localStorage.greeted = newYear(); render(); })),
     isGuest() && h('div', { class: 'guest' }, h('span', { class: 'grow' }, h('b', {}, 'You’re a guest'), 'Your chats are only in this browser. Save your account so you don’t lose them.'), btn('Save account', saveAccount)),
     me === home && canAlert && !isExtension && ids.length > 0 && (canPush ? !chat.waker && Notification.permission !== 'denied' && !localStorage.closedAsked && (Notification.permission === 'default' || alertsOn()) : Notification.permission === 'default' && !localStorage.alertsAsked) && h('div', { class: 'guest' }, h('span', { class: 'grow' }, canPush ? 'Get alerts for messages and calls, even when SendBloc is closed? Your browser’s maker can see that an alert was sent, but not what it’s about.' : 'Get an alert when a message arrives?'),
@@ -510,7 +511,7 @@ function sidebar(side) {
 function tabs() {
   const unread = unreadOf(chat);
   const one = (id, name, path) => h('button', { type: 'button', 'aria-label': name, 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, drawn(path, 24), h('span', {}, name), id === 'chats' && tab !== id && unread > 0 && h('i', { class: 'count' }, String(unread)));
-  return h('nav', { class: 'tabs', 'aria-label': 'Main' }, one('chats', 'Chats', ICONS.chats), one('calendar', 'Calendar', ICONS.calendar), one('plans', 'Plans', ICONS.list), one('settings', 'Settings', ICONS.gear));
+  return h('nav', { class: 'tabs', 'aria-label': 'Main' }, one('chats', 'Chats', ICONS.chats), pays.real() && one('pay', 'Pay', ICONS.money), one('calendar', 'Calendar', ICONS.calendar), one('plans', 'Plans', ICONS.list), one('settings', 'Settings', ICONS.gear));
 }
 // Show the new chat before saving, so nothing typed can go to the previous one.
 async function go(id) {
@@ -561,7 +562,7 @@ function noticeText({ kind, who, name, r, sec, v, d, h: at }) {
 const clock = s => (s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
 const PHONE = 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z', CAMERA = 'M4 6h10a2 2 0 0 1 2 2v2.2l4.4-2.9a.7.7 0 0 1 1.1.6v8.2a.7.7 0 0 1-1.1.6L16 13.800V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z';
 // Drawn by hand on a 24 by 24 grid
-const ICONS = { people: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0-6a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm0 8c-3.300 0-7 1.600-7 4.500V20h14v-2.500C16 14.600 12.300 13 9 13zm-5 5v-.5C4 16.300 6.500 15 9 15s5 1.300 5 2.500v.5zM16 11a4 4 0 0 0 0-8l-1 .1a6 6 0 0 1 0 7.800zm1.600 2.300A5.800 5.800 0 0 1 18 17.500V20h4v-2.500c0-2.100-2-3.500-4.400-4.200z', plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', back: 'M15.4 5.4 14 4l-8 8 8 8 1.400-1.400L8.800 12z', close: 'M6.400 5 5 6.400 10.600 12 5 17.600 6.400 19 12 13.400 17.600 19 19 17.600 13.400 12 19 6.400 17.600 5 12 10.600z', dots: 'M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+const ICONS = { scan: 'M3 3h6v2H5v4H3zm12 0h6v6h-2V5h-4zM3 15h2v4h4v2H3zm16 0h2v6h-6v-2h4zM7 11h10v2H7z', people: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0-6a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm0 8c-3.300 0-7 1.600-7 4.500V20h14v-2.500C16 14.600 12.300 13 9 13zm-5 5v-.5C4 16.300 6.500 15 9 15s5 1.300 5 2.500v.5zM16 11a4 4 0 0 0 0-8l-1 .1a6 6 0 0 1 0 7.800zm1.600 2.300A5.800 5.800 0 0 1 18 17.500V20h4v-2.500c0-2.100-2-3.500-4.400-4.200z', plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z', back: 'M15.4 5.4 14 4l-8 8 8 8 1.400-1.400L8.800 12z', close: 'M6.400 5 5 6.400 10.600 12 5 17.600 6.400 19 12 13.400 17.600 19 19 17.600 13.400 12 19 6.400 17.600 5 12 10.600z', dots: 'M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
   next: 'M9.300 6.200 8 7.500l4.500 4.500L8 16.500l1.300 1.300 5.800-5.800z', bell: 'M12 22a2.200 2.200 0 0 0 2.200-2H9.800A2.200 2.200 0 0 0 12 22zm6-6v-5a6 6 0 0 0-4.500-5.800V4.500a1.500 1.500 0 0 0-3 0v.7A6 6 0 0 0 6 11v5l-2 2v1h16v-1z', key: 'M14 3a7 7 0 0 0-6.700 9L3 16.300V21h4.700v-2.300H10v-2.300l1.600-1.600A7 7 0 1 0 14 3zm2.500 6.300a1.800 1.800 0 1 1 0-3.600 1.800 1.800 0 0 1 0 3.600z', hand: 'M12 2 4 5v6c0 5.100 3.400 9.700 8 11 4.600-1.300 8-5.900 8-11V5zm-1.200 14L7 12.200l1.400-1.400 2.400 2.400 4.800-4.800L17 9.800z', half: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2v14a7 7 0 0 1 0-14z', save: 'M5 20h14v-2H5zM19 9h-4V3H9v6H5l7 7z', phone2: 'M16 1H8a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2zm0 17H8V5h8z', globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm7 9h-3a16 16 0 0 0-1.300-6A8 8 0 0 1 19 11zm-7-7c.8 1.200 1.700 3.500 2 7h-4c.3-3.500 1.200-5.800 2-7zM9.300 5A16 16 0 0 0 8 11H5a8 8 0 0 1 4.300-6zM5 13h3a16 16 0 0 0 1.300 6A8 8 0 0 1 5 13zm7 7c-.8-1.200-1.700-3.500-2-7h4c-.3 3.500-1.200 5.800-2 7zm2.700-1a16 16 0 0 0 1.300-6h3a8 8 0 0 1-4.300 6z', info: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z', link: 'M4 12a3 3 0 0 1 3-3h4V7H7a5 5 0 0 0 0 10h4v-2H7a3 3 0 0 1-3-3zm4 1h8v-2H8zm9-6h-4v2h4a3 3 0 0 1 0 6h-4v2h4a5 5 0 0 0 0-10z', groups: 'M12 12a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zm0 2c-3 0-6 1.500-6 4v1h12v-1c0-2.500-3-4-6-4zM5 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zm14 0a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM5 13.500c-2.200 0-4 1-4 2.700V17h3.500c.3-1.300 1.200-2.400 2.500-3.200a7 7 0 0 0-2-.3zm14 0a7 7 0 0 0-2 .3c1.300.8 2.200 1.900 2.500 3.200H23v-.8c0-1.700-1.800-2.700-4-2.700z',
   down: 'M12 16.500 5 9.500l1.400-1.400 5.600 5.600 5.600-5.600L19 9.500z', send: 'M3.400 20.400 21.500 12 3.400 3.600 3.400 10.200 15 12 3.400 13.800z', search: 'M10 4a6 6 0 1 0 3.700 10.700l4.800 4.800 1.400-1.400-4.800-4.800A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z',
   lock: 'M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3z', timer: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm-1 2v5.400l3.800 2.300 1-1.600-2.800-1.700V7z',
@@ -954,9 +955,10 @@ async function scan() {
     const p = await navigator.permissions.query({ name: 'camera' }).catch(() => null);
     if (p?.state === 'prompt') { chrome.tabs.create({ url: 'index.html#scan' }); return; }
   }
-  const video = h('video', { class: 'scan', playsinline: true, 'aria-label': 'Camera view' }), note = h('p', { class: 'muted', role: 'status' }, 'Point the camera at a SendBloc QR code.');
+  const video = h('video', { class: 'scan', playsinline: true, 'aria-label': 'Camera view' }), note = h('p', { class: 'muted', role: 'status' }, pays.real() ? 'Point the camera at a SendBloc or payment QR code.' : 'Point the camera at a SendBloc QR code.');
   video.muted = true;
   const use = text => {
+    if (text) try { if (pays.scanned(text)) return true; } catch (e) { note.textContent = e.message; return false; }
     const join = text && C.parseJoin(text); if (join) { openSheet(() => joinSheet(join)); return true; }
     const code = text && C.fromCode(text);
     if (text && !code && C.parseInvite(text)) { openSheet(() => newChat(text)); toast('Code scanned'); return true; }

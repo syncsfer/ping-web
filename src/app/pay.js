@@ -24,6 +24,21 @@ const isId = s => typeof s === 'string' && /^[0-9a-f]{16,64}$/.test(s);
 // An address someone typed or pasted. If it has both small and capital letters, they must be right.
 export function readAddress(t) { t = String(t).trim(); const a = t.toLowerCase(); return isAddress(a) && (t === a || t.slice(2) === a.slice(2).toUpperCase() || t === C.spelled(a.slice(2))) ? a : null; }
 
+// What a payment QR code holds: just the address, or a request for an amount that other wallets can read too (EIP-681).
+export const payCode = (net, shown, a) => a ? `ethereum:${USDC}@${net.chain}/transfer?address=${shown}&uint256=${a}` : shown;
+// Reads one. Returns { to, a? }, or null if it isn't about a payment. Throws if it's for another network or another coin,
+// because money sent there would be lost.
+export function readCode(net, text) {
+  text = String(text).trim(); const plain = readAddress(text); if (plain) return { to: plain };
+  const m = text.match(/^ethereum:(?:pay-)?(0x[0-9a-fA-F]{40})(?:@(\d{1,20}))?(?:\/(\w+))?(?:\?(.*))?$/i); if (!m) { if (/^(0x[0-9a-f]{40}|ethereum:|bitcoin:|solana:|tron:|litecoin:)/i.test(text)) throw new Error('SendBloc can’t pay this code. It needs an address for USDC on Arc.'); return null; }
+  const [, target, chain, what, rest] = m, q = new URLSearchParams(rest || ''); if (chain && BigInt(chain) !== net.chain) throw new Error('This code is for another network. SendBloc pays only on Arc.');
+  if (!what) { const to = readAddress(target); if (!to || to === USDC || [...q.keys()].length) throw new Error('SendBloc can’t pay this code. It needs an address for USDC on Arc.'); return { to }; }
+  const to = readAddress(q.get('address') || ''), a = Number(q.get('uint256'));
+  if (what !== 'transfer' || target.toLowerCase() !== USDC || !chain || !to) throw new Error('This code asks for another coin. SendBloc pays only in USDC on Arc.');
+  if (q.has('uint256') && (!/^\d{1,15}$/.test(q.get('uint256')) || !isSum(a) || a % UNIT)) throw new Error('The amount in this code isn’t right.');
+  return q.has('uint256') ? { to, a } : { to };
+}
+
 // What a message about a payment can say: want (may I have your address?), addr (here it is), ask (please pay me) or sent.
 // Only these fields are kept, so a message can't claim to have been checked. Ones about real money are named apart, so that
 // a version that only knows test money can't mistake them for it.
@@ -79,7 +94,18 @@ export class Pay {
   call(...x) { return callOn(this.net)(...x); }
   async right() { if (BigInt(await this.call('eth_chainId')) !== this.net.chain) throw new Error(`This isn’t the ${this.net.real ? 'right' : 'test'} network, so nothing was sent.`); }
   is(p) { return !!p && !p.real === !this.net.real; } // about this kind of money
-  async balance() { await this.right(); return Number(BigInt(await this.call('eth_getBalance', this.me.address, 'latest')) / TINY); } // rounded down
+  async balance() { await this.right(); const a = Number(BigInt(await this.call('eth_getBalance', this.me.address, 'latest')) / TINY); this.have = a; return a; }
+  // For a screen that's drawn often: what we knew last, looked up again when that's getting old
+  refresh(every = 20000) {
+    if (this.looking || Date.now() - (this.lookedAt || 0) < every) return; this.looking = true;
+    Promise.all([this.balance(), this.chat.db.get('moves-' + this.net.key)]).then(([, l]) => { this.moves = l || []; this.trouble = ''; }, e => { this.trouble = e.message; }).finally(() => { this.looking = false; this.lookedAt = Date.now(); this.chat.onChange(); });
+  }
+  // Everything paid and received that this device knows of, newest first
+  history() {
+    const me = this.chat.me.pub, l = Object.values(this.chat.msgs).flat().filter(m => m.pay?.k === 'sent' && this.is(m.pay) && !m.deleted);
+    for (const m of l) if (m.from !== me && !m.pay.ok) this.check(m);
+    return [...l.filter(m => m.from === me || m.pay.ok === 1).map(m => ({ at: m.ts, a: m.pay.a, tx: m.pay.tx, who: m.conv, in: m.from !== me })), ...this.moves || []].sort((x, y) => y.at - x.at);
+  } // rounded down
   // What the last message from this person gave as their address
   addressOf(conv) { return this.chat.msgs[conv]?.findLast(m => m.from === conv && !m.deleted && this.is(m.pay) && m.pay.to)?.pay.to || null; }
   // Whether a request has been paid: by us, or by them once it's been checked
@@ -141,8 +167,9 @@ export class Pay {
       if (!r) return 'waiting';
       if (BigInt(r.status) !== 1n) return await drop('The payment failed, and only the network’s fee was charged. The other address may be blocked.');
     } catch (e) { if (e.lost) return 'waiting'; throw e; }
-    if (!p.own && !this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
-    await this.chat.db.del(this.net.slot); if (p.debt) await this.onDebt?.(p.debt);
+    if (!p.conv) { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
+    else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
+    await this.chat.db.del(this.net.slot); this.lookedAt = 0; if (p.debt) await this.onDebt?.(p.debt);
     return 'paid';
   }
   // Looks a payment up on the network instead of believing the message: it must have worked, be to us, be for that amount,
@@ -154,7 +181,7 @@ export class Pay {
       if (!r) { if (Date.now() - m.ts > 600000) m.pay.ok = -1; return; }
       const from = C.signerOf(claim(this.net, tx, m.from), sig), log = BigInt(r.status) === 1n && from && r.logs.find(l => l.address.toLowerCase() === USDC && l.topics[0] === MOVED && l.topics[1] === '0x' + word(from) && l.topics[2] === '0x' + word(this.me.address) && BigInt(l.data) === BigInt(a));
       const again = Object.values(this.chat.msgs).flat().some(x => x !== m && x.pay?.tx === tx && x.pay.ok === 1);
-      m.pay.ok = log && !again ? 1 : -1; if (!m.deleted) await this.chat.db.put('m:' + key, m);
+      m.pay.ok = log && !again ? 1 : -1; this.lookedAt = 0; if (!m.deleted) await this.chat.db.put('m:' + key, m);
     })().catch(() => {}).finally(() => { this.looked[key] = Date.now(); this.chat.onChange(); if (!m.pay.ok && !this.chat.stopped) setTimeout(() => this.chat.onChange(), 15500); });
   }
 }

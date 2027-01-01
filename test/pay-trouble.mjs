@@ -32,6 +32,11 @@ const steps = {
     const e = device(me, d.chat.store); assert.equal(await e.finish(), 'paid'); assert.equal(e.chat.said.length, 1); assert.equal(net.sent.length, 1);
     const q2 = await e.quote(bob.pay.address, 1e6); e.chat.stopped = true; await assert.rejects(e.pay(bob.pub, q2)); assert.equal(net.sent.length, 1); assert.ok(!slot(e));
   },
+  async 'one payment can’t be shown as received twice, even after the first message about it is removed'() {
+    const d = device(); await d.pay(bob.pub, await d.quote(bob.pay.address, 1e6)); const pay = d.chat.said[0].pay, b = device(bob), first = got(pay), list = b.chat.msgs[me.pub] = [first];
+    b.check(first); await until(() => first.pay.ok); assert.equal(first.pay.ok, 1); list.length = 0; const again = got({ ...pay, id: 'ab'.repeat(8) }); list.push(again); b.check(again); await until(() => again.pay.ok); assert.equal(again.pay.ok, -1);
+    const c = device(bob, b.chat.store), third = got(pay, { id: first.id }); c.chat.msgs[me.pub] = [third]; c.check(third); await until(() => third.pay.ok); assert.equal(third.pay.ok, 1); // the same message is still fine
+  },
 };
 let failed = 0, n = 0; for (const [name, run] of Object.entries(steps)) { if (++n !== only && only) continue; reset(); try { await run(); console.log('ok  ' + name); } catch (e) { failed++; console.log(`FAILED ${n} ${name}\n   `, e.stack.split('\n').slice(0, 4).join('\n    ')); } }
 console.log(failed ? 'PAY TROUBLE FAILED' : 'PAY TROUBLE PASSED'); process.exit(failed ? 1 : 0);

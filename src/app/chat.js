@@ -599,7 +599,7 @@ export class Chat {
     this.post([this.me.pub, ...this.audience(conv)], { g: C.packGroup(c.g), end: 1 }); await this.eraseRoom(conv);
   }
   async takeEnd(g, m) {
-    const conv = 'g:' + g.id, c = this.convs[conv]; if (!C.roomEnd(g) || C.adminOf(c?.g && C.newerGroup(g, c.g) ? c.g : g) !== m.from) return;
+    const conv = 'g:' + g.id, c = this.convs[conv]; if (!C.roomEnd(g) || C.adminOf(c?.g && !C.newerGroup(c.g, g) ? c.g : g) !== m.from) return; // one that doesn't follow from ours proves nothing
     if (c) await this.eraseRoom(conv); else { this.wiped['room' + g.id] = now(); this.saveSoon(); }
   }
   async eraseRoom(conv) {

@@ -11,8 +11,8 @@ export const FAUCET = 'https://faucet.circle.com';
 export const REAL = !isExtension && (typeof __REAL__ === 'undefined' ? false : __REAL__);
 // The two never mix: each has its own chain, messages, signed words, stored payment and limits. Amounts are in millionths of
 // a dollar. most: for one payment to a person. day: for all of those in 24 hours.
-export const TEST = { key: 'test', wire: '', flag: 'testPay', hash: '#test-payments', chain: 5042002n, node: typeof __ARC__ === 'undefined' ? 'wss://rpc.testnet.arc.io' : __ARC__, site: 'https://explorer.testnet.arc.io/tx/', slot: 'paying', words: 'SendBloc test payment', most: 100_000_000, day: Infinity };
-export const ARC = { key: 'real', wire: 'arc:', flag: 'realPay', hash: '#payments', chain: 5042n, node: typeof __REAL__ === 'undefined' || !__REAL__ ? '' : typeof __ARC_REAL__ === 'undefined' ? 'wss://rpc.mainnet.arc.io' : __ARC_REAL__, site: 'https://explorer.arc.io/tx/', slot: 'paying-real', words: 'SendBloc payment', most: 20_000_000, day: 50_000_000, real: true };
+export const TEST = { key: 'test', wire: '', flag: 'testPay', chain: 5042002n, node: typeof __ARC__ === 'undefined' ? 'wss://rpc.testnet.arc.io' : __ARC__, site: 'https://explorer.testnet.arc.io/tx/', slot: 'paying', words: 'SendBloc test payment', most: 100_000_000, day: Infinity };
+export const ARC = { key: 'real', wire: 'arc:', flag: 'realPay', chain: 5042n, node: typeof __REAL__ === 'undefined' || !__REAL__ ? '' : typeof __ARC_REAL__ === 'undefined' ? 'wss://rpc.mainnet.arc.io' : __ARC_REAL__, site: 'https://explorer.arc.io/tx/', slot: 'paying-real', words: 'SendBloc payment', most: 20_000_000, day: 50_000_000, real: true };
 const USDC = '0x3600000000000000000000000000000000000000', MOVED = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'; // Transfer(address,address,uint256)
 export const UNIT = 10_000; // a cent
 const READ = 1_000_000_000, DAY = 86400000; // the largest amount believed in a message

@@ -264,7 +264,7 @@ export class Chat {
         delete this.missed[key]; this.moved(m, 0);
         const bytes = await F.download(this.pool, m.file, n => this.moved(m, n));
         if (m.deleted) throw new Error('It was deleted.');
-        await this.db.putFile(key, bytes); m.file.have = 1; await this.db.put('m:' + key, m);
+        await this.db.putFile(key, bytes); if (m.deleted) { await this.db.delFile(key); throw new Error('It was deleted.'); } m.file.have = 1; await this.db.put('m:' + key, m);
         return bytes;
       } catch (e) { this.missed[key] = e.message; throw e; }
       finally { delete this.moving[key]; if (!this.stopped) this.onChange(); }

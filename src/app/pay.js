@@ -172,7 +172,8 @@ export class Pay {
       if (!r) return 'waiting';
       if (BigInt(r.status) !== 1n) return await drop('The payment failed, and only the network’s fee was charged. The other address may be blocked.');
       if (this.chat.stopped) return 'waiting'; // another window has taken over, and finishes it
-      if (!p.conv) { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
+      // To an address, or someone who was blocked or removed meanwhile
+      if (this.chat.convs[p.conv]?.state !== 'ok') { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
       else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
       if (p.id) await this.chat.db.put(`gave-${this.net.key}${p.conv}${p.id}`, p.tx);
       await this.chat.db.del(this.net.slot); this.lookedAt = 0; if (p.debt) await this.onDebt?.(p.debt);

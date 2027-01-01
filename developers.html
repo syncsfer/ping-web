@@ -90,20 +90,17 @@ footer{max-width:780px;margin:0 auto;padding:32px 24px;border-top:1px solid var(
     <p>SendBloc has no message server, so there is no API key to apply for and no central API to call. Your program gets its own SendBloc wallet and is a user like any other. Messages are encrypted and opened where your program runs, by the same code as the app, and travel over the same independent relays.</p>
     <p>It's free. You need <a href="https://nodejs.org">Node.js</a> 22 or later on a computer or server that stays on.</p>
 
-    <h2>Download</h2>
-    <ul>
-      <li><a href="/sdk/sendbloc.mjs" download>sendbloc.mjs</a>: the library, in one file. It needs no other packages.</li>
-      <li><a href="/sdk/sendbloc.d.mts" download>sendbloc.d.mts</a>: types for TypeScript. Optional.</li>
-      <li><a href="/sdk/sendbloc-server.mjs" download>sendbloc-server.mjs</a>: for other programming languages. Put it in the same folder as the library.</li>
-    </ul>
-
-    <p>These files are free to use, change, and share, also in paid products, under the <a href="/sdk/LICENSE">MIT license</a>.</p>
+    <h2>Install</h2>
+    <pre tabindex="0"><code>npm install sendbloc</code></pre>
+    <p>It needs no other packages, and includes types for TypeScript and a small server for other programming languages. See it on <a href="https://www.npmjs.com/package/sendbloc">npm</a>.</p>
+    <p>Without npm, download <a href="/sdk/sendbloc.mjs" download>sendbloc.mjs</a> and, for other languages, <a href="/sdk/sendbloc-server.mjs" download>sendbloc-server.mjs</a> into one folder. Then write <code>'./sendbloc.mjs'</code> instead of <code>'sendbloc'</code>, and <code>node sendbloc-server.mjs</code> instead of <code>npx sendbloc</code>.</p>
+    <p>It’s free to use, change, and share, also in paid products, under the <a href="/sdk/LICENSE">MIT license</a>.</p>
 
     <h2>Start in JavaScript</h2>
     <p>Make a wallet for your program. Don't use your own, because whoever runs the program can read everything in it.</p>
-    <pre tabindex="0"><code>node -e "import('./sendbloc.mjs').then(s =&gt; console.log(s.SendBloc.newWallet()))" </code></pre>
+    <pre tabindex="0"><code>npx sendbloc new     # prints 12 words</code></pre>
     <p>Keep those 12 words in an environment variable called <code>SENDBLOC_WORDS</code>, not in your code. Then save this as <code>bot.mjs</code> and run <code>node bot.mjs</code>:</p>
-    <pre tabindex="0"><code>import { SendBloc } from './sendbloc.mjs';
+    <pre tabindex="0"><code>import { SendBloc } from 'sendbloc';
 
 const me = await SendBloc.open({ words: process.env.SENDBLOC_WORDS, username: 'helper', accept: true });
 console.log('Write to me:', me.code);
@@ -123,14 +120,14 @@ me.on('message', async m =&gt; {
     <table><tr><th>Call</th><th>What it does</th></tr><tr><td><code>send(to, text)</code></td><td><code>to</code> is a contact code, an invite link, or the <code>chat</code> of a message. It finishes once a relay has the message, and throws an error if that fails.</td></tr><tr><td><code>sendFile(to, { path })</code></td><td>Sends a file of up to 20 MB. You can also pass <code>{ name, bytes }</code>.</td></tr><tr><td><code>createGroup(name, people)</code></td><td>Starts a group of up to 20, counting your program.</td></tr><tr><td><code>chats()</code>, <code>messages(chat)</code></td><td>What it has stored.</td></tr><tr><td><code>accept(chat)</code>, <code>block(chat)</code>, <code>clear(chat)</code></td><td>Lets someone in, keeps them out, or removes the messages stored here.</td></tr><tr><td><code>close()</code></td><td>Finishes sending, saves, and disconnects.</td></tr></table>
 
     <h2>Other languages, over HTTP</h2>
-    <p><code>sendbloc-server.mjs</code> runs next to your program and speaks plain HTTP. It can only be reached from the same computer. Don't open it to the internet, because the messages are readable on that side.</p>
-    <pre tabindex="0"><code>node sendbloc-server.mjs new     # prints 12 words for a new wallet
+    <p><code>npx sendbloc</code> starts a small server that runs next to your program and speaks plain HTTP. It can only be reached from the same computer. Don't open it to the internet, because the messages are readable on that side.</p>
+    <pre tabindex="0"><code>npx sendbloc new     # prints 12 words for a new wallet
 
 export SENDBLOC_WORDS="your twelve words"
 export SENDBLOC_TOKEN="$(openssl rand -hex 24)"
 export SENDBLOC_WEBHOOK="http://127.0.0.1:9000"
 export SENDBLOC_ACCEPT=all
-node sendbloc-server.mjs</code></pre>
+npx sendbloc</code></pre>
     <p>Send the token with every request, as <code>Authorization: Bearer</code> followed by the token.</p>
     <table><tr><th>Request</th><th>What it does</th></tr><tr><td><code>GET /me</code></td><td>The code and link others use to write to it.</td></tr><tr><td><code>POST /messages</code></td><td>Sends <code>{"to", "text", "replyTo"}</code>. <code>replyTo</code> is optional.</td></tr><tr><td><code>GET /messages?chat=</code></td><td>The latest 100 messages of a chat. Add <code>&amp;after=</code> and a message id for the ones that follow it.</td></tr><tr><td><code>POST /files?to=&amp;name=</code></td><td>Sends the body of the request as a file.</td></tr><tr><td><code>GET /files?chat=&amp;message=</code></td><td>The file in a message.</td></tr><tr><td><code>POST /reactions</code></td><td><code>{"chat", "message", "emoji"}</code></td></tr><tr><td><code>GET /chats</code></td><td>Everyone it talks to.</td></tr><tr><td><code>POST /accept</code>, <code>POST /block</code></td><td><code>{"chat"}</code></td></tr></table>
     <p>New messages are sent to your webhook as JSON, with a signature so you know they're real. If your program doesn't answer with a 2xx status, it tries again for about four minutes. You can also set <code>SENDBLOC_USERNAME</code>, <code>SENDBLOC_FOLDER</code>, and <code>PORT</code>.</p>

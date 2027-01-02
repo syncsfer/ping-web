@@ -63,8 +63,9 @@ class Relay {
   retry() { if (!this.closed) { this.timer = setTimeout(() => this.connect(), this.wait * (0.7 + Math.random() * 0.6)); this.wait = Math.min(this.wait * 2, 60000); } }
   tell(m) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m)); }
   unsubscribe() { for (const id of this.pages.keys()) this.tell(['CLOSE', id]); this.round = {}; this.pages.clear(); this.pending = 0; }
-  subscribe() {
+  subscribe(ready) { // ready: the labels have been worked out, so they aren't waited for again
     if (!this.up) return;
+    const turn = this.turn = {}, wait = !ready && this.pool.prepare(this.url); if (wait) return void wait.then(() => { if (this.turn === turn && this.mine && !this.closed) this.subscribe(true); });
     this.unsubscribe(); this.started = Date.now();
     this.pool.filters(this.url).forEach(f => this.request(f, true));
   }
@@ -119,7 +120,7 @@ class Relay {
 }
 
 export class Pool {
-  constructor(hooks = {}) { Object.assign(this, { filters: () => [], onStatus() {}, onSynced() {}, onEvent() {}, relays: [] }, hooks); }
+  constructor(hooks = {}) { Object.assign(this, { filters: () => [], prepare() {}, onStatus() {}, onSynced() {}, onEvent() {}, relays: [] }, hooks); }
   // Starts listening at the relays of this id. Without one, relays are only connected to when they're needed.
   open(id) { this.id = id; for (const r of this.at(hears(id))) this.listen(r); }
   // Connections to these relays, made now if there aren't any.

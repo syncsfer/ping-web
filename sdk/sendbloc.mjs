@@ -2784,9 +2784,10 @@ if(!this.up||this.checking)return;let ws=this.ws;this.checking=!0;let ok=await t
 !1,!(ok||this.ws!==ws||this.closed)){ws.onclose=ws.onmessage=ws.onopen=null,ws.close(),this.up=!1,this.since=Date.now();for(let f of this.acks.values())f(!1,"di\
 sconnected");this.status(),this.wait=1e3,this.connect()}}retry(){this.closed||(this.timer=setTimeout(()=>this.connect(),this.wait*(.7+Math.random()*.6)),this.wait=
 Math.min(this.wait*2,6e4))}tell(m){this.ws?.readyState===1&&this.ws.send(JSON.stringify(m))}unsubscribe(){for(let id of this.pages.keys())this.tell(["CLOSE",id]);
-this.round={},this.pages.clear(),this.pending=0}subscribe(){this.up&&(this.unsubscribe(),this.started=Date.now(),this.pool.filters(this.url).forEach(f=>this.request(
-f,!0)))}request(filter,live,tries=0,again){let id=Math.random().toString(36).slice(2,12);this.pages.set(id,{filter,live,n:0,oldest:1/0,tries}),again||this.pending++,
-this.tell(["REQ",id,filter])}async ask(filter,sink,ms=8e3){for(let i=0;i<30&&!this.up&&!this.closed;i++)await new Promise(r=>setTimeout(r,200));return new Promise(
+this.round={},this.pages.clear(),this.pending=0}subscribe(ready){if(!this.up)return;let turn=this.turn={},wait4=!ready&&this.pool.prepare(this.url);if(wait4)return void wait4.
+then(()=>{this.turn===turn&&this.mine&&!this.closed&&this.subscribe(!0)});this.unsubscribe(),this.started=Date.now(),this.pool.filters(this.url).forEach(f=>this.
+request(f,!0))}request(filter,live,tries=0,again){let id=Math.random().toString(36).slice(2,12);this.pages.set(id,{filter,live,n:0,oldest:1/0,tries}),again||this.
+pending++,this.tell(["REQ",id,filter])}async ask(filter,sink,ms=8e3){for(let i=0;i<30&&!this.up&&!this.closed;i++)await new Promise(r=>setTimeout(r,200));return new Promise(
 done=>{if(!this.up)return done(!1);let id=Math.random().toString(36).slice(2,12),end=(ok=!0)=>{clearTimeout(t),this.asks.delete(id),this.tell(["CLOSE",id]),done(
 ok)},t=setTimeout(end,ms,!1);this.asks.set(id,{sink,end}),this.tell(["REQ",id,filter])})}handle([type,id,a,b]){let q=this.asks.get(id);if(q){type==="EVENT"?q.sink(
 a):(type==="EOSE"||type==="CLOSED")&&q.end();return}type==="OK"&&this.acks.get(id)?.(a,b);let p=this.pages.get(id);if(p){if(type==="EVENT")p.done||(p.n++,p.oldest=
@@ -2796,9 +2797,9 @@ until:p.oldest-(p.oldest===p.filter.until)},!1),p.live||(this.tell(["CLOSE",id])
 Math.min(4e3*2**p.tries,3e5))}}}publish(ev,ms=8e3){return new Promise(ok=>{if(!this.up)return ok({ok:!1,why:"not connected"});let end=(good,why)=>{clearTimeout(
 t),this.acks.delete(ev.id),ok({ok:good,why})},t=setTimeout(()=>{end(!1,"no answer"),this.check()},ms);this.acks.set(ev.id,end),this.tell(["EVENT",ev])})}async send(ev,ms,first=5e3){
 for(let i=0;i<first/100&&!this.up&&!this.closed;i++)await sleep(100);return this.publish(ev,ms)}get busy(){return this.acks.size>0||this.asks.size>0}close(){this.
-closed=!0,clearTimeout(this.timer),this.ws?.close()}},Pool=class{constructor(hooks={}){Object.assign(this,{filters:()=>[],onStatus(){},onSynced(){},onEvent(){},
-relays:[]},hooks)}open(id){this.id=id;for(let r of this.at(hears(id)))this.listen(r)}at(urls){return this.closed?[]:uniq(urls).map(u=>{let r=this.relays.find(r2=>r2.
-url===u);return r||this.relays.push(r=new Relay(u,this)),r.used=Date.now(),!r.up&&r.ws?.readyState===3&&r.wait>2e3&&(r.wait=1e3,r.connect()),r})}listen(r,extra){
+closed=!0,clearTimeout(this.timer),this.ws?.close()}},Pool=class{constructor(hooks={}){Object.assign(this,{filters:()=>[],prepare(){},onStatus(){},onSynced(){},
+onEvent(){},relays:[]},hooks)}open(id){this.id=id;for(let r of this.at(hears(id)))this.listen(r)}at(urls){return this.closed?[]:uniq(urls).map(u=>{let r=this.relays.
+find(r2=>r2.url===u);return r||this.relays.push(r=new Relay(u,this)),r.used=Date.now(),!r.up&&r.ws?.readyState===3&&r.wait>2e3&&(r.wait=1e3,r.connect()),r})}listen(r,extra){
 r.mine||(r.mine=!0,r.extra=extra,r.up&&r.subscribe())}get own(){let l=where(this.id);return this.relays.filter(r=>l.includes(r.url))}get up(){return this.relays.
 filter(r=>r.up&&(!this.id||r.mine&&!r.extra)).length}warm(ids){this.at(ids.flatMap(where))}resubscribe(){this.relays.forEach(r=>{r.mine&&r.subscribe()})}tend(){
 this.relays=this.relays.filter(r=>r.mine||r.busy||r.used>Date.now()-IDLE?!0:(r.close(),!1)),this.relays.forEach(r=>{r.up&&!(r.heard>Date.now()-9e4)&&r.check()}),
@@ -3129,103 +3130,106 @@ some(p=>p.t>Date.now()-DAY4*1e3)||delete this.rooms[k];for(let k in this.wiped)t
 "board:")&&this.boards.load(k.slice(6),v);for(let[k,v]of all)k.startsWith("drop:")&&this.drops.load(v);for(let[k,v]of all)k.startsWith("sec:")&&this.secrets.load(
 k.slice(4),v);for(let[k,v]of all)k.startsWith("kem:")&&(this.kems[k.slice(4)]=unb64(v));for(let[k,v]of all)k.startsWith("av:")&&(!v.d||validAvatar(v.d))&&(this.
 avatars[k.slice(3)]=v);for(let[k,m]of all)k.startsWith("m:")&&(m.status==="sending"&&(m.status="failed"),this.convs[m.conv]&&this.index(m));for(let list2 of Object.
-values(this.msgs))list2.sort(inOrder);this.watchPeople(),await this.secrets.expire(),await this.endRooms(),this.pool=new Pool({filters:url=>this.filters(url),onStatus:()=>{
-this.onChange(),this.keepCard(),this.keepWake(),this.checkBoards(),this.keepInvite(),this.keepQuick(),this.flush()},onSynced:(url,started)=>{this.queue=this.queue.
-then(()=>{if(!this.full)return this.synced[url]=Math.floor(started/1e3),this.save()}).catch(()=>{});for(let k in this.missed)this.missed[k]==="No connection."&&
-delete this.missed[k];this.collectFiles()},onEvent:ev=>{let id=String(ev?.id).slice(0,20),seen=isHybrid(ev)?"q"+id:id;this.events[seen]||this.doing.has(seen)||!(ev.
-created_at>now()-KEEP2-2*DAY4&&ev.created_at<now()+DAY4)||!this.watching.has(ev.tags?.find(t=>t[0]==="p")?.[1])||!isEvent(ev)||(this.doing.add(seen),this.queue=
-this.queue.then(async()=>{if(this.stopped)return;let r;try{r=await this.receive(ev)}catch(e){if(this.isFull(e)){this.synced={};return}}r!=="later"&&(this.events[seen]=
-now(),this.doing.delete(seen),this.saveSoon())}).catch(()=>{}))}}),this.pool.open(this.me.pub),this.week=weekOf(now()),this.timer=setInterval(()=>{this.pool.tend(),
-this.boards.remind().catch(()=>{}),this.links.check(),this.drops.tick(),this.week!==weekOf(now())&&(this.week=weekOf(now()),this.pool.resubscribe()),this.flush(),
-this.queue=this.queue.then(()=>this.secrets.expire()).catch(()=>{}),this.checkRooms()},3e4)}checkRooms(){return this.queue=this.queue.then(()=>this.endRooms()).
-catch(()=>{})}stop(){this.stopped=!0,clearInterval(this.timer),clearTimeout(this.saveTimer),clearTimeout(this.readTimer),this.pool?.close()}get online(){return this.
-pool?.up>0}wake(){this.pool?.wake()}isFull(e){let yes=/quota|space|disk/i.test(`${e?.name} ${e?.message}`);return yes&&!this.full&&(this.full=!0,this.onFull?.()),
-yes}saveNow(){return this.savingNow||=Promise.resolve().then(()=>(this.savingNow=null,this.save())).catch(()=>{})}async save(){if(!this.stopped)try{await this.store(),
-this.full=!1}catch(e){throw this.isFull(e),e}}async store(){if(await this.db.put("meta",{convs:this.convs,events:this.events,heard:this.heard,listening:this.listening,
-synced:this.synced,avSent:this.avSent,invite:this.invite,parted:this.parted,outbox:this.outbox,early:this.early,reads:this.reads,told:this.told,wiped:this.wiped,
-rooms:this.rooms,card:this.card,bare:this.bare,later:this.later,wakes:this.wakes,waker:this.waker,wakeSent:this.wakeSent,linkList:this.linkList,linksAt:this.linksAt}),
-this.side)return;let w=weekOf(now()),boxes=[];for(let i=w-1;i<w+4;i++){boxes.push(introBox(this.me.pub,i));for(let p of this.watched())boxes.push(pairBox(this.me,
-p,this.me.pub,i))}await(hears(this.me.pub),Object.keys(this.events).filter(e=>this.events[e]>now()-3*DAY4).map(e=>e.replace("q","")),now()-DAY4,__localStorage.alerts,
-void 0)}index(m){this.seen.add(m.from+m.id),(this.msgs[m.conv]||=[]).push(m)}people(){let s=new Set(this.mates()),last=id=>this.msgs[id]?.at(-1)?.ts||0;for(let[
-id,c]of Object.entries(this.convs).filter(([id2,c2])=>c2.state==="request"&&!isSecret(id2)).sort((a,b)=>last(b[0])-last(a[0])).slice(0,30))isPub(c.by||id)&&s.add(
-c.by||id);return[...s]}mates(){let s=new Set;for(let[id,c]of Object.entries(this.convs))if(!isSecret(id)&&c.state!=="blocked"&&c.state!=="request")for(let p of c.
-members||[id])p!==this.me.pub&&this.convs[p]?.state!=="blocked"&&s.add(p);return[...s]}watched(){let late=Object.keys(this.parted).filter(p=>this.parted[p]>now()-
-15*DAY4&&this.convs[p]?.state!=="blocked").sort((a,b)=>this.parted[b]-this.parted[a]).slice(0,100);return[...new Set([...this.people(),...late])]}watchPeople(){
+values(this.msgs))list2.sort(inOrder);this.watchPeople(),await this.secrets.expire(),await this.endRooms(),this.pool=new Pool({filters:url=>this.filters(url),prepare:url=>this.
+prepare(url),onStatus:()=>{this.onChange(),this.keepCard(),this.keepWake(),this.checkBoards(),this.keepInvite(),this.keepQuick(),this.flush()},onSynced:(url,started)=>{
+this.queue=this.queue.then(()=>{if(!this.full)return this.synced[url]=Math.floor(started/1e3),this.save()}).catch(()=>{});for(let k in this.missed)this.missed[k]===
+"No connection."&&delete this.missed[k];this.collectFiles()},onEvent:ev=>{let id=String(ev?.id).slice(0,20),seen=isHybrid(ev)?"q"+id:id;this.events[seen]||this.
+doing.has(seen)||!(ev.created_at>now()-KEEP2-2*DAY4&&ev.created_at<now()+DAY4)||!this.watching.has(ev.tags?.find(t=>t[0]==="p")?.[1])||!isEvent(ev)||(this.doing.
+add(seen),this.queue=this.queue.then(async()=>{if(this.stopped)return;let r;try{r=await this.receive(ev)}catch(e){if(this.isFull(e)){this.synced={};return}}r!==
+"later"&&(this.events[seen]=now(),this.doing.delete(seen),this.saveSoon())}).catch(()=>{}))}}),this.pool.open(this.me.pub),this.week=weekOf(now()),this.timer=setInterval(
+()=>{this.pool.tend(),this.boards.remind().catch(()=>{}),this.links.check(),this.drops.tick(),this.week!==weekOf(now())&&(this.week=weekOf(now()),this.pool.resubscribe()),
+this.flush(),this.queue=this.queue.then(()=>this.secrets.expire()).catch(()=>{}),this.checkRooms()},3e4)}checkRooms(){return this.queue=this.queue.then(()=>this.
+endRooms()).catch(()=>{})}stop(){this.stopped=!0,clearInterval(this.timer),clearTimeout(this.saveTimer),clearTimeout(this.readTimer),this.pool?.close()}get online(){
+return this.pool?.up>0}wake(){this.pool?.wake()}isFull(e){let yes=/quota|space|disk/i.test(`${e?.name} ${e?.message}`);return yes&&!this.full&&(this.full=!0,this.
+onFull?.()),yes}saveNow(){return this.savingNow||=Promise.resolve().then(()=>(this.savingNow=null,this.save())).catch(()=>{})}async save(){if(!this.stopped)try{
+await this.store(),this.full=!1}catch(e){throw this.isFull(e),e}}async store(){if(await this.db.put("meta",{convs:this.convs,events:this.events,heard:this.heard,
+listening:this.listening,synced:this.synced,avSent:this.avSent,invite:this.invite,parted:this.parted,outbox:this.outbox,early:this.early,reads:this.reads,told:this.
+told,wiped:this.wiped,rooms:this.rooms,card:this.card,bare:this.bare,later:this.later,wakes:this.wakes,waker:this.waker,wakeSent:this.wakeSent,linkList:this.linkList,
+linksAt:this.linksAt}),this.side||!!1)return;let w=weekOf(now()),boxes=[];for(let i=w-1;i<w+4;i++){boxes.push(introBox(this.me.pub,i));for(let p of this.watched())
+boxes.push(pairBox(this.me,p,this.me.pub,i))}await(hears(this.me.pub),Object.keys(this.events).filter(e=>this.events[e]>now()-3*DAY4).map(e=>e.replace("q","")),
+now()-DAY4,__localStorage.alerts,void 0)}index(m){this.seen.add(m.from+m.id),(this.msgs[m.conv]||=[]).push(m)}people(){let s=new Set(this.mates()),last=id=>this.
+msgs[id]?.at(-1)?.ts||0;for(let[id,c]of Object.entries(this.convs).filter(([id2,c2])=>c2.state==="request"&&!isSecret(id2)).sort((a,b)=>last(b[0])-last(a[0])).slice(
+0,30))isPub(c.by||id)&&s.add(c.by||id);return[...s]}mates(){let s=new Set;for(let[id,c]of Object.entries(this.convs))if(!isSecret(id)&&c.state!=="blocked"&&c.state!==
+"request")for(let p of c.members||[id])p!==this.me.pub&&this.convs[p]?.state!=="blocked"&&s.add(p);return[...s]}watched(){let late=Object.keys(this.parted).filter(
+p=>this.parted[p]>now()-15*DAY4&&this.convs[p]?.state!=="blocked").sort((a,b)=>this.parted[b]-this.parted[a]).slice(0,100);return[...new Set([...this.people(),...late])]}watchPeople(){
 queueMicrotask(()=>{this.keepWake(),this.checkBoards()});let near=this.mates();for(let p of this.near||[])near.includes(p)||(this.parted[p]=now());this.near=near;
-let added=!1;for(let p of[this.me.pub,...this.people()])this.listening[p]||(this.listening[p]=now(),added=!0);added&&this.pool&&this.pool.resubscribe()}filters(url){
-let t=now(),oldest=t-KEEP2-DAY4,last=this.synced[url]||0,resume=Math.max(oldest,last-2*DAY4),old=[],fresh=[],add2=(list2,since,box)=>{for(let w=weekOf(since);w<=
-weekOf(t)+1;w++){let b=box(w);list2.push(b),this.watching.add(b)}};add2(old,resume,w=>introBox(this.me.pub,w));for(let p of[this.me.pub,...this.watched()]){let isNew=(this.
-listening[p]||t)>=last;add2(isNew?fresh:old,isNew?oldest:resume,w=>pairBox(this.me,p,this.me.pub,w)),add2(isNew?fresh:old,isNew?oldest:resume,w=>quietBox(this.me,
-p,this.me.pub,w))}let out=[];for(let[list2,since]of[[old,resume],[fresh,oldest]])for(let i=0;i<list2.length;i+=100)out.push({kinds:[1059],"#p":list2.slice(i,i+100),
-since});return out}async receive(ev){let m=await open(this.me,ev),b=m.body,mine=m.from===this.me.pub;if(typeof m.id!="string"||m.id.length>64||!Number.isFinite(
-m.ts)||!b)return;if(b.shut){let c2=this.convs[m.from];!mine&&c2?.via&&c2.via===b.shut&&(c2.closed=1,delete c2.via,this.onChange());return}if(!mine&&this.convs[m.
-from]?.via&&delete this.convs[m.from].via,(mine||this.convs[m.from]?.state!=="blocked")&&await this.takeAvatar(m.from,b.av),mine||await this.takeKem(m,isHybrid(
-ev)),!mine&&this.listening[m.from]&&this.people().includes(m.from)){let first=!this.heard[m.from];this.heard[m.from]=Math.max(this.heard[m.from]||0,Math.min(m.ts,
-Date.now())),first&&this.onChange()}if(b.sec)return this.secrets.take(m,mine);if(b.read)return this.takeRead(m,mine);if(b.del)return this.takeDelete(m,mine);if(b.
-react||b.edit)return this.takeChange(m.from,m.ts,b);if(b.wake)return this.takeWake(m,mine);if(b.links)return mine?this.links.take(b.links):void 0;if(b.ids)return mine&&
-!this.side?this.onIds?.(b.ids):void 0;if(b.board)return this.boards.take(m,mine);if(b.call)return this.onCall?.(m,mine);if(b.party)return this.onParty?.(m,mine);
-if(b.join||b.nojoin)return this.takeJoin(m,mine);let g=b.g&&!b.g.members&&readGroup(b.g);if(g&&b.end)return this.takeEnd(g,m);if(g&&!await this.takeGroup(g,m,mine)||
-typeof b.text!="string"||b.text.length>MAX_TEXT2||this.seen.has(m.from+m.id)||this.wiped[m.from+m.id])return;let via=!mine&&!b.g&&isKey(b.via)&&!["ok","blocked"].
-includes(this.convs[m.from]?.state)?b.via:null,how=via&&this.links.arrive(m.from,via,m.ts);if(how==="shut"&&!this.convs[m.from])return this.post([m.from],{shut:via});
-mine||(this.heard[m.from]=Math.max(this.heard[m.from]||0,Math.min(m.ts,Date.now())));let conv;if(g)conv="g:"+g.id;else if(b.g){if(!validGroup(b.g)||!b.g.members.
-includes(this.me.pub))return;conv="g:"+b.g.id;let known=this.convs[conv];if(known?known.g||["left","joining"].includes(known.state)||!known.members.includes(m.from):
-!mine)return;known||(this.convs[conv]={name:cleanName(b.g.name)||"Group",members:b.g.members,unread:0,by:m.from,state:"ok"})}else{if(conv=mine?b.peer:m.from,!isPub(
-conv)||!this.convs[conv]&&!mine&&how!=="in"&&await this.crowded(m.from))return;let c2=this.convs[conv]||={name:"",unread:0,state:"request"};via&&!c2.came&&(c2.came=
-via,c2.cameAt=m.ts),how==="in"&&(c2.state="ok",c2.accepted=1)}let c=this.convs[conv];if(c.state==="blocked"||!mine&&this.convs[m.from]?.state==="blocked")return;
-if(mine&&(c.state="ok"),c.state==="request"&&this.msgs[conv]?.length>=100)return c.more=(c.more||0)+1,c.more>MORE?void 0:"later";let msg={id:m.id,conv,from:m.from,
-text:b.text,ts:Math.min(m.ts,Date.now()),status:"sent"},file=readFile(b.file),re=this.readReply(b.re);if(file)msg.file=file;else if(readKey(b.card)?.by===m.from)
-msg.card=b.card;else if(!b.g){let pay=readPay(b.pay);pay&&(msg.pay=pay)}re&&(msg.re=re),m.ts>msg.ts&&(msg.at=m.ts),await this.keep(msg,m.ts),this.watchPeople()}async keep(msg,sent){
-let{conv,from}=msg,c=this.convs[conv];if(msg.at)for(let m of this.msgs[conv]||[])m.from===from&&m.at>msg.at&&m.ts<msg.ts&&(msg.ts=m.ts);this.index(msg),this.msgs[conv].
-sort(inOrder);let looking=this.active===conv&&this.visible;from!==this.me.pub&&!looking&&!(this.told[conv]?.[from]>=sent)&&(c.unread++,sent>this.opened-5*6e4&&this.
-onNew?.(conv)),looking&&this.readSoon();let waiting=this.later[from+msg.id];if(waiting){delete this.later[from+msg.id];for(let w of waiting)this.applyChange(msg,
-w.from,w.ts,w.b);this.saveSoon()}await this.db.put("m:"+from+msg.id,msg),this.onChange(),msg.file&&this.collectFiles()}collectFiles(){return this.collecting||=(async()=>{
-let next=()=>Object.entries(this.msgs).filter(([id])=>this.convs[id]?.state==="ok").flatMap(x=>x[1]).filter(m=>m.file&&!m.file.have&&m.file.kind!=="file"&&m.file.
-s<=SMALL&&!this.missed[m.from+m.id]&&m.ts>Date.now()-KEEP2*1e3).sort((a,b)=>b.ts-a.ts)[0];for(let m;!this.stopped&&(m=next());)await this.getFile(m).catch(()=>{})})().
-finally(()=>{this.collecting=null})}getFile(m){let key=m.from+m.id;return(this.getting||={})[key]||=(async()=>{let kept2=await this.db.getFile(key).catch(()=>null);
-if(kept2)return m.file.have=1,kept2;try{delete this.missed[key],this.moved(m,0);let bytes=await download(this.pool,m.file,n=>this.moved(m,n));if(m.deleted)throw new Error(
-"It was deleted.");if(await this.db.putFile(key,bytes),m.deleted)throw await this.db.delFile(key),new Error("It was deleted.");return m.file.have=1,await this.db.
-put("m:"+key,m),bytes}catch(e){throw this.missed[key]=e.message,e}finally{delete this.moving[key],this.stopped||this.onChange()}})().finally(()=>{delete this.getting[key]})}moved(m,n){
-this.moving[m.from+m.id]=n,this.onMoved?.(m,n)}async eraseFile(m){let s=m.sent;if(s){if(delete m.sent,!s.ids.length&&m.id){let kept2=await this.db.getFile("ids:"+
-m.id).catch(()=>null);kept2&&(s.ids=JSON.parse(new TextDecoder().decode(kept2)),await this.db.delFile("ids:"+m.id))}for(let i=0;i<s.ids.length;i+=100)await this.
-pool?.publish(eraseEvent(s.k,s.ids.slice(i,i+100)),erasedAt(s.at)).catch(()=>{}),await new Promise(r=>setTimeout(r,200))}}async crowded(from){if(this.convs[from]?.
-state==="ok")return!1;let all=Object.entries(this.convs).filter(([,c])=>c.state==="request"),last=id=>this.msgs[id]?.at(-1)?.ts||0;if(all.filter(([id,c])=>(c.by||
-c.peer||id)===from).length>=EACH)return!0;if(all.length<MAX_REQUESTS)return!1;let old=all.map(([id])=>id).filter(id=>!isSecret(id)&&id!==this.active&&last(id)<Date.
-now()-DAY4*1e3).sort((a,b)=>last(a)-last(b))[0];return old?(await this.clear(old),delete this.convs[old],!1):!0}saveSoon(){this.saveTimer||=setTimeout(()=>{this.
-saveTimer=0,this.save().catch(()=>{})},300)}get receipts(){return __localStorage.receipts!=="off"}get visible(){return!__document.hidden&&!this.covered}readSoon(){
-clearTimeout(this.readTimer),this.readTimer=setTimeout(()=>this.markRead(this.active).catch(()=>{}),800)}async markRead(conv){let c=this.convs[conv];if(!c||c.state!==
-"ok"||!this.visible)return;let told=this.told[conv]||={},news={};for(let m of this.msgs[conv]||[])if(isPub(m.from)&&m.from!==this.me.pub){let t=m.at||m.ts,far=t>
-Date.now()+AHEAD;if(far?m.rd:!(t>(told[m.from]||0)))continue;news[m.from]=Math.max(news[m.from]||0,t),far?(m.rd=1,await this.db.put("m:"+m.from+m.id,m)):told[m.
-from]=t}if(!Object.keys(news).length)return;let group=conv.startsWith("g:");if(this.receipts)for(let[p,t]of Object.entries(news))this.convs[p]?.state!=="blocked"&&
-this.post([p],{read:{c:group||isSecret(conv)?conv:"",t}});isSecret(conv)||this.post([this.me.pub],{read:{c:conv,all:news}}),await this.save()}async takeRead(m,mine){
-let r=m.body.read;if(typeof r.c!="string"||r.c&&!isPub(r.c)&&!/^[gs]:[0-9a-f]{32}$/.test(r.c))return;let group=r.c.startsWith("g:");if(mine){if(typeof r.c!="str\
-ing"||r.c.length>70||!r.all)return;let told=this.told[r.c]||={};for(let[p,t]of Object.entries(r.all))if(isPub(p)&&Number.isFinite(t))if(t>Date.now()+AHEAD)for(let m2 of this.
-msgs[r.c]||[])m2.from===p&&m2.at<=t&&(m2.rd=1);else told[p]=Math.max(told[p]||0,t);this.recount(r.c)}else{let conv=group||isSecret(r.c)?r.c:m.from;if(isSecret(conv)&&
-this.convs[conv]?.peer!==m.from||!Number.isFinite(r.t)||!this.people().includes(m.from)||conv.length>70)return;let known=this.convs[conv];if(group&&known&&!known.
-members.includes(m.from))return;if(!this.reads[conv]){let all=Object.keys(this.reads);if(all.length>2e3){let old=all.find(k=>!this.convs[k]);if(!old)return;delete this.
-reads[old]}}let reads=this.reads[conv]||={};reads[m.from]=Math.max(reads[m.from]||0,r.t)}this.onChange()}readReply(re){return re&&typeof re.id=="string"&&re.id.
-length<=64&&isPub(re.of)?{id:re.id,of:re.of}:null}find(from,id){for(let l of Object.values(this.msgs)){let m=l.find(x=>x.id===id&&x.from===from);if(m)return m}return null}audience(conv){
-if(conv===this.me.pub)return[];let c=this.convs[conv];return conv.startsWith("g:")?c.members.filter(p=>p!==this.me.pub&&!c.gone?.includes(p)):[c.peer||conv]}canChange(m){
-return!m.deleted&&!m.notice&&m.status==="sent"&&this.convs[m.conv]?.state==="ok"}canEdit(m){return this.canChange(m)&&m.from===this.me.pub&&!m.file&&!m.card&&!m.
-pay&&m.ts>Date.now()-EDIT_FOR}async change(m,b){this.applyChange(m,this.me.pub,Date.now(),b),await Promise.all([isSecret(m.conv)?this.secrets.change(m.conv,b):this.
-post([...this.audience(m.conv),this.me.pub],b),this.db.put("m:"+m.from+m.id,m)]),this.onChange()}async react(m,e){this.canChange(m)&&await this.change(m,{react:{
-id:m.id,of:m.from,e:m.rx?.[this.me.pub]?.e===e?"":e}})}async edit(m,text4){if(!(!text4||text4===m.text)){if(!this.canEdit(m))throw new Error("This message can n\
-o longer be edited.");if(text4.length>MAX_TEXT2)throw new Error(`Messages can be up to ${MAX_TEXT2} characters.`);await this.change(m,{edit:{id:m.id,text:text4}})}}applyChange(m,from,ts,b){
-return m.deleted||m.notice?!1:b.react?b.react.e!==""&&!isEmoji(b.react.e)||m.rx?.[from]?.t>=ts?!1:((m.rx||={})[from]={e:b.react.e,t:ts},!0):from!==m.from||m.file||
-m.pay||typeof b.edit.text!="string"||!b.edit.text||b.edit.text.length>MAX_TEXT2||m.ed>=ts||ts-(m.at||m.ts)>EDIT_FOR+36e5?!1:(m.text=b.edit.text,m.ed=ts,!0)}async takeChange(from,ts,b,secret){
-let r=b.react||b.edit,of=b.react?r.of:from,mine=from===this.me.pub,state=this.convs[from]?.state;if(typeof r.id!="string"||r.id.length>64||!isPub(of)||state==="\
-blocked"||this.wiped[of+r.id])return;let m=this.find(of,r.id);if(!m){if(secret||!mine&&!this.people().includes(from))return;let e=b.react?{react:{id:r.id,of,e:r.
-e}}:{edit:{id:r.id,text:r.text}};if((b.react?r.e!==""&&!isEmoji(r.e):typeof r.text!="string"||r.text.length>MAX_TEXT2)||!mine&&!this.mates().includes(from)&&Object.
-values(this.later).flat().filter(w=>w.from===from).length>=20)return;let list2=this.later[of+r.id]||=[],i=list2.findIndex(w=>w.from===from&&!w.b.react==!b.react);
-(i<0?list2.length<40:list2[i].ts<ts)&&list2.splice(i<0?list2.length:i,1,{from,ts,b:e});let all=Object.keys(this.later);return all.length>500&&delete this.later[all[0]],
-this.saveSoon()}(secret?m.conv!==secret:isSecret(m.conv)||!mine&&!this.audience(m.conv).includes(from))||this.applyChange(m,from,ts,b)&&(await this.db.put("m:"+
-m.from+m.id,m),this.onChange())}wakers(){let s=new Set([this.me.pub]);for(let[id,c]of Object.entries(this.convs))if(!isSecret(id)&&c.state==="ok")for(let p of this.
-audience(id))this.convs[p]?.state!=="blocked"&&s.add(p);return[...s]}async setWake(token){let old=this.waker,had=Object.keys(this.wakeSent);this.waker=token,this.
-wakeSent={},old&&this.post(had.filter(p=>this.convs[p]?.state!=="blocked"),{wake:{id:old.id,off:1}}),await this.save(),this.keepWake()}keepWake(){if(!this.waker||
-!this.online)return;let to=this.wakers().filter(p=>this.wakeSent[p]?.id!==this.waker.id||this.wakeSent[p].at<now()-20*DAY4);if(to.length){for(let p of to)this.wakeSent[p]=
-{id:this.waker.id,at:now()};this.post(to,{wake:this.waker}),this.saveSoon()}}takeWake(m,mine){if(this.convs[m.from]?.state==="blocked")return;let known=this.people(),
-others=Object.keys(this.wakes).filter(p=>!known.includes(p)&&p!==this.me.pub);!mine&&!known.includes(m.from)&&!this.wakes[m.from]&&others.length>=50&&delete this.
-wakes[others[0]];let w=m.body.wake,all=this.wakes[m.from]||={},id=String(w.id);if(id.length>100||all[id]?.t>=m.ts)return;if(w.off)all[id]={t:m.ts};else{let token=readToken(
-w);token&&(all[id]={...token,t:m.ts})}let ids=Object.keys(all).sort((a,b)=>all[b].t-all[a].t);for(let x of ids.slice(8))delete all[x];this.saveSoon()}wakeUp(people2,kind="\
+let added=!1;for(let p of[this.me.pub,...this.people()])this.listening[p]||(this.listening[p]=now(),added=!0);added&&this.pool&&this.pool.resubscribe()}*boxes(url){
+let t=now(),last=this.synced[url]||0,{oldest,resume}=this.since(url),weeks=function*(fresh,box){for(let w=weekOf(fresh?oldest:resume);w<=weekOf(t)+1;w++)yield[box(
+w),fresh]};yield*weeks(!1,w=>introBox(this.me.pub,w));for(let p of[this.me.pub,...this.watched()]){let isNew=(this.listening[p]||t)>=last;yield*weeks(isNew,w=>pairBox(
+this.me,p,this.me.pub,w)),yield*weeks(isNew,w=>quietBox(this.me,p,this.me.pub,w))}}since(url){let oldest=now()-KEEP2-DAY4;return{oldest,resume:Math.max(oldest,(this.
+synced[url]||0)-2*DAY4)}}prepare(url){let it=this.boxes(url),some=()=>{for(let end=performance.now()+8;performance.now()<end;)if(it.next().done)return!0;return!1};
+if(!some())return(async()=>{do await new Promise(r=>setTimeout(r));while(!this.stopped&&!some())})()}filters(url){let{oldest,resume}=this.since(url),old=[],fresh=[],
+out=[];for(let[b,isNew]of this.boxes(url))(isNew?fresh:old).push(b),this.watching.add(b);for(let[list2,since]of[[old,resume],[fresh,oldest]])for(let i=0;i<list2.
+length;i+=100)out.push({kinds:[1059],"#p":list2.slice(i,i+100),since});return out}async receive(ev){let m=await open(this.me,ev),b=m.body,mine=m.from===this.me.
+pub;if(typeof m.id!="string"||m.id.length>64||!Number.isFinite(m.ts)||!b)return;if(b.shut){let c2=this.convs[m.from];!mine&&c2?.via&&c2.via===b.shut&&(c2.closed=
+1,delete c2.via,this.onChange());return}if(!mine&&this.convs[m.from]?.via&&delete this.convs[m.from].via,(mine||this.convs[m.from]?.state!=="blocked")&&await this.
+takeAvatar(m.from,b.av),mine||await this.takeKem(m,isHybrid(ev)),!mine&&this.listening[m.from]&&this.people().includes(m.from)){let first=!this.heard[m.from];this.
+heard[m.from]=Math.max(this.heard[m.from]||0,Math.min(m.ts,Date.now())),first&&this.onChange()}if(b.sec)return this.secrets.take(m,mine);if(b.read)return this.takeRead(
+m,mine);if(b.del)return this.takeDelete(m,mine);if(b.react||b.edit)return this.takeChange(m.from,m.ts,b);if(b.wake)return this.takeWake(m,mine);if(b.links)return mine?
+this.links.take(b.links):void 0;if(b.ids)return mine&&!this.side?this.onIds?.(b.ids):void 0;if(b.board)return this.boards.take(m,mine);if(b.call)return this.onCall?.(
+m,mine);if(b.party)return this.onParty?.(m,mine);if(b.join||b.nojoin)return this.takeJoin(m,mine);let g=b.g&&!b.g.members&&readGroup(b.g);if(g&&b.end)return this.
+takeEnd(g,m);if(g&&!await this.takeGroup(g,m,mine)||typeof b.text!="string"||b.text.length>MAX_TEXT2||this.seen.has(m.from+m.id)||this.wiped[m.from+m.id])return;
+let via=!mine&&!b.g&&isKey(b.via)&&!["ok","blocked"].includes(this.convs[m.from]?.state)?b.via:null,how=via&&this.links.arrive(m.from,via,m.ts);if(how==="shut"&&
+!this.convs[m.from])return this.post([m.from],{shut:via});mine||(this.heard[m.from]=Math.max(this.heard[m.from]||0,Math.min(m.ts,Date.now())));let conv;if(g)conv=
+"g:"+g.id;else if(b.g){if(!validGroup(b.g)||!b.g.members.includes(this.me.pub))return;conv="g:"+b.g.id;let known=this.convs[conv];if(known?known.g||["left","joi\
+ning"].includes(known.state)||!known.members.includes(m.from):!mine)return;known||(this.convs[conv]={name:cleanName(b.g.name)||"Group",members:b.g.members,unread:0,
+by:m.from,state:"ok"})}else{if(conv=mine?b.peer:m.from,!isPub(conv)||!this.convs[conv]&&!mine&&how!=="in"&&await this.crowded(m.from))return;let c2=this.convs[conv]||=
+{name:"",unread:0,state:"request"};via&&!c2.came&&(c2.came=via,c2.cameAt=m.ts),how==="in"&&(c2.state="ok",c2.accepted=1)}let c=this.convs[conv];if(c.state==="bl\
+ocked"||!mine&&this.convs[m.from]?.state==="blocked")return;if(mine&&(c.state="ok"),c.state==="request"&&this.msgs[conv]?.length>=100)return c.more=(c.more||0)+
+1,c.more>MORE?void 0:"later";let msg={id:m.id,conv,from:m.from,text:b.text,ts:Math.min(m.ts,Date.now()),status:"sent"},file=readFile(b.file),re=this.readReply(b.
+re);if(file)msg.file=file;else if(readKey(b.card)?.by===m.from)msg.card=b.card;else if(!b.g){let pay=readPay(b.pay);pay&&(msg.pay=pay)}re&&(msg.re=re),m.ts>msg.
+ts&&(msg.at=m.ts),await this.keep(msg,m.ts),this.watchPeople()}async keep(msg,sent){let{conv,from}=msg,c=this.convs[conv];if(msg.at)for(let m of this.msgs[conv]||
+[])m.from===from&&m.at>msg.at&&m.ts<msg.ts&&(msg.ts=m.ts);this.index(msg),this.msgs[conv].sort(inOrder);let looking=this.active===conv&&this.visible;from!==this.
+me.pub&&!looking&&!(this.told[conv]?.[from]>=sent)&&(c.unread++,sent>this.opened-5*6e4&&this.onNew?.(conv)),looking&&this.readSoon();let waiting=this.later[from+
+msg.id];if(waiting){delete this.later[from+msg.id];for(let w of waiting)this.applyChange(msg,w.from,w.ts,w.b);this.saveSoon()}await this.db.put("m:"+from+msg.id,
+msg),this.onChange(),msg.file&&this.collectFiles()}collectFiles(){return this.collecting||=(async()=>{let next=()=>Object.entries(this.msgs).filter(([id])=>this.
+convs[id]?.state==="ok").flatMap(x=>x[1]).filter(m=>m.file&&!m.file.have&&m.file.kind!=="file"&&m.file.s<=SMALL&&!this.missed[m.from+m.id]&&m.ts>Date.now()-KEEP2*
+1e3).sort((a,b)=>b.ts-a.ts)[0];for(let m;!this.stopped&&(m=next());)await this.getFile(m).catch(()=>{})})().finally(()=>{this.collecting=null})}getFile(m){let key=m.
+from+m.id;return(this.getting||={})[key]||=(async()=>{let kept2=await this.db.getFile(key).catch(()=>null);if(kept2)return m.file.have=1,kept2;try{delete this.missed[key],
+this.moved(m,0);let bytes=await download(this.pool,m.file,n=>this.moved(m,n));if(m.deleted)throw new Error("It was deleted.");if(await this.db.putFile(key,bytes),
+m.deleted)throw await this.db.delFile(key),new Error("It was deleted.");return m.file.have=1,await this.db.put("m:"+key,m),bytes}catch(e){throw this.missed[key]=
+e.message,e}finally{delete this.moving[key],this.stopped||this.onChange()}})().finally(()=>{delete this.getting[key]})}moved(m,n){this.moving[m.from+m.id]=n,this.
+onMoved?.(m,n)}async eraseFile(m){let s=m.sent;if(s){if(delete m.sent,!s.ids.length&&m.id){let kept2=await this.db.getFile("ids:"+m.id).catch(()=>null);kept2&&(s.
+ids=JSON.parse(new TextDecoder().decode(kept2)),await this.db.delFile("ids:"+m.id))}for(let i=0;i<s.ids.length;i+=100)await this.pool?.publish(eraseEvent(s.k,s.
+ids.slice(i,i+100)),erasedAt(s.at)).catch(()=>{}),await new Promise(r=>setTimeout(r,200))}}async crowded(from){if(this.convs[from]?.state==="ok")return!1;let all=Object.
+entries(this.convs).filter(([,c])=>c.state==="request"),last=id=>this.msgs[id]?.at(-1)?.ts||0;if(all.filter(([id,c])=>(c.by||c.peer||id)===from).length>=EACH)return!0;
+if(all.length<MAX_REQUESTS)return!1;let old=all.map(([id])=>id).filter(id=>!isSecret(id)&&id!==this.active&&last(id)<Date.now()-DAY4*1e3).sort((a,b)=>last(a)-last(
+b))[0];return old?(await this.clear(old),delete this.convs[old],!1):!0}saveSoon(){this.saveTimer||=setTimeout(()=>{this.saveTimer=0,this.save().catch(()=>{})},300)}get receipts(){
+return __localStorage.receipts!=="off"}get visible(){return!__document.hidden&&!this.covered}readSoon(){clearTimeout(this.readTimer),this.readTimer=setTimeout(()=>this.
+markRead(this.active).catch(()=>{}),800)}async markRead(conv){let c=this.convs[conv];if(!c||c.state!=="ok"||!this.visible)return;let told=this.told[conv]||={},news={};
+for(let m of this.msgs[conv]||[])if(isPub(m.from)&&m.from!==this.me.pub){let t=m.at||m.ts,far=t>Date.now()+AHEAD;if(far?m.rd:!(t>(told[m.from]||0)))continue;news[m.
+from]=Math.max(news[m.from]||0,t),far?(m.rd=1,await this.db.put("m:"+m.from+m.id,m)):told[m.from]=t}if(!Object.keys(news).length)return;let group=conv.startsWith(
+"g:");if(this.receipts)for(let[p,t]of Object.entries(news))this.convs[p]?.state!=="blocked"&&this.post([p],{read:{c:group||isSecret(conv)?conv:"",t}});isSecret(
+conv)||this.post([this.me.pub],{read:{c:conv,all:news}}),await this.save()}async takeRead(m,mine){let r=m.body.read;if(typeof r.c!="string"||r.c&&!isPub(r.c)&&!/^[gs]:[0-9a-f]{32}$/.
+test(r.c))return;let group=r.c.startsWith("g:");if(mine){if(typeof r.c!="string"||r.c.length>70||!r.all)return;let told=this.told[r.c]||={};for(let[p,t]of Object.
+entries(r.all))if(isPub(p)&&Number.isFinite(t))if(t>Date.now()+AHEAD)for(let m2 of this.msgs[r.c]||[])m2.from===p&&m2.at<=t&&(m2.rd=1);else told[p]=Math.max(told[p]||
+0,t);this.recount(r.c)}else{let conv=group||isSecret(r.c)?r.c:m.from;if(isSecret(conv)&&this.convs[conv]?.peer!==m.from||!Number.isFinite(r.t)||!this.people().includes(
+m.from)||conv.length>70)return;let known=this.convs[conv];if(group&&known&&!known.members.includes(m.from))return;if(!this.reads[conv]){let all=Object.keys(this.
+reads);if(all.length>2e3){let old=all.find(k=>!this.convs[k]);if(!old)return;delete this.reads[old]}}let reads=this.reads[conv]||={};reads[m.from]=Math.max(reads[m.
+from]||0,r.t)}this.onChange()}readReply(re){return re&&typeof re.id=="string"&&re.id.length<=64&&isPub(re.of)?{id:re.id,of:re.of}:null}find(from,id){for(let l of Object.
+values(this.msgs)){let m=l.find(x=>x.id===id&&x.from===from);if(m)return m}return null}audience(conv){if(conv===this.me.pub)return[];let c=this.convs[conv];return conv.
+startsWith("g:")?c.members.filter(p=>p!==this.me.pub&&!c.gone?.includes(p)):[c.peer||conv]}canChange(m){return!m.deleted&&!m.notice&&m.status==="sent"&&this.convs[m.
+conv]?.state==="ok"}canEdit(m){return this.canChange(m)&&m.from===this.me.pub&&!m.file&&!m.card&&!m.pay&&m.ts>Date.now()-EDIT_FOR}async change(m,b){this.applyChange(
+m,this.me.pub,Date.now(),b),await Promise.all([isSecret(m.conv)?this.secrets.change(m.conv,b):this.post([...this.audience(m.conv),this.me.pub],b),this.db.put("m\
+:"+m.from+m.id,m)]),this.onChange()}async react(m,e){this.canChange(m)&&await this.change(m,{react:{id:m.id,of:m.from,e:m.rx?.[this.me.pub]?.e===e?"":e}})}async edit(m,text4){
+if(!(!text4||text4===m.text)){if(!this.canEdit(m))throw new Error("This message can no longer be edited.");if(text4.length>MAX_TEXT2)throw new Error(`Messages c\
+an be up to ${MAX_TEXT2} characters.`);await this.change(m,{edit:{id:m.id,text:text4}})}}applyChange(m,from,ts,b){return m.deleted||m.notice?!1:b.react?b.react.
+e!==""&&!isEmoji(b.react.e)||m.rx?.[from]?.t>=ts?!1:((m.rx||={})[from]={e:b.react.e,t:ts},!0):from!==m.from||m.file||m.pay||typeof b.edit.text!="string"||!b.edit.
+text||b.edit.text.length>MAX_TEXT2||m.ed>=ts||ts-(m.at||m.ts)>EDIT_FOR+36e5?!1:(m.text=b.edit.text,m.ed=ts,!0)}async takeChange(from,ts,b,secret){let r=b.react||
+b.edit,of=b.react?r.of:from,mine=from===this.me.pub,state=this.convs[from]?.state;if(typeof r.id!="string"||r.id.length>64||!isPub(of)||state==="blocked"||this.
+wiped[of+r.id])return;let m=this.find(of,r.id);if(!m){if(secret||!mine&&!this.people().includes(from))return;let e=b.react?{react:{id:r.id,of,e:r.e}}:{edit:{id:r.
+id,text:r.text}};if((b.react?r.e!==""&&!isEmoji(r.e):typeof r.text!="string"||r.text.length>MAX_TEXT2)||!mine&&!this.mates().includes(from)&&Object.values(this.
+later).flat().filter(w=>w.from===from).length>=20)return;let list2=this.later[of+r.id]||=[],i=list2.findIndex(w=>w.from===from&&!w.b.react==!b.react);(i<0?list2.
+length<40:list2[i].ts<ts)&&list2.splice(i<0?list2.length:i,1,{from,ts,b:e});let all=Object.keys(this.later);return all.length>500&&delete this.later[all[0]],this.
+saveSoon()}(secret?m.conv!==secret:isSecret(m.conv)||!mine&&!this.audience(m.conv).includes(from))||this.applyChange(m,from,ts,b)&&(await this.db.put("m:"+m.from+
+m.id,m),this.onChange())}wakers(){let s=new Set([this.me.pub]);for(let[id,c]of Object.entries(this.convs))if(!isSecret(id)&&c.state==="ok")for(let p of this.audience(
+id))this.convs[p]?.state!=="blocked"&&s.add(p);return[...s]}async setWake(token){let old=this.waker,had=Object.keys(this.wakeSent);this.waker=token,this.wakeSent=
+{},old&&this.post(had.filter(p=>this.convs[p]?.state!=="blocked"),{wake:{id:old.id,off:1}}),await this.save(),this.keepWake()}keepWake(){if(!this.waker||!this.online)
+return;let to=this.wakers().filter(p=>this.wakeSent[p]?.id!==this.waker.id||this.wakeSent[p].at<now()-20*DAY4);if(to.length){for(let p of to)this.wakeSent[p]={id:this.
+waker.id,at:now()};this.post(to,{wake:this.waker}),this.saveSoon()}}takeWake(m,mine){if(this.convs[m.from]?.state==="blocked")return;let known=this.people(),others=Object.
+keys(this.wakes).filter(p=>!known.includes(p)&&p!==this.me.pub);!mine&&!known.includes(m.from)&&!this.wakes[m.from]&&others.length>=50&&delete this.wakes[others[0]];
+let w=m.body.wake,all=this.wakes[m.from]||={},id=String(w.id);if(id.length>100||all[id]?.t>=m.ts)return;if(w.off)all[id]={t:m.ts};else{let token=readToken(w);token&&
+(all[id]={...token,t:m.ts})}let ids=Object.keys(all).sort((a,b)=>all[b].t-all[a].t);for(let x of ids.slice(8))delete all[x];this.saveSoon()}wakeUp(people2,kind="\
 m",id){if(__localStorage.wakeOthers!=="off")for(let p of people2){let all=this.wakes[p];if(all){if(kind==="m"){let gap=(this.woke[p]||0)+4e3-Date.now();if(gap>4e3)
 continue;if(this.woke[p]=Date.now()+Math.max(gap,0),gap>0){setTimeout(()=>{this.stopped||(this.woke[p]=0,this.wakeUp([p]))},gap);continue}}for(let w of Object.values(
 all).filter(w2=>w2.e&&w2.id!==this.waker?.id).slice(-5))wake(w,kind,id).then(r=>{r==="gone"&&(all[w.id]={t:w.t},this.saveSoon())}).catch(()=>{})}}}canDeleteForAll(m){

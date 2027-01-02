@@ -70,7 +70,7 @@ export async function openDb(me, side) { // side: an alias or temporary identity
     await new Promise(r => setTimeout(r, 3000)); // the app starts first
     for (const n of names) {
       if (closed) return; const was = fileId(me.localKey, n), old = await wrap(rec(left).get(was)); if (!old) continue;
-      if (!await wrap(rec(files).getKey(fileId(key, n)))) { let bytes; try { bytes = await decrypt(me.localKey, old, text(was)); } catch { continue; } if (deleted.has(n)) continue; await db4.putFile(n, bytes); if (deleted.has(n)) await db4.delFile(n); }
+      if (!await wrap(rec(files).getKey(fileId(key, n)))) { let bytes; try { bytes = await decrypt(me.localKey, old, text(was)); } catch { continue; } if (deleted.has(n)) continue; await db4.putFile(n, bytes); if (deleted.has(n)) await db4.delFile(n); await new Promise(r => setTimeout(r, bytes.length > 1e6 ? 500 : 20)); } // storing a large one holds up the screen for a moment
       else await wrap(rec(left, 'readwrite').delete(was));
     }
     if (closed) return; const l = left; left = null; l.close(); await erase(before + '-files'); // what no message has is of no use

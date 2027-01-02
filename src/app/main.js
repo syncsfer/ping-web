@@ -97,7 +97,10 @@ const personName = a => a === chat.me.pub ? 'You' : chat.convs[a]?.name || (shar
 const about = a => [chat.convs[a]?.name && handle(a), chat.avatars[a]?.x ? (chat.avatars[a].x > Date.now() ? 'Temporary · ends ' + ends(chat.avatars[a].x) : 'Temporary identity, ended') : short(a)].filter(Boolean).join(' · ');
 const endedFor = id => C.isPub(id) && chat.avatars[id]?.x <= Date.now();
 const convName = id => id.startsWith('g:') ? chat.convs[id].name : personName(isSecret(id) ? chat.convs[id].peer : id);
-const time = ts => { const d = new Date(ts), t = new Date(); return d.toDateString() === t.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
+// Making a formatter is slow, above all in Safari, and every message shows a time. Made again when the time zone changes.
+const shape = o => { let f, zone; return ts => { const z = new Date().getTimezoneOffset(); if (z !== zone) { zone = z; f = new Intl.DateTimeFormat([], o); } return f.format(ts); }; };
+const hour = shape({ hour: 'numeric', minute: '2-digit' }), date = shape({ month: 'short', day: 'numeric' });
+const time = ts => { const d = new Date(ts), t = new Date(); return d.toDateString() === t.toDateString() ? hour(ts) : date(ts); };
 function avatar(id) {
   if (isSecret(id)) return h('span', { class: 'secret-pic' }, avatar(chat.convs[id].peer), drawn(ICONS.lock, 14));
   // Pictures from people you haven't accepted stay hidden.
@@ -579,7 +582,6 @@ const ICONS = { scan: 'M3 3h6v2H5v4H3zm12 0h6v6h-2V5h-4zM3 15h2v4h4v2H3zm16 0h2v
   chats: 'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H7l-5 4V5a2 2 0 0 1 2-2z', calendar: 'M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14z', list: 'M22 7h-9v2h9zm0 8h-9v2h9zM5.540 11 2 7.460l1.410-1.410 2.120 2.120 4.240-4.240 1.410 1.410zm0 8L2 15.460l1.410-1.410 2.120 2.120 4.240-4.240 1.410 1.410z',
   poll: 'M5 9h3.500v11H5zm5.250-5h3.500v16h-3.500zM15.500 13H19v7h-3.500z', money: 'M21 7.280V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2.280A2 2 0 0 0 22 15V9a2 2 0 0 0-1-1.720zM20 9v6h-7V9zM5 19V5h14v2h-6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h6v2z',
   tick: 'M9.500 17.600 4 12.100l1.400-1.400 4.100 4.100L18.100 6l1.400 1.400z', ticks: 'M7.500 17.600 2 12.100l1.400-1.400 4.100 4.100L16.100 6l1.400 1.400zm5.500 0-1.700-1.700 1.400-1.400.3.300L21.600 6 23 7.400z' };
-const hour = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 function dayName(ts) { const d = new Date(ts), t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() !== t.getFullYear() && { year: 'numeric' }) }); }
 const ticks = text => h('span', { class: 'ticks' + (text === 'Sent' ? '' : ' read'), title: text }, drawn(text === 'Sent' ? ICONS.tick : ICONS.ticks, 16), h('span', { class: 'said' }, text));
 function jumpable() { const l = document.querySelector('.messages'), j = document.querySelector('.jump'); if (l && j) j.hidden = l.scrollHeight - l.scrollTop - l.clientHeight < 200; }

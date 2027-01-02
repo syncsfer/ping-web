@@ -3,7 +3,7 @@ import { isEmoji } from './emoji.js';
 import * as C from './crypto.js';
 import { openDb } from './db.js';
 import { Pool, hears, everywhere, erasedAt } from './relays.js';
-import { shareWithBackground } from './platform.js';
+import { isExtension, shareWithBackground } from './platform.js';
 import { Links, isKey, linkKey } from './links.js';
 import { validAvatar } from './images.js';
 import { namedBloc } from './blocs.js';
@@ -92,7 +92,7 @@ export class Chat {
     this.watchPeople();
     await this.secrets.expire(); await this.endRooms();
     this.pool = new Pool({
-      filters: url => this.filters(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepWake(); this.checkBoards(); this.keepInvite(); this.keepQuick(); this.flush(); },
+      filters: url => this.filters(url), prepare: url => this.prepare(url), onStatus: () => { this.onChange(); this.keepCard(); this.keepWake(); this.checkBoards(); this.keepInvite(); this.keepQuick(); this.flush(); },
       onSynced: (url, started) => { this.queue = this.queue.then(() => { if (this.full) return; this.synced[url] = Math.floor(started / 1000); return this.save(); }).catch(() => {}); for (const k in this.missed) if (this.missed[k] === 'No connection.') delete this.missed[k]; this.collectFiles(); },
       onEvent: ev => {
         const id = String(ev?.id).slice(0, 20);
@@ -127,7 +127,7 @@ export class Chat {
   }
   async store() {
     await this.db.put('meta', { convs: this.convs, events: this.events, heard: this.heard, listening: this.listening, synced: this.synced, avSent: this.avSent, invite: this.invite, parted: this.parted, outbox: this.outbox, early: this.early, reads: this.reads, told: this.told, wiped: this.wiped, rooms: this.rooms, card: this.card, bare: this.bare, later: this.later, wakes: this.wakes, waker: this.waker, wakeSent: this.wakeSent, linkList: this.linkList, linksAt: this.linksAt });
-    if (this.side) return;
+    if (this.side || !isExtension) return; // working out labels is slow, and nothing else uses these
     // The extension's background worker gets mailbox labels to count, and nothing that decrypts.
     const w = C.weekOf(now()), boxes = [];
     for (let i = w - 1; i < w + 4; i++) { boxes.push(C.introBox(this.me.pub, i)); for (const p of this.watched()) boxes.push(C.pairBox(this.me, p, this.me.pub, i)); }
@@ -162,17 +162,26 @@ export class Chat {
     if (added && this.pool) this.pool.resubscribe();
   }
   // Relay events carry a time up to a day old, hence the two day overlap.
-  filters(url) {
-    const t = now(), oldest = t - KEEP - DAY, last = this.synced[url] || 0, resume = Math.max(oldest, last - 2 * DAY);
-    const old = [], fresh = [];
-    const add = (list, since, box) => { for (let w = C.weekOf(since); w <= C.weekOf(t) + 1; w++) { const b = box(w); list.push(b); this.watching.add(b); } };
-    add(old, resume, w => C.introBox(this.me.pub, w));
+  *boxes(url) { // [the mailbox, whether its person is new to this relay]
+    const t = now(), last = this.synced[url] || 0, { oldest, resume } = this.since(url);
+    const weeks = function* (fresh, box) { for (let w = C.weekOf(fresh ? oldest : resume); w <= C.weekOf(t) + 1; w++) yield [box(w), fresh]; };
+    yield* weeks(false, w => C.introBox(this.me.pub, w));
     for (const p of [this.me.pub, ...this.watched()]) {
       const isNew = (this.listening[p] || t) >= last;
-      add(isNew ? fresh : old, isNew ? oldest : resume, w => C.pairBox(this.me, p, this.me.pub, w));
-      add(isNew ? fresh : old, isNew ? oldest : resume, w => C.quietBox(this.me, p, this.me.pub, w));
+      yield* weeks(isNew, w => C.pairBox(this.me, p, this.me.pub, w));
+      yield* weeks(isNew, w => C.quietBox(this.me, p, this.me.pub, w));
     }
-    const out = [];
+  }
+  since(url) { const oldest = now() - KEEP - DAY; return { oldest, resume: Math.max(oldest, (this.synced[url] || 0) - 2 * DAY) }; }
+  // Each label takes a moment to work out the first time, and someone with many chats needs hundreds. So that's done a little at
+  // a time, or the screen would freeze just after opening. Returns a promise, or nothing if they're all known.
+  prepare(url) {
+    const it = this.boxes(url), some = () => { for (const end = performance.now() + 8; performance.now() < end;) if (it.next().done) return true; return false; };
+    if (!some()) return (async () => { do await new Promise(r => setTimeout(r)); while (!this.stopped && !some()); })();
+  }
+  filters(url) {
+    const { oldest, resume } = this.since(url), old = [], fresh = [], out = [];
+    for (const [b, isNew] of this.boxes(url)) { (isNew ? fresh : old).push(b); this.watching.add(b); }
     for (const [list, since] of [[old, resume], [fresh, oldest]]) for (let i = 0; i < list.length; i += 100) out.push({ kinds: [1059], '#p': list.slice(i, i + 100), since });
     return out;
   }

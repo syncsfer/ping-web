@@ -2,8 +2,10 @@
 // Everything happens between this device and the network: SendBloc holds no money and has no server for it.
 // Payments are public, so each wallet has a second address just for them, which is only given out in encrypted messages.
 import { secp256k1 } from '@noble/curves/secp256k1';
+import { hmac } from '@noble/hashes/hmac';
+import { sha256 } from '@noble/hashes/sha2';
 import { keccak_256 } from '@noble/hashes/sha3';
-import { bytesToHex, concatBytes, hexToBytes } from '@noble/hashes/utils';
+import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import * as C from './crypto.js';
 import { isExtension } from './platform.js';
 export const FAUCET = 'https://faucet.circle.com';
@@ -87,7 +89,7 @@ function line(url, slow) { // slow: how long to wait for it, in milliseconds
     return new Promise((ok, no) => { const t = setTimeout(() => { waiting.delete(id); no(lost()); s.end(); }, slow * 1.2), done = f => v => { clearTimeout(t); f(v); }; waiting.set(id, { ok: done(ok), no: done(no) }); s.send(JSON.stringify({ jsonrpc: '2.0', id, method, params })); });
   };
 }
-const busy = e => e.refused && ([-32005, -32014, -32016, 429].includes(e.code) || /rate limit|too many requests|capacity/i.test(e.message));
+const busy = e => e.refused && ([-32005, -32014, -32016, 429, 4444].includes(e.code) || /rate limit|too many requests|capacity|pruned/i.test(e.message));
 // The connections to one network, used one at a time: the next only when one can't be reached or is too busy. Sending the same
 // signed payment to two of them is harmless, as it can only happen once.
 function several(net) {
@@ -136,40 +138,62 @@ export class Pay {
   get name() { return this.net.real ? 'USDC on Arc' : 'test money'; }
   // What was sent to people in the last 24 hours, for the daily limit
   async today() { return ((await this.chat.db.get('paid-' + this.net.key)) || []).filter(x => x.at > Date.now() - DAY); }
+  // The network's public connections turn away many questions at once, so for the long answers below they're asked one by one,
+  // and again if they're busy
+  async ask(...x) { for (let i = 0; ; i++) try { return await this.call(...x); } catch (e) { if (!busy(e) || i === 3) throw e; await wait(1000 * (i + 1)); } }
+  async block(n) { const b = await this.ask('eth_getBlockByNumber', n === undefined ? 'latest' : hex(n), false); if (!b) throw lost(); return { n: Number(b.number), at: Number(b.timestamp) }; }
+  async count(n) { return Number(BigInt(await this.ask('eth_getTransactionCount', this.me.address, hex(n)))); }
+  // The latest block, once it has every payment we made before this. Connections can be a moment behind each other.
+  async newest(made) { for (let i = 0; i < 10; i++) { const b = await this.block(); if (await this.count(b.n) >= made) return b; await wait(300); } throw lost(); }
+  // The last block from before a time, in seconds, or one not much earlier
+  async blockAt(at, last) {
+    const back = Math.min(last.n, 100000), pace = back && (last.at - (await this.block(last.n - back)).at) / back || 1;
+    for (let i = 1; i < 12; i++) { const n = Math.max(0, Math.floor(last.n - (last.at - at) / pace * 1.02 ** i - 20)); if (!n || (await this.block(n)).at <= at) return n; }
+    throw new Error('No such block');
+  }
+  // What we paid after one block, up to another, by every device of ours. Every payment raises the count of them, so stretches
+  // where it stays the same are skipped, and only those with a payment are read.
+  async paidIn(from, to) {
+    const out = new Map(), mine = '0x' + word(this.me.address);
+    const walk = async (a, b, was, now) => {
+      if (now <= was || a >= b) return; await wait(60);
+      if (b - a > 9999) { const mid = Math.floor((a + b) / 2), n = await this.count(mid); await walk(a, mid, was, n); return walk(mid, b, n, now); }
+      for (const x of await this.ask('eth_getLogs', { address: USDC, topics: [MOVED, mine], fromBlock: hex(a + 1), toBlock: hex(b) })) {
+        const n = Number(BigInt(x.data)); if (!n || x.address.toLowerCase() !== USDC || x.topics[0] !== MOVED || x.topics[1] !== mine || !isTx(x.transactionHash)) continue; // anyone can make one of nothing
+        out.set(x.transactionHash, { tx: x.transactionHash, a: n, at: x.blockTimestamp ? Number(x.blockTimestamp) : (await this.block(Number(x.blockNumber))).at });
+      }
+    };
+    await walk(from, to, await this.count(from), await this.count(to)); return [...out.values()];
+  }
   // The same from the network itself, which also knows what this person's other devices sent, and doesn't go by this device's
   // clock. Blocks that were read before aren't read again. It can't tell which payments another device made to a wallet of their
   // own, so those count too.
-  async sent() {
-    // The network's public connections turn away many questions at once, so they're asked one by one, and again if they're busy
-    const ask = async (...x) => { for (let i = 0; ; i++) try { return await this.call(...x); } catch (e) { if (!busy(e) || i === 3) throw e; await wait(1000 * (i + 1)); } };
-    const key = 'sent-' + this.net.key, block = async n => { const b = await ask('eth_getBlockByNumber', n === undefined ? 'latest' : hex(n), false); if (!b) throw lost(); return { n: Number(b.number), at: Number(b.timestamp) }; };
-    const last = await block(), since = last.at - DAY / 1000, was = await this.chat.db.get(key); let from = was && was.at > since ? Math.max(0, was.n - 20) : null;
-    if (from === null) { // the block from 24 hours ago
-      const back = Math.min(last.n, 100000), pace = back && (last.at - (await block(last.n - back)).at) / back; from = last.n;
-      for (let i = 1; i < 8 && from > 0; i++) { from = Math.max(0, Math.floor(last.n - DAY / 1000 / (pace || 1) * 1.02 ** i)); if (!from || (await block(from)).at <= since) break; if (i === 7) throw new Error('No such block'); }
-    }
-    const l = new Map((was?.l || []).map(x => [x.tx, x])), mine = '0x' + word(this.me.address), count = async n => Number(BigInt(await ask('eth_getTransactionCount', this.me.address, n)));
-    // How many there are to find. Usually none, and then there's nothing to read.
-    let made = Infinity; try { made = await count('latest') - await count(hex(from)); } catch (e) { if (e.lost || busy(e)) throw e; }
-    const found = new Set(); if (last.n - from > 2e6) throw new Error('Too many blocks');
-    for (let to = last.n; to >= from && found.size < made; to -= 9999) {
-      if (to !== last.n) await wait(150);
-      for (const x of await ask('eth_getLogs', { address: USDC, topics: [MOVED, mine], fromBlock: hex(Math.max(from, to - 9998)), toBlock: hex(to) })) {
-        const a = Number(BigInt(x.data)); if (!a || x.address.toLowerCase() !== USDC || x.topics[0] !== MOVED || x.topics[1] !== mine || !isTx(x.transactionHash)) continue; // anyone can make one of nothing
-        found.add(x.transactionHash); l.set(x.transactionHash, { tx: x.transactionHash, a, at: x.blockTimestamp ? Number(x.blockTimestamp) : (await block(Number(x.blockNumber))).at });
-      }
-    }
+  async sent(last) {
+    const key = 'sent-' + this.net.key, since = last.at - DAY / 1000, was = await this.chat.db.get(key), known = was && was.at > since && was.n <= last.n;
+    const l = new Map((was?.l || []).map(x => [x.tx, x])); for (const x of await this.paidIn(known ? Math.max(0, was.n - 20) : await this.blockAt(since, last), last.n)) l.set(x.tx, x);
     const out = [...l.values()].filter(x => x.at > since); if (!this.chat.stopped) await this.chat.db.put(key, { n: last.n, at: last.at, l: out }); return out;
   }
-  async left() {
+  // A payment for a request or an expense carries a mark that only our own devices can make or recognize, as the last digits of
+  // its fee limit, which don't affect the fee. So each of them can tell from the network that another one has paid it, even if
+  // the message about it hasn't arrived here yet.
+  mark(conv, { id, debt } = {}) {
+    const d = debt?.d, what = id ? ['ask', conv, id] : debt ? ['debt', debt.conv, d.f, d.o, d.a, d.c, debt.n || 0] : null;
+    return what && BigInt('0x' + bytesToHex(hmac(sha256, this.me.priv, utf8ToBytes('sendbloc/paid/v1/' + what.join('/')))).slice(0, 16)) % (GWEI - 1n) + 1n;
+  }
+  async marked(mark, at, last) {
+    for (const x of await this.paidIn(await this.blockAt(at / 1000 - 3600, last), last.n)) { const t = await this.ask('eth_getTransactionByHash', x.tx); if (!t) throw lost(); if (BigInt(t.maxFeePerGas || 0) % GWEI === mark) return true; }
+    return false;
+  }
+  async left(last) {
     const here = await this.today(), own = ((await this.chat.db.get('moves-' + this.net.key)) || []).filter(x => x.own).map(x => x.tx), known = new Set([...here.map(x => x.tx), ...own]);
-    let sent; try { sent = await this.sent(); } catch (e) { throw e.lost ? e : new Error('Couldn’t check your daily limit. Try again in a moment.'); }
+    let sent; try { sent = await this.sent(last || await this.newest(0)); } catch (e) { throw e.lost ? e : new Error('Couldn’t check your daily limit. Try again in a moment.'); }
     return this.net.day - [...here, ...sent.filter(x => !known.has(x.tx))].reduce((n, x) => n + x.a, 0);
   }
 
   // Everything needed to show what a payment will cost before it's agreed to
   // own: to another wallet of theirs, where the limits for paying people don't apply. a can then be 'all'.
-  async quote(to, a, own) {
+  // what: the request or expense it's for, if any: { conv, id, debt }
+  async quote(to, a, own, what) {
     if (!isAddress(to) || !isSum(a) && !(own && a === 'all')) throw new Error('That amount or address isn’t right.');
     if (to === USDC) throw new Error('That’s the address of USDC itself. Money sent there would be lost.');
     if (to === this.me.address) throw new Error('That’s your own payment address.');
@@ -179,8 +203,14 @@ export class Pay {
     const [have, block, nonce, made] = await Promise.all([this.call('eth_getBalance', this.me.address, 'latest'), this.call('eth_getBlockByNumber', 'latest', false), this.call('eth_getTransactionCount', this.me.address, 'pending'), this.call('eth_getTransactionCount', this.me.address, 'latest')]);
     if (BigInt(nonce) > BigInt(made)) throw new Error('A payment from another of your devices is still on its way. Try again in a moment.');
     // After the nonce, which only one payment can use: if another device pays from here on, this payment can't go through
-    if (!own && this.net.real) { const left = await this.left(); if (a > left) throw new Error(`You can send up to ${usd(this.net.day)} in 24 hours, from all your devices together. You have ${usd(Math.max(0, left))} left.`); }
-    const base = BigInt(block.baseFeePerGas), tip = GWEI, max = (base * 2n > 20n * GWEI ? base * 2n : 20n * GWEI) + tip, full = BigInt(have);
+    const mark = this.mark(what?.conv, what), last = (mark || !own && this.net.real) && await this.newest(Number(BigInt(made)));
+    if (mark) {
+      const at = what.id ? this.chat.msgs[what.conv]?.find(m => m.pay?.k === 'ask' && m.pay.id === what.id)?.ts : what.debt.at; let was;
+      try { was = await this.marked(mark, Math.min(at || Infinity, last.at * 1000 - DAY / 24), last); } catch (e) { throw e.lost ? e : new Error('Couldn’t check whether another of your devices has already paid this. Try again in a moment.'); }
+      if (was) { if (what.id) await this.chat.db.put(`gave-${this.net.key}${what.conv}${what.id}`, 'elsewhere'); throw new Error('You’ve already paid this from another device. It will show here when your messages arrive.'); }
+    }
+    if (!own && this.net.real) { const left = await this.left(last); if (a > left) throw new Error(`You can send up to ${usd(this.net.day)} in 24 hours, from all your devices together. You have ${usd(Math.max(0, left))} left.`); }
+    const base = BigInt(block.baseFeePerGas), tip = GWEI, most = (base * 2n > 20n * GWEI ? base * 2n : 20n * GWEI) + tip, max = mark ? (most / GWEI + 1n) * GWEI + mark : most, full = BigInt(have);
     if (a === 'all') { a = Math.floor(Number((full - 120000n * max) / TINY) / UNIT) * UNIT; if (a <= 0) throw new Error('There isn’t enough to send after the network’s fee.'); }
     if (full < BigInt(a) * TINY) throw new Error(`You don’t have enough${this.net.real ? '' : ' test money'}. You have ${usd(Number(full / TINY))}.`);
     let used; try { used = BigInt(await this.call('eth_estimateGas', { from: this.me.address, to: USDC, data: '0xa9059cbb' + word(to) + word(hex(BigInt(a))) })); } catch (e) { throw e.lost ? e : new Error('The network won’t allow this payment.'); }

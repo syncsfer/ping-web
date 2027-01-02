@@ -178,7 +178,7 @@ export function makePlans(ui) {
     sheet(conv) { live(() => { const all = rows(conv, true); return { title: 'Plans', cards: 1, body: [all.length ? h('div', { class: 'plan-rows' }, all) : h('p', { class: 'muted' }, 'Nothing planned here yet.'), btn('Calendar', () => showCalendar(conv)), h('h3', {}, 'Add'), tiles(tools(conv))] }; }); },
     add(conv, file) { openSheet(() => ({ title: 'Add', body: [tiles([['Photo or file', ICONS.clip, () => { closeSheet(); file(); }], ...tools(conv), ...ui.pays.tools(conv)]), h('p', { class: 'muted' }, 'Everyone in this chat sees plans and can take part. They’re end-to-end encrypted, like your messages.')] })); },
     // A debt as it's about to be paid, or null if it has changed. n: how many payments like it were recorded before
-    owed(chat, { conv, d }) { const b = chat.boards.view(conv); return debts(b).some(x => alike(x, d)) ? { conv, d, n: b.pays.filter(x => alike(x, d)).length } : null; },
+    owed(chat, { conv, d }) { const b = chat.boards.view(conv); return debts(b).some(x => alike(x, d)) ? { conv, d, n: b.pays.filter(x => alike(x, d)).length, at: Math.min(...b.bills.filter(x => x.c === d.c).map(x => x.at)) } : null; }, // at: since when it can have been owed
     // After a debt was paid. It's recorded even if the amounts changed meanwhile, because the money has moved, but not if the
     // other person recorded it first. Named after the payment, so that it can't be recorded twice.
     async settled(chat, { conv, d, n = 0 }, { tx, at }) {

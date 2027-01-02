@@ -87,7 +87,7 @@ function makeKind(ui, net) {
     const build = () => {
       const own = pay(), was = o.was || {}, box = h('input', { name: 'a', required: !o.all, inputmode: 'decimal', autocomplete: 'off', maxlength: 16, 'aria-label': 'Amount in dollars' }), fit = () => { box.style.width = `calc(${Math.max(4, box.value.length)}ch + .1em)`; box.parentNode?.classList.toggle('long', box.value.length > 7); };
       amountBox(box, () => 'USD'); const start = was.a ?? (o.a ? (o.a / 1e6).toFixed(2) : ''); if (start) { box.value = start; box.dispatchEvent(new Event('input')); } box.addEventListener('input', fit); fit();
-      const have = h('p', { class: 'muted middle' }), tell = () => { if (own.have !== undefined) have.textContent = `You have ${usd(own.have)}`; }; if (!o.ask) { tell(); own.balance().then(tell, () => {}); }
+      const have = h('p', { class: 'muted middle' }), tell = () => { if (own.have !== undefined && !localStorage.hideSum) have.textContent = `You have ${usd(own.have)}`; }; if (!o.ask) { tell(); own.balance().then(tell, () => {}); }
       const f = form([o.conv && h('div', { class: 'whom' }, ui.avatar(o.conv), h('b', {}, personName(o.conv))), h('div', { class: 'enter' }, h('span', { 'aria-hidden': 'true' }, '$'), box), have,
         o.before?.(was), o.address && h('label', { class: 'field' }, h('span', {}, o.address), h('input', { name: 'to', required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, maxlength: 60, placeholder: '0x…', value: was.to ?? o.to ?? '' })),
         o.all && h('label', { class: 'agree' }, h('input', { type: 'checkbox', name: 'all', checked: !!was.all }), h('span', {}, 'Send everything')), h('p', { class: 'muted middle' }, o.note)], o.label || 'Continue', async f => {
@@ -133,7 +133,7 @@ function makeKind(ui, net) {
       h('button', { type: 'button', class: 'textual', onclick: receipt }, drawn(ART.share, 18), 'Share receipt'), btn('Done', () => closeSheet(), 'primary')] }; };
   async function review(conv, what, back) {
     const own = pay(), debt = what.debt && ui.owed(own.chat, what.debt); await own.unpaid(conv, what.id); if (what.debt && !debt) throw new Error('This expense has just changed. Look at the amounts again.'); const q = await own.quote(what.to, what.a, false, { conv, id: what.id, debt }); if (pay() !== own) return;
-    const before = net.real && ui.chat.msgs[conv]?.filter(m => m.from === conv && m.pay?.real && m.pay.to).some(m => m.pay.to !== q.to);
+    const last = net.real && await own.chat.db.get(`payto-${net.key}${conv}`), before = net.real && (last && last !== q.to || ui.chat.msgs[conv]?.filter(m => m.from === conv && m.pay?.real && m.pay.to).some(m => m.pay.to !== q.to));
     confirmPay(q, { who: personName(conv), pic: ui.avatar(conv), conv, what, back, warn: before && `${personName(conv)} has used a different payment address before. If that surprises you, call them and ask.`,
       note: 'Payments are public and final.' + (what.debt ? ' This also marks the expense as paid.' : '') });
   }

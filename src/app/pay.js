@@ -129,8 +129,8 @@ export class Pay {
   // Everything paid and received that this device knows of, newest first
   history() {
     const me = this.chat.me.pub, l = Object.values(this.chat.msgs).flat().filter(m => m.pay?.k === 'sent' && this.is(m.pay) && !m.deleted);
-    for (const m of l) if (m.from !== me) this.check(m);
-    return [...l.filter(m => m.from === me || m.pay.ok === 1).map(m => ({ at: m.ts, a: m.pay.a, tx: m.pay.tx, who: m.conv, in: m.from !== me })), ...this.moves || []].sort((x, y) => y.at - x.at);
+    for (const m of l.filter(m => m.from !== me).sort((x, y) => y.ts - x.ts)) this.check(m);
+    return [...l.filter(m => m.from === me || m.pay.ok === 1 && this.chat.convs[m.conv]?.state !== 'request').map(m => ({ at: m.ts, a: m.pay.a, tx: m.pay.tx, who: m.conv, in: m.from !== me })), ...this.moves || []].sort((x, y) => y.at - x.at);
   } // rounded down
   // What the last message from this person gave as their address
   addressOf(conv) { return this.chat.msgs[conv]?.findLast(m => m.from === conv && !m.deleted && this.is(m.pay) && m.pay.to)?.pay.to || null; }
@@ -257,7 +257,11 @@ export class Pay {
     return (await read()).filter(x => x.out);
   }
   // The signed payment is stored before it's sent. If the app closes midway, sending the same one again can't pay twice.
-  async pay(conv, q, { id, debt } = {}) {
+  async pay(...x) {
+    if (this.paying) throw new Error('Your last payment is still on its way. Wait for it to finish.');
+    this.paying = true; try { return await this.start(...x); } finally { this.paying = false; }
+  }
+  async start(conv, q, { id, debt } = {}) {
     if (this.busy || await this.pending()) throw new Error('Your last payment is still on its way. Wait for it to finish.');
     if (this.chat.stopped) throw new Error('SendBloc is open in another window.');
     await this.unpaid(conv, id);
@@ -303,6 +307,7 @@ export class Pay {
       if (this.chat.convs[p.conv]?.state !== 'ok') await this.inTurn(async () => { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }), ...(p.out && { out: p.out }) }, ...l].slice(0, 300)); });
       else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
       if (p.debt) await Promise.resolve(this.onDebt?.(p.debt, p)).catch(() => {}); // before it's forgotten here, or closing the app now would leave the expense unpaid
+      if (this.chat.convs[p.conv]?.state === 'ok') await this.chat.db.put(`payto-${this.net.key}${p.conv}`, p.to); // to notice later if they give another address
       if (p.id) await this.chat.db.put(`gave-${this.net.key}${p.conv}${p.id}`, p.tx);
       await this.chat.db.del(this.net.slot); this.lookedAt = 0;
       return 'paid';
@@ -311,7 +316,10 @@ export class Pay {
   // Looks a payment up on the network instead of believing the message: it must have worked, be to us, be for that amount,
   // come from the sender, and not have been counted already.
   check(m) {
-    const key = m.from + m.id, last = this.looked[key]; if (m.pay.ok === 1 || m.pay.ok === -1 || last === 'now' || Date.now() - last < 15000) return; this.looked[key] = 'now';
+    // Only for people who were accepted, a few at a time for each of them, and less often each time it isn't found. Otherwise
+    // someone could send many false claims and keep the connection too busy for real payments.
+    const key = m.from + m.id, last = this.looked[key], run = this.running ||= {}; if (m.pay.ok === 1 || m.pay.ok === -1 || this.chat.convs[m.conv]?.state !== 'ok' || last === 'now' || last?.next > Date.now() || run[m.conv] >= 3) return;
+    this.looked[key] = 'now'; run[m.conv] = (run[m.conv] || 0) + 1; const gap = last ? Math.min(last.gap * 2, 3600000) : 15000;
     (async () => {
       const { tx, a, sig } = m.pay; await this.right(); const r = await this.call('eth_getTransactionReceipt', tx);
       if (!r) { if (Date.now() - m.ts > 600000) m.pay.ok = -2; return; } // not final, as the network may be behind or no longer list old ones
@@ -321,7 +329,10 @@ export class Pay {
       const known = 'got-' + this.net.key + tx, was = await this.chat.db.get(known); // kept apart from the messages, which can be removed
       const again = was && was !== key || Object.values(this.chat.msgs).flat().some(x => x !== m && x.pay?.tx === tx && x.pay.ok === 1);
       m.pay.ok = log && !again ? 1 : -1; if (m.pay.ok === 1) await this.chat.db.put(known, key); this.lookedAt = 0; if (!m.deleted && this.chat.msgs[m.conv]?.includes(m)) await this.chat.db.put('m:' + key, m);
-    })().catch(() => {}).finally(() => { this.looked[key] = Date.now(); this.chat.onChange(); if (!m.pay.ok && !this.chat.stopped) setTimeout(() => this.chat.onChange(), 15500); });
+    })().catch(() => {}).finally(() => {
+      this.looked[key] = { next: Date.now() + gap, gap }; this.chat.onChange(); setTimeout(() => { run[m.conv]--; if (!this.chat.stopped) this.chat.onChange(); }, 300);
+      if (!m.pay.ok && !this.chat.stopped && !this.soon) this.soon = setTimeout(() => { this.soon = null; this.chat.onChange(); }, gap + 500);
+    });
   }
 }
 export const usd = a => new Intl.NumberFormat([], { style: 'currency', currency: 'USD', maximumFractionDigits: a && a < UNIT ? 4 : 2 }).format(a < UNIT ? a / 1e6 : Math.floor(a / UNIT) / 100);

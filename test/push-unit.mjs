@@ -14,6 +14,10 @@ const ask = { e: good.e, auth: 'vapid t=a.b-c.d_e, k=xyz', body: 'AAAA', call: f
 for (const e of [...bad, 'https://u:p@fcm.googleapis.com/x']) assert.equal((await call({ ...ask, e })).c, 400, e); for (const x of [{ auth: 'Bearer x' }, { auth: 'vapid t=a, k=b\r\nX: y' }, { body: '!' }, { body: 'A'.repeat(1001) }, { call: 1 }]) assert.equal((await call({ ...ask, ...x })).c, 400); assert.equal((await call(null)).c, 400); assert.equal((await call('{', 'GET')).c, 405);
 { let c; const res = { setHeader() {}, status(x) { c = x; return res; }, json() {}, end() {} }; await wake({ method: 'POST', get body() { throw new Error('Invalid JSON'); } }, res); assert.equal(c, 400); } // how the host reports a broken body
 assert.equal(sent.length, 1);
+// Limits, per minute: one device, and one connection
+{ const real = Date.now; let t = real(); Date.now = () => t; const at = async (e, ip) => { let c; const res = { setHeader() {}, status(x) { c = x; return res; }, json() {}, end() {} }; await wake({ method: 'POST', headers: { 'x-real-ip': ip }, body: { ...ask, e } }, res); return c; };
+  t += 60000; const codes = []; for (let i = 0; i < 62; i++) codes.push(await at(good.e, '1.1.1.' + i)); assert.deepEqual(codes.slice(58), [200, 200, 429, 429]); assert.equal(await at(good.e + '2', '2.2.2.2'), 200); // others go on getting theirs
+  for (let i = 0; i < 600; i++) assert.equal(await at(good.e + 'a' + i, '3.3.3.3'), 200); assert.equal(await at(good.e + 'b', '3.3.3.3'), 429); assert.equal(await at(good.e + 'b', '4.4.4.4'), 200); t += 60000; assert.equal(await at(good.e, '3.3.3.3'), 200); Date.now = real; }
 // Pressing an alert that came while the page was paused only brings the page back. It used to open the chat of an earlier alert.
 { const on = {}, said = [], page = { url: 'https://x/app/', postMessage: m => said.push(m), focus: async () => said.push('focus') }, { readFileSync } = await import('node:fs'), vm = await import('node:vm');
   vm.runInNewContext(readFileSync(new URL('../src/app/sw.js', import.meta.url), 'utf8'), { URL, self: { addEventListener: (t, f) => { on[t] = f; }, clients: { matchAll: async () => [page] } } });

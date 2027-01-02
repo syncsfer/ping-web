@@ -2847,8 +2847,11 @@ label2(i,of)),sent.until);sent.ids.push(ev.id);for(let tries=0;;tries++)try{awai
 await each(of,of>LARGE?8:4,async i=>{let got=await pool.collect({kinds:[1059],"#p":[boxOf(key,i)]},piecesFrom(home,of>LARGE,i,seen),async(ev,url)=>{let b=await decrypt(
 lock2,pieceOf(ev),label2(i,of));if(b.length!==PIECE)throw new Error("Bad piece");return ids?.push(ev.id),foundAt(home,url,seen),b});if(!got)throw new Error(pool.
 up?"It\u2019s no longer available.":"No connection.");out.set(got,i*PIECE),moved(++n/of)});let bytes=out.slice(0,f.s);if(bytesToHex(sha256(bytes))!==f.h)throw new Error(
-"It arrived damaged.");return bytes}var SITE="https://www.sendbloc.com";var ARC={key:"real",wire:"arc:",flag:"realPay",chain:5042n,node:typeof __REAL__>"u"||!__REAL__?"":typeof __ARC_REAL__>"u"?"wss://rpc.mainnet.arc.io":__ARC_REAL__,
-site:"https://explorer.arc.io/tx/",slot:"paying-real",words:"SendBloc payment",most:2e7,day:5e7,real:!0};var READ=1e9;var GWEI=10n**9n,TINY=10n**12n;var isAddress=a=>typeof a=="string"&&/^0x[0-9a-f]{40}$/.test(a)&&!/^0x0{40}$/.test(a),isTx=t=>typeof t=="string"&&/^0x[0-9a-f]{64}$/.test(t),isSum=a=>Number.isSafeInteger(
+"It arrived damaged.");return bytes}var SITE="https://www.sendbloc.com";var nodes=list2=>list2.split(",").filter(Boolean),TEST={key:"test",wire:"",flag:"testPay",chain:5042002n,nodes:nodes(typeof __ARC__>"u"?"wss://rpc.testnet.arc.i\
+o,wss://rpc.quicknode.testnet.arc.io,wss://rpc.blockdaemon.testnet.arc.io/websocket":__ARC__),site:"https://explorer.testnet.arc.io/tx/",slot:"paying",words:"Se\
+ndBloc test payment",most:1e8,day:1/0},ARC={key:"real",wire:"arc:",flag:"realPay",chain:5042n,nodes:nodes(typeof __REAL__>"u"||!__REAL__?"":typeof __ARC_REAL__>
+"u"?"wss://rpc.mainnet.arc.io,wss://rpc.quicknode.mainnet.arc.io,wss://rpc.blockdaemon.mainnet.arc.io/websocket":__ARC_REAL__),site:"https://explorer.arc.io/tx/",
+slot:"paying-real",words:"SendBloc payment",most:2e7,day:5e7,real:!0};var READ=1e9;var GWEI=10n**9n,TINY=10n**12n;var isAddress=a=>typeof a=="string"&&/^0x[0-9a-f]{40}$/.test(a)&&!/^0x0{40}$/.test(a),isTx=t=>typeof t=="string"&&/^0x[0-9a-f]{64}$/.test(t),isSum=a=>Number.isSafeInteger(
 a)&&a>0,isId=s=>typeof s=="string"&&/^[0-9a-f]{16,64}$/.test(s);function readPay(p){if(!p||typeof p!="object"||typeof p.k!="string")return null;let real=p.k.startsWith("arc:"),k=real?p.k.slice(4):p.k,out=x=>({k,...x,...real&&
 {real:1}}),sum=isSum(p.a)&&p.a<=READ;return k==="want"?out({}):k==="addr"&&isAddress(p.to)?out({to:p.to}):k==="ask"&&isAddress(p.to)&&sum&&isId(p.id)?out({to:p.
 to,a:p.a,id:p.id}):k==="sent"&&sum&&isTx(p.tx)&&typeof p.sig=="string"&&/^0x[0-9a-f]{130}$/.test(p.sig)&&(p.id===void 0||isId(p.id))?out({a:p.a,tx:p.tx,sig:p.sig,

@@ -262,7 +262,7 @@ export class Pay {
     if (this.chat.stopped) throw new Error('SendBloc is open in another window.');
     await this.unpaid(conv, id);
     if (q.chain !== this.net.chain) throw new Error('That payment was for another network.');
-    const signed = q.out ? this.signOut(q) : { ...signTransfer(this.me.priv, q), nonce: Number(q.nonce) }, { tx } = signed; await this.chat.db.put(this.net.slot, { ...signed, conv, to: q.to, a: q.a, at: Date.now(), ...(q.out && { out: q.out }), ...(q.own && { own: 1 }), ...(id && { id }), ...(debt && { debt }) });
+    const signed = q.out ? this.signOut(q) : { ...signTransfer(this.me.priv, q), nonce: Number(q.nonce) }, { tx } = signed; q.tx = (signed.next || signed).tx; await this.chat.db.put(this.net.slot, { ...signed, conv, to: q.to, a: q.a, at: Date.now(), ...(q.out && { out: q.out }), ...(q.own && { own: 1 }), ...(id && { id }), ...(debt && { debt }) });
     if (!q.own) await this.chat.db.put('paid-' + this.net.key, [...await this.today(), { at: Date.now(), a: q.a, tx }]);
     const r = await this.finish(); if (r === 'waiting') this.later(); return r;
   }

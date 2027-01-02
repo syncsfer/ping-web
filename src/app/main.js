@@ -495,8 +495,9 @@ function sidebar(side) {
       h('span', { class: 'conv-last' }, isSecret(id) && c.state === 'request' ? 'Wants to start a secret chat' : isSecret(id) && !m ? { asking: 'Waiting for them to accept', ended: 'Secret chat ended' }[c.state] || 'Secret chat' : c.state === 'request' ? 'Message request' : c.state === 'joining' ? 'Waiting to join' : m?.notice ? noticeText(m.notice) : m?.deleted ? deletedText(m) : m ? (m.from === chat.me.pub ? 'You: ' : '') + textOf(m) : 'No messages yet')),
     c.unread > 0 && h('span', { class: 'count', 'aria-label': c.unread + ' unread' }, String(c.unread))); };
   const onscroll = e => { if (e.target.clientHeight && e.target === e.currentTarget) sideAt[side] = e.target.scrollTop; };
-  return h('aside', { class: 'side' + (tab === 'chats' ? '' : ' grouped') },
-    h('header', {}, h('div', { class: 'grow' }, me !== home && h('strong', {}, labelOf(me)), me !== home && h('small', {}, kindOf(me)), h('h1', {}, TITLES[tab])),
+  return h('aside', { class: 'side' + (tab === 'chats' ? '' : ' grouped') + (tab === 'pay' ? ' paying' : '') },
+    h('header', {}, h('div', { class: 'grow' }, me !== home && h('strong', {}, labelOf(me)), me !== home && h('small', {}, kindOf(me)), h('h1', {}, tab === 'pay' && h('img', { src: 'icon-192.png', alt: '', width: 34, height: 34 }), TITLES[tab])),
+      tab === 'pay' && icon('Scan', drawn(ICONS.scan), () => scan()),
       tab === 'chats' && icon('My QR code', drawn(ICONS.qr), () => openSheet(share)),
       tab === 'chats' ? icon('New conversation', drawn(ICONS.plus), () => openSheet(() => newChat())) : tab === 'calendar' ? icon('New event', drawn(ICONS.plus), () => plans.newEvent()) : tab === 'plans' && icon('New plan', drawn(ICONS.plus), () => plans.newPlan()),
       h('span', { class: 'swap' }, h('button', { type: 'button', class: 'face', 'aria-label': 'Switch identity', title: 'Switch identity', onclick: () => openSheet(identities) }, avatar(chat.me.pub)), [...sessions.values()].some(s => s !== me && unreadOf(s.chat)) && h('i', { role: 'img', 'aria-label': 'New messages for another identity' }))),
@@ -849,7 +850,7 @@ function openSheet(build) {
   const again = sheet?.open && sheet.build === build && sheet;
   if (!again && sheet) { sheet.close(); sheet.remove(); }
   const own = sheet = again || h('dialog', { class: 'sheet', 'aria-labelledby': 'sheet-name', ...outside, onclose: () => { own.remove(); if (sheet === own) asking?.close(); settle(); } }); // removed so the 12 words don't linger in the page
-  const content = build();
+  const content = build(); if (content.look) own.className = 'sheet ' + content.look;
   if (content.cards) { // each heading starts its own card
     const out = [h('section', { class: 'box' })];
     for (const el of [content.body].flat(9).filter(Boolean)) { if (el.tagName === 'H3') out.push(h('section', { class: 'box' })); out.at(-1).append(el); }
@@ -857,7 +858,7 @@ function openSheet(build) {
   }
   own.build = build; own.rev = chat?.boards.rev; const half = again ? [...own.querySelectorAll('input[type=text],input:not([type]),textarea')].filter(x => x.value !== (x._val ?? '')).map(x => [markOf(x), x.value]) : []; // typed but not saved yet
   const top = own.scrollTop, at = again && document.activeElement, held = at && own.contains(at) && markOf(at), typed = held && at.type === 'text' && [at.value, at.selectionStart, at.selectionEnd];
-  sheet.replaceChildren(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, h('h2', { id: 'sheet-name' }, content.title), icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
+  sheet.replaceChildren(h('div', { class: 'sheet-body' }, h('div', { class: 'sheet-top' }, content.look && (content.back ? icon('Back', drawn(ICONS.back), content.back) : content.extra ? icon('Close', drawn(ICONS.close), () => sheet.close()) : h('span')), h('h2', { id: 'sheet-name' }, content.title), content.extra || icon('Close', drawn(ICONS.close), () => sheet.close())), content.body));
   for (const [mark, v] of half) { const el = [...own.querySelectorAll('input,textarea')].find(x => markOf(x) === mark); if (el) el.value = v; }
   if (again) { own.scrollTop = top; const el = held && [...own.querySelectorAll(at.tagName)].find(x => markOf(x) === held); if (el) { if (typed) { el.value = typed[0]; el.setSelectionRange(typed[1], typed[2]); } el.focus({ preventScroll: true }); } } else { document.body.append(sheet); sheet.showModal(); settle(); }
 }

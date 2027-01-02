@@ -63,4 +63,6 @@ async function lab(PORT, opts = {}) {
   L.end = async () => { await b.close(); relays.forEach(r => r.stop()); srv.close(); srv.closeAllConnections(); };
   return L;
 }
-module.exports = { lab, wait, build };
+// Slides the payment slider all the way, as a thumb would. name: what the button under it says.
+const slide = async (p, name) => { if (name) await p.locator('.slide .btn', { hasText: name }).waitFor({ state: 'attached' }); const k = p.locator('.track i'); await k.scrollIntoViewIfNeeded(); await wait(250); const a = await k.boundingBox(), t = await p.locator('.track').boundingBox(), y = a.y + a.height / 2, x = a.x + a.width / 2; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + t.width / 2, y, { steps: 4 }); await p.mouse.move(x + t.width, y, { steps: 4 }); await p.mouse.up(); };
+module.exports = { lab, wait, build, slide };

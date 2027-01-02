@@ -1,4 +1,4 @@
-const CACHE = 'sendbloc-f5da812c73';
+const CACHE = 'sendbloc-b9f5844aed';
 const REMINDED = 'sendbloc-reminded'; // which reminders this device has shown
 const SHELL = ['/app/', '/app/app.js', '/app/media.js', '/app/style.css', '/app/outfit.woff2', '/app/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));

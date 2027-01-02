@@ -1,0 +1,7 @@
+// A stand-in for Circle's transfer service. It knows what was burned on the stand-in for Arc, and delivers when it's told to.
+module.exports = (port, net) => { const c = { asked: [], fee: 52344, rate: 0, ready: false, lie: null, down: false };
+  const server = require('node:http').createServer((q, r) => { c.asked.push(q.url); r.setHeader('Access-Control-Allow-Origin', '*'); r.setHeader('Content-Type', 'application/json'); if (c.down) { r.statusCode = 503; return r.end('{}'); }
+    if (/^\/v2\/burn\/USDC\/fees\/26\/\d+\?forward=true$/.test(q.url)) return r.end(JSON.stringify([1000, 2000].map(finalityThreshold => ({ finalityThreshold, minimumFee: c.rate, forwardFee: { low: c.fee, med: c.fee, high: c.fee } }))));
+    const tx = q.url.match(/^\/v2\/messages\/26\?transactionHash=(0x[0-9a-f]{64})$/)?.[1], b = net.burns.find(b => b.tx === tx); if (!b) { r.statusCode = 404; return r.end('{"error":"Message not found for provided parameters"}'); }
+    r.end(JSON.stringify({ messages: [{ status: 'complete', forwardState: c.ready ? 'COMPLETE' : 'PENDING', ...(c.ready && { forwardTxHash: '0x' + 'fe'.repeat(32), destinationMintTxHash: '0x' + 'fe'.repeat(32) }), decodedMessage: { destinationDomain: String(b.domain), decodedMessageBody: { amount: String(b.a), mintRecipient: b.to, feeExecuted: String(b.cost), ...c.lie } } }] })); });
+  return new Promise(ok => server.listen(port, '127.0.0.1', () => ok(Object.assign(c, { stop: () => server.close() })))); };

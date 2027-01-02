@@ -8,6 +8,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import * as C from './crypto.js';
 import { isExtension } from './platform.js';
+import { CASH_TEST, allowCall, burnCall, delivered, delivery } from './cash.js';
 export const FAUCET = 'https://faucet.circle.com';
 // The master switch. While it's off, nothing in SendBloc can connect to the real network. Turn it on in scripts/build.mjs.
 export const REAL = !isExtension && (typeof __REAL__ === 'undefined' ? false : __REAL__);
@@ -66,8 +67,9 @@ function rlp(x) {
   const b = typeof x === 'bigint' ? bare(x) : x; return b.length === 1 && b[0] < 128 ? b : concatBytes(head(b.length, 0x80), b);
 }
 // A signed transfer of USDC, ready to send (EIP-1559)
-export function signTransfer(priv, { chain = TEST.chain, nonce, tip, max, gas, to, a }) {
-  const call = hexToBytes('a9059cbb' + word(to) + word(hex(BigInt(a)))), parts = [chain, nonce, tip, max, gas, hexToBytes(USDC.slice(2)), 0n, call, []], kind = Uint8Array.of(2);
+export const signTransfer = (priv, { to, a, ...x }) => signCall(priv, { ...x, to: USDC, call: hexToBytes('a9059cbb' + word(to) + word(hex(BigInt(a)))) });
+function signCall(priv, { chain = TEST.chain, nonce, tip, max, gas, to, call }) {
+  const parts = [chain, nonce, tip, max, gas, hexToBytes(to.slice(2)), 0n, call, []], kind = Uint8Array.of(2);
   const s = secp256k1.sign(keccak_256(concatBytes(kind, rlp(parts))), priv), raw = concatBytes(kind, rlp([...parts, BigInt(s.recovery), s.r, s.s]));
   return { raw: '0x' + bytesToHex(raw), tx: '0x' + bytesToHex(keccak_256(raw)) };
 }
@@ -107,7 +109,9 @@ function several(net) {
   };
 }
 const lines = {}, linesOf = net => { if (net.real && !REAL) throw new Error('Payments aren’t available.'); return lines[net.key] ||= several(net); };
+const ceiling = base => (base * 2n > 20n * GWEI ? base * 2n : 20n * GWEI) + GWEI; // the most to pay the network for each unit of work
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const BURN = 250000n, CUT = 'Cashing out was interrupted before any money left. Nothing was sent.'; // BURN: room for the second step, which takes about half of it
 const claim = (net, tx, pub) => `${net.words}\n${tx}\n${pub}`; // ties a payment, which anyone can see, to the person who made it
 
 export class Pay {
@@ -190,6 +194,14 @@ export class Pay {
     return this.net.day - [...here, ...sent.filter(x => !known.has(x.tx))].reduce((n, x) => n + x.a, 0);
   }
 
+  // Where things stand, for a new payment
+  async begin() {
+    if (await this.pending()) { if (!this.busy) this.keepOn(); throw new Error('Your last payment is still on its way. Wait for it to finish.'); }
+    await this.right();
+    const [have, block, nonce, made] = await Promise.all([this.call('eth_getBalance', this.me.address, 'latest'), this.call('eth_getBlockByNumber', 'latest', false), this.call('eth_getTransactionCount', this.me.address, 'pending'), this.call('eth_getTransactionCount', this.me.address, 'latest')]);
+    if (BigInt(nonce) > BigInt(made)) throw new Error('A payment from another of your devices is still on its way. Try again in a moment.');
+    return { full: BigInt(have), base: BigInt(block.baseFeePerGas), nonce, made };
+  }
   // Everything needed to show what a payment will cost before it's agreed to
   // own: to another wallet of theirs, where the limits for paying people don't apply. a can then be 'all'.
   // what: the request or expense it's for, if any: { conv, id, debt }
@@ -198,10 +210,7 @@ export class Pay {
     if (to === USDC) throw new Error('That’s the address of USDC itself. Money sent there would be lost.');
     if (to === this.me.address) throw new Error('That’s your own payment address.');
     if (!own && a > this.net.most) throw new Error(`You can send up to ${usd(this.net.most)} at a time.`);
-    if (await this.pending()) { if (!this.busy) this.keepOn(); throw new Error('Your last payment is still on its way. Wait for it to finish.'); }
-    await this.right();
-    const [have, block, nonce, made] = await Promise.all([this.call('eth_getBalance', this.me.address, 'latest'), this.call('eth_getBlockByNumber', 'latest', false), this.call('eth_getTransactionCount', this.me.address, 'pending'), this.call('eth_getTransactionCount', this.me.address, 'latest')]);
-    if (BigInt(nonce) > BigInt(made)) throw new Error('A payment from another of your devices is still on its way. Try again in a moment.');
+    const { full, base, nonce, made } = await this.begin();
     // After the nonce, which only one payment can use: if another device pays from here on, this payment can't go through
     const mark = this.mark(what?.conv, what), last = (mark || !own && this.net.real) && await this.newest(Number(BigInt(made)));
     if (mark) {
@@ -210,7 +219,7 @@ export class Pay {
       if (was) { if (what.id) await this.chat.db.put(`gave-${this.net.key}${what.conv}${what.id}`, 'elsewhere'); throw new Error('You’ve already paid this from another device. It will show here when your messages arrive.'); }
     }
     if (!own && this.net.real) { const left = await this.left(last); if (a > left) throw new Error(`You can send up to ${usd(this.net.day)} in 24 hours, from all your devices together. You have ${usd(Math.max(0, left))} left.`); }
-    const base = BigInt(block.baseFeePerGas), tip = GWEI, most = (base * 2n > 20n * GWEI ? base * 2n : 20n * GWEI) + tip, max = mark ? (most / GWEI + 1n) * GWEI + mark : most, full = BigInt(have);
+    const tip = GWEI, most = ceiling(base), max = mark ? (most / GWEI + 1n) * GWEI + mark : most;
     if (a === 'all') { a = Math.floor(Number((full - 120000n * max) / TINY) / UNIT) * UNIT; if (a <= 0) throw new Error('There isn’t enough to send after the network’s fee.'); }
     if (full < BigInt(a) * TINY) throw new Error(`You don’t have enough${this.net.real ? '' : ' test money'}. You have ${usd(Number(full / TINY))}.`);
     let used; try { used = BigInt(await this.call('eth_estimateGas', { from: this.me.address, to: USDC, data: '0xa9059cbb' + word(to) + word(hex(BigInt(a))) })); } catch (e) { throw e.lost ? e : new Error('The network won’t allow this payment.'); }
@@ -218,13 +227,42 @@ export class Pay {
     if (full < BigInt(a) * TINY + gas * max) throw new Error(`You need a little more ${this.name} to cover the network’s fee.`);
     return { chain: this.net.chain, own: !!own, to, a, nonce: BigInt(nonce), tip, max, gas, fee: Number(used * (base + tip) / TINY), have: Number(full / TINY) };
   }
+  get cash() { return this.net.real ? null : CASH_TEST; } // cashing out works with test money only, for now
+  // The same for cashing out to another network. a: what leaves the balance; the delivery fee is taken from it.
+  async quoteOut(to, a, key) {
+    const { cash } = this, place = cash?.places[key]; if (!place) throw new Error('Choose a network.');
+    if (!isAddress(to) || !isSum(a)) throw new Error('That amount or address isn’t right.');
+    if ([USDC, cash.bridge, ...Object.values(cash.places).map(p => p.usdc)].includes(to)) throw new Error('That’s the address of a contract, not of a wallet. Money sent there would be lost.');
+    if (to === this.me.address) throw new Error(`That’s your SendBloc payment address. SendBloc can’t show or send money on ${place.name}.`);
+    const { full, base, nonce } = await this.begin(), { cost, speed } = await delivery(cash, place, a), max = ceiling(base);
+    if (a - cost < UNIT) throw new Error(`Delivery to ${place.name} costs about ${usd(cost)}. Enter more than that.`);
+    if (full < BigInt(a) * TINY) throw new Error(`You don’t have enough${this.net.real ? '' : ' test money'}. You have ${usd(Number(full / TINY))}.`);
+    let used; try { used = BigInt(await this.call('eth_estimateGas', { from: this.me.address, to: USDC, data: '0x' + bytesToHex(allowCall(cash.bridge, a)) })); } catch (e) { throw e.lost ? e : new Error('The network won’t allow this payment.'); }
+    const gas = used * 3n / 2n; if (gas > 500000n || max > 10000n * GWEI) throw new Error('The network’s fee is unusually high right now. Try again later.');
+    if (full < BigInt(a) * TINY + (gas + BURN) * max) throw new Error(`You need a little more ${this.name} to cover the network’s fee.`);
+    return { chain: this.net.chain, own: true, to, a, nonce: BigInt(nonce), tip: GWEI, max, gas, fee: Number((used + BURN / 2n) * (base + GWEI) / TINY), have: Number(full / TINY), speed, out: { place: key, cost, gets: a - cost } };
+  }
+  // Two steps, both signed when it's agreed to: letting Circle's contract take exactly this amount, then having it do so
+  signOut(q) {
+    const { cash } = this, { chain, tip, max, nonce } = q, { domain } = cash.places[q.out.place];
+    return { ...signCall(this.me.priv, { chain, tip, max, nonce, gas: q.gas, to: USDC, call: allowCall(cash.bridge, q.a) }), nonce: Number(nonce), next: { ...signCall(this.me.priv, { chain, tip, max, nonce: nonce + 1n, gas: BURN, to: cash.bridge, call: burnCall({ a: q.a, domain, to: q.to, usdc: USDC, cost: q.out.cost, speed: q.speed }) }), nonce: Number(nonce) + 1 } };
+  }
+  // One change to the history at a time, or one could undo another
+  inTurn(f) { return this.turn = (this.turn || Promise.resolve()).catch(() => {}).then(f); }
+  // The ones so far, newest first, after asking about those that haven't arrived
+  async outs() {
+    const key = 'moves-' + this.net.key, read = async () => (await this.chat.db.get(key)) || [], wait = (await read()).filter(x => x.out && !x.out.tx).slice(0, 5);
+    const news = new Map(); await Promise.all(wait.map(async x => { const r = await delivered(this.cash, x).catch(() => null); if (r) news.set(x.tx, r); }));
+    if (news.size) await this.inTurn(async () => { const l = await read(); for (const x of l) { const r = news.get(x.tx); if (r) Object.assign(x.out, { tx: r.hash, gets: r.gets }); } if (!this.chat.stopped) await this.chat.db.put(key, this.moves = l); });
+    return (await read()).filter(x => x.out);
+  }
   // The signed payment is stored before it's sent. If the app closes midway, sending the same one again can't pay twice.
   async pay(conv, q, { id, debt } = {}) {
     if (this.busy || await this.pending()) throw new Error('Your last payment is still on its way. Wait for it to finish.');
     if (this.chat.stopped) throw new Error('SendBloc is open in another window.');
     await this.unpaid(conv, id);
     if (q.chain !== this.net.chain) throw new Error('That payment was for another network.');
-    const { raw, tx } = signTransfer(this.me.priv, q); await this.chat.db.put(this.net.slot, { raw, tx, conv, to: q.to, a: q.a, nonce: Number(q.nonce), at: Date.now(), ...(q.own && { own: 1 }), ...(id && { id }), ...(debt && { debt }) });
+    const signed = q.out ? this.signOut(q) : { ...signTransfer(this.me.priv, q), nonce: Number(q.nonce) }, { tx } = signed; await this.chat.db.put(this.net.slot, { ...signed, conv, to: q.to, a: q.a, at: Date.now(), ...(q.out && { out: q.out }), ...(q.own && { own: 1 }), ...(id && { id }), ...(debt && { debt }) });
     if (!q.own) await this.chat.db.put('paid-' + this.net.key, [...await this.today(), { at: Date.now(), a: q.a, tx }]);
     const r = await this.finish(); if (r === 'waiting') this.later(); return r;
   }
@@ -240,6 +278,8 @@ export class Pay {
     // Apart from that, nothing that goes wrong here says the payment didn't happen: a busy or broken network, or no space left
     try {
       await this.right(); let r = await this.call('eth_getTransactionReceipt', p.tx), refused;
+      // Cashing out isn't picked up again much later, when the delivery fee may have changed, unless it has already been sent
+      if (!r && p.out && Date.now() - p.at > 600000 && !await this.call('eth_getTransactionByHash', p.tx) && !(await this.others(x => x, 'eth_getTransactionByHash', p.tx)).some(Boolean) && BigInt(await this.call('eth_getTransactionCount', this.me.address, 'latest')) <= BigInt(p.nonce)) return await drop(CUT);
       if (!r) try { await this.call('eth_sendRawTransaction', p.raw); } catch (e) { if (!e.refused) throw e; refused = e; }
       // Only a clear no ends it. After anything else it might still go through, and giving up could lead to paying twice.
       const has = refused && /already|\bknown/i.test(refused.message), no = refused && !has && /insufficient|nonce|underpriced|fee|gas|block|invalid|revert/i.test(refused.message) || refused && Date.now() - p.at > 600000; // or ten minutes of any other no: the next payment takes the same turn, so only one of them can go through
@@ -254,8 +294,13 @@ export class Pay {
       if (!r) return 'waiting';
       if (BigInt(r.status) !== 1n) return await drop('The payment failed, and only the network’s fee was charged. The other address may be blocked.');
       if (this.chat.stopped) return 'waiting'; // another window has taken over, and finishes it
+      if (p.next) { // the first of the two steps of cashing out
+        if (Date.now() - p.at > 600000) return await drop(CUT);
+        const { next, ...rest } = p; for (let i = 0; i < 20 && BigInt(await this.call('eth_getTransactionCount', this.me.address, 'latest')) < BigInt(next.nonce); i++) await wait(300); // connections can be a moment behind each other
+        if (this.chat.stopped) return 'waiting'; await this.chat.db.put(this.net.slot, { ...rest, ...next }); return await this.follow();
+      }
       // To an address, or someone who was blocked or removed meanwhile
-      if (this.chat.convs[p.conv]?.state !== 'ok') { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }) }, ...l].slice(0, 300)); }
+      if (this.chat.convs[p.conv]?.state !== 'ok') await this.inTurn(async () => { const k = 'moves-' + this.net.key, l = (await this.chat.db.get(k)) || []; if (!l.some(x => x.tx === p.tx)) await this.chat.db.put(k, this.moves = [{ at: p.at, a: p.a, tx: p.tx, to: p.to, ...(p.own && { own: 1 }), ...(p.out && { out: p.out }) }, ...l].slice(0, 300)); });
       else if (!this.chat.msgs[p.conv]?.some(m => m.pay?.tx === p.tx)) await this.say(p.conv, this.net.real ? `I sent you ${usd(p.a)} in USDC on Arc.` : `I sent you ${usd(p.a)} in test money. It isn’t real money.`, { k: 'sent', a: p.a, tx: p.tx, sig: this.me.sign(claim(this.net, p.tx, this.chat.me.pub)), ...(p.id && { id: p.id }) });
       if (p.debt) await Promise.resolve(this.onDebt?.(p.debt, p)).catch(() => {}); // before it's forgotten here, or closing the app now would leave the expense unpaid
       if (p.id) await this.chat.db.put(`gave-${this.net.key}${p.conv}${p.id}`, p.tx);

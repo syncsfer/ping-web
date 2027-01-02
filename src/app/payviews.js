@@ -50,6 +50,7 @@ function makeKind(ui, net) {
     return { title: T.title, cards: 1, body: [h('p', {}, h('b', {}, NOTE)), sum, btn('Check again', look),
       h('h3', {}, 'Get test money'), h('p', { class: 'muted' }, 'Copy your payment address, open Circle’s site, choose USDC and Arc Testnet, and paste it there. It’s free.'), h('p', { class: 'addr' }, own.me.shown), btn('Copy address', () => copy(own.me.shown, 'Address'), 'primary'), out('Open Circle’s site', FAUCET),
       h('h3', {}, 'Try it'), h('p', { class: 'muted' }, 'Open a chat, tap + and choose “Send test money”. The other person turns this on with the same link.'), btn('Copy the link for them', () => copy(link(), 'Link')),
+      own.cash && [h('h3', {}, 'Cash out'), h('p', { class: 'muted' }, 'Move test money from Arc to a wallet on another network.'), btn('Cash out to another network', () => openSheet(cashOut)), cashed()],
       h('h3', {}, 'Good to know'), h('p', { class: 'muted' }, 'Payments on this network are public: anyone can see the amount and both addresses. So this address is separate from your SendBloc one, and people get it only when you share it. The network’s computers can see your IP address while you use this. Payments can’t be undone.'),
       btn('Turn off test payments', () => { localStorage.removeItem(net.flag); closeSheet(); ui.render(); })] };
   };
@@ -64,13 +65,13 @@ function makeKind(ui, net) {
     try { await review(conv, { ...what, to }); } catch (e) { toast(e.message); }
   }
   // Everyone confirms each payment with their password, fingerprint or face. Real money can't be sent without one.
-  const confirmPay = (q, title, rows, note, done, what, conv) => {
+  const confirmPay = (q, title, rows, note, done, what, conv, sent = `${usd(q.a)} sent`) => {
     const own = pay(), mode = vaultMode();
     openSheet(() => ({ title, body: [rows, row('Network fee', 'about ' + usd(q.fee)), row('You have', usd(q.have)), h('p', { class: 'muted' }, NOTE + ' ' + note),
       form([mode === 'password' && h('label', { class: 'field' }, h('span', {}, 'Password'), h('input', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' }))], `Send ${usd(q.a)}`, async f => {
         if (mode !== 'device') await openVault(f.get('pw')); else if (net.real) throw new Error('Set a password for SendBloc first, in Settings.');
         const debt = what.debt && ui.owed(own.chat, what.debt); if (what.debt && !debt) throw new Error('This expense has just changed. Close this and look at the amounts again.');
-        const r = await own.pay(conv, q, { ...what, debt }); closeSheet(); toast(r === 'paid' ? `${usd(q.a)} sent` : done);
+        const r = await own.pay(conv, q, { ...what, debt }); closeSheet(); toast(r === 'paid' ? sent : done);
       })] }));
   };
   const halves = a => h('p', { class: 'addr' }, a);
@@ -124,6 +125,24 @@ function makeKind(ui, net) {
       const own = pay(), q = await own.quote(to, a, true); if (pay() !== own) return;
       confirmPay(q, `Send ${usd(q.a)}?`, [row('To', 'Another wallet'), halves(C.spelled(to.slice(2)))], 'Check the whole address. Payments can’t be undone.', 'It’s on its way.', {}, null);
     })] };
+  };
+  // To a wallet on another network, delivered by Circle
+  const cashOut = () => {
+    const { places } = pay().cash, box = h('input', { name: 'a', required: true, inputmode: 'decimal', autocomplete: 'off', maxlength: 16 }); amountBox(box, () => 'USD');
+    return { title: 'Cash out', body: [form([h('label', { class: 'field' }, h('span', {}, 'Network'), h('select', { name: 'net' }, Object.entries(places).map(([k, p]) => h('option', { value: k }, p.name + (net.real ? '' : ' (test network)'))))),
+      h('label', { class: 'field' }, h('span', {}, 'Address of your wallet'), h('input', { name: 'to', required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, maxlength: 60, placeholder: '0x…' })), h('label', { class: 'field' }, h('span', {}, 'Amount in dollars'), box),
+      h('p', { class: 'muted' }, 'Use a wallet of your own, not an exchange: some exchanges don’t credit money that arrives this way. The delivery fee is taken from the amount.')], 'Continue', async f => {
+      const to = readAddress(f.get('to')), a = (readMoney(f.get('a') || '', 'USD') || 0) * UNIT, key = f.get('net'), name = places[key]?.name; if (!to) throw new Error('That address isn’t right. Copy it again from your wallet.'); if (!a) throw new Error('Enter an amount.');
+      const own = pay(), q = await own.quoteOut(to, a, key); if (pay() !== own) return;
+      confirmPay(q, `Cash out ${usd(a)}?`, [row('To', `Your wallet on ${name}`), halves(C.spelled(to.slice(2))), row('Delivery fee', usd(q.out.cost)), row('You’ll get', 'about ' + usd(q.out.gets))], `Check the whole address, and that the wallet works on ${name}. Circle makes the delivery. This can’t be undone.`, 'It’s on its way. Look under Test payments to see when it arrives.', {}, null, `On its way to ${name}`);
+    })] };
+  };
+  // Where each one is. Asks again every few seconds while it's on the screen.
+  const cashed = () => {
+    const own = pay(), list = h('div', { class: 'plan-rows', role: 'status' });
+    const line = x => { const p = own.cash.places[x.out.place] || {}, late = Date.now() - x.at > 1800000; return h('a', { class: 'plan-row', href: x.out.tx ? p.site + x.out.tx : net.site + x.tx, target: '_blank', rel: 'noopener noreferrer' }, h('i', {}, drawn(ui.ICONS.next, 20)), h('span', { class: 'grow' }, h('b', {}, `${p.name} · ${x.to.slice(0, 6)}…${x.to.slice(-4)}`), h('small', {}, x.out.tx ? `Arrived: ${usd(x.out.gets)}` : late ? 'Taking longer than usual. It left Arc, and Circle still has to deliver it.' : 'On its way…')), h('b', { class: 'sum' }, '−' + usd(x.a))); };
+    const look = async () => { const l = await own.outs().catch(() => null); if (!list.isConnected || pay() !== own) return; if (l) list.replaceChildren(...[own.busy && h('p', { class: 'muted' }, 'A payment is on its way…'), ...l.slice(0, 10).map(line)].filter(Boolean)); setTimeout(() => list.isConnected && look(), 4000); };
+    setTimeout(look, 0); return list;
   };
   const request = conv => amount(T.ask, 'Ask', `${personName(conv)} gets your payment address with it. ${NOTE}`, async a => { closeSheet(); say(conv, T.please(usd(a), link()), { k: 'ask', to: pay().me.address, a, id: C.newId() }); });
 
